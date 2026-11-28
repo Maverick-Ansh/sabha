@@ -138,7 +138,7 @@ export function createGuide({ root, scroll }) {
   function setView(v) {
     st.view = v;
     mapBtn.classList.toggle('on', v === 'map');
-    log.hidden = v === 'map'; mapEl.hidden = v !== 'map';
+    log.hidden = v === 'map'; mapEl.hidden = v !== 'map'; sugEl.hidden = v === 'map';
     if (v === 'map') paintMap();
   }
 
@@ -428,7 +428,7 @@ export function createGuide({ root, scroll }) {
       h('div.gd-map-top', null,
         h('div', null, h('b', null, `${st.chunks.length} parts`), h('span.dim', null, ` · ${must.length} you should not miss (about ${mins(mustW)} min of ${mins(allW)})`)),
         h('button.btn.sm.brand', { onclick: () => startTour(0) }, icon('play', 11), 'Walk me through them')),
-      h('div.gd-legend.micro.dim', null, h('i.gd-imp', { 'data-imp': '3' }), 'read', h('i.gd-imp', { 'data-imp': '2' }), 'worth it', h('i.gd-imp', { 'data-imp': '1' }), 'skim', h('span.gd-ok', null, icon('check', 11)), 'read by you'),
+      h('div.gd-legend.micro.dim', null, h('i.gd-imp', { 'data-imp': '3' }), 'must read', h('i.gd-imp', { 'data-imp': '2' }), 'worth it', h('i.gd-imp', { 'data-imp': '1' }), 'skim', h('span.gd-ok', null, icon('check', 11)), 'read by you'),
       ...secs.map((s) => h('div.gd-sec', null, h('div.gd-sec-h.micro', null, short(s.sec.replace(/\s*\(.*\)$/, ''), 60) || 'Introduction'),
         s.parts.map((c) => h('button.gd-part' + (c.id === st.now ? '.now' : ''), { onclick: () => jumpTo(c.id), title: c.text.slice(0, 280) },
           h('i.gd-imp', { 'data-imp': String(st.imp.get(c.id) || 2) }),
