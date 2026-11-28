@@ -24,7 +24,7 @@ async def main():
         await page.click(".gd-orb"); await page.wait_for_timeout(1500); await shot("2_port")
         await page.mouse.wheel(0, 900); await page.wait_for_timeout(9000)
         log("on screen:", await page.locator(".gd-now-l").inner_text(), "| chips:", await page.locator(".gd-sug .gd-chip").count()); await shot("3_suggest")
-        await page.click(".gd-start >> nth=0"); t = time.time()
+        await page.click(".gd-head .gd-hbtn >> nth=0"); t = time.time()
         await page.wait_for_selector(".gd-card:not([hidden])", timeout=200000); log("tour card after", round(time.time() - t, 1), "s")
         await page.wait_for_timeout(2600); await shot("4_tour1")
         log("marks on page:", await page.locator(".gd-hls i").count(), "| stops:", await page.locator(".gd-dot").count())
