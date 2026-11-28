@@ -355,21 +355,21 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
   // silk lines that meet the edge at the base and the tip. On the dark page a violet bloom from the core lights the
   // middle of the flower. reach and half are shares of R.
   const TIERS = [
-    { reach: 0.985, half: 0.4, offset: 0, delay: 0 },
-    { reach: 0.62, half: 0.3, offset: 0.5, delay: 0.25 },
+    { reach: 0.985, half: 0.42, offset: 0, delay: 0 },
+    { reach: 0.62, half: 0.34, offset: 0.5, delay: 0.25 },
   ];
   const unfold = (open, delay, i = 0) => {
     const k = Math.max(0, Math.min(1, open * 1.8 - delay - i * 0.035));
     return 1 - Math.pow(1 - k, 3);
   };
   const petalBase = () => sunR * 0.8;
-  // One almond petal along +x from r0: a narrow base, a full belly near the inner third, a pointed tip.
+  // One petal along +x from r0: a narrow base, rounded sides widest at ~40% of its length (0.675 w), a ~78 degree tip.
   function petalPath(c, r0, L, w) {
     const b = w * 0.12;
     c.beginPath();
     c.moveTo(r0, -b);
-    c.bezierCurveTo(r0 + L * 0.2, -w * 1.2, r0 + L * 0.76, -w * 0.46, r0 + L, 0);
-    c.bezierCurveTo(r0 + L * 0.76, w * 0.46, r0 + L * 0.2, w * 1.2, r0, b);
+    c.bezierCurveTo(r0 + L * 0.12, -w * 0.95, r0 + L * 0.62, -w * 0.85, r0 + L, 0);
+    c.bezierCurveTo(r0 + L * 0.62, w * 0.85, r0 + L * 0.12, w * 0.95, r0, b);
     c.closePath();
   }
   // The whole flower (static: cached by paintLayer once the bloom is over).
