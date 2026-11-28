@@ -1,6 +1,7 @@
-// The orbit: a lotus seen from above. Each outer petal ends at a tool station, agents circle the
-// core as glossy orbs, and the mark sits on a glass disc in the middle. Drawn on <canvas>.
-// Light theme: glows use multiply / soft alpha so nothing washes out on paper.
+// The orbit: a classic padma (temple lotus) seen from above, drawn in fine line. The petals of the
+// station tier end at the tool stations, agents circle the core as glossy orbs, and the mark sits on a
+// glass disc in the middle. Drawn on <canvas>. Light theme: glows use multiply / soft alpha so nothing
+// washes out on paper.
 import { subscribe, getState, agents, agentById } from './store.js';
 import { rgbOf, rgba, hueOf, stationFor, STATIONS, truncate, statusLabel } from './format.js';
 import { h, showTip, hideTip } from './dom.js';
@@ -18,7 +19,19 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
   // glows multiply on the light page (nothing washes out) and add light on the dark one (multiply would hide them)
   const blendNow = () => (document.documentElement.dataset.theme === 'dark' ? 'screen' : 'multiply');
   let BLEND = blendNow();
-  addEventListener('sabha-theme', () => { INK = rgbOf('ink'); PAPER = rgbOf('paper'); DISC = rgbOf('disc'); BLEND = blendNow(); });
+  // The lotus artwork's own inks: LINE for the engraved lines (pale lilac on dark, deep violet on light), GOLD for
+  // the temple-gold accents (bezel diamonds, stamens, station beads, the glint), SHEEN for the lit half of a petal.
+  // `art` caches the static outer layer; a theme change or a resize drops it.
+  let LINE, GOLD, SHEEN, art = null;
+  const inkNow = () => {
+    const dark = document.documentElement.dataset.theme === 'dark';
+    LINE = dark ? SUN.map((c) => Math.round(c + (255 - c) * 0.62)) : SUN.map((c) => Math.round(c * 0.5));
+    GOLD = dark ? [232, 198, 132] : [166, 120, 46];
+    SHEEN = dark ? 0.05 : 0.24;
+    art = null;
+  };
+  inkNow();
+  addEventListener('sabha-theme', () => { INK = rgbOf('ink'); PAPER = rgbOf('paper'); DISC = rgbOf('disc'); BLEND = blendNow(); inkNow(); });
   let W = 0, H = 0, dpr = 1, cx = 0, cy = 0, R = 0, sunR = 30;
   let active = false, raf = 0, last = 0, clock = 0, sunFlare = -9, bloomAt = -1;
   const orbs = new Map();         // agent_id -> orb state ('r:<track>' for a research agent)
@@ -75,6 +88,7 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     cx = W / 2; cy = (H - foot) / 2 + 4;
     R = Math.max(60, Math.min((W - 112) / 2, (H - foot - 64) / 2)); // side room for station labels
     sunR = Math.max(22, Math.min(40, R * 0.15));
+    art = null;
     layoutOrbs();
     if (!active) draw();
   }
@@ -167,22 +181,32 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     ctx.globalCompositeOperation = 'source-over';
     glow(cx, cy, R * 1.12, SUN, 0.09 + Math.min(0.08, running * 0.02));
     glow(cx, cy - R * 0.2, R * 0.8, CORAL, 0.05);
-    const open = reduce.matches ? 1 : bloomAt < 0 ? 0 : Math.min(1, (t - bloomAt) / 1.9);
+    const open = reduce.matches ? 1 : bloomAt < 0 ? 0 : Math.min(1, (t - bloomAt) / 2.4);
     const N = STATIONS.length, step = TAU / N;
     const drift = reduce.matches ? 0 : Math.sin(t * 0.11) * 0.05;
+    // the bezel, the back tier and the station tier never move: drawn once into a layer when the flower is open
+    if (open < 1) outerArt(ctx, open);
+    else {
+      if (!art) art = paintLayer(outerArt);
+      ctx.drawImage(art, 0, 0, W, H);
+    }
+    // a station that just got a call lights its petal in the caller's hue
     for (let i = 0; i < N; i++) {
       const pl = pulses[STATIONS[i]], age = pl ? t - pl.t : 9;
-      petal(-Math.PI / 2 + i * step, R * 0.99, R * 0.47, 0.115, 0.045, open, i, t, age < 1.6 ? { rgb: pl.rgb, a: 0.26 * (1 - age / 1.6) } : null);
+      if (age < 1.6) litPetal(-Math.PI / 2 + i * step, pl.rgb, 1 - age / 1.6);
     }
-    for (let i = 0; i < N; i++) petal(-Math.PI / 2 + (i + 0.5) * step + drift, R * 0.6, R * 0.3, 0.12, 0.06, open, i + 3, t);
+    // the inner tier, the cup and the stamens turn slowly against the outer tiers
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(drift); ctx.translate(-cx, -cy);
+    innerArt(ctx, open);
+    ctx.restore();
 
-    // the ring, with one slow glint running round it
+    // the bezel ring, with one slow gold glint running round it
     ctx.lineWidth = 1;
-    ctx.strokeStyle = rgba(SUN, 0.2 * open); ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = rgba(LINE, 0.34 * open); ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
     if (ctx.createConicGradient && open === 1) {
       const sweep = reduce.matches ? -0.6 : t * 0.22;
       const g = ctx.createConicGradient(sweep, cx, cy);
-      g.addColorStop(0, rgba(SUN, 0)); g.addColorStop(0.09, rgba(SUN, 0.55)); g.addColorStop(0.1, rgba(SUN, 0)); g.addColorStop(1, rgba(SUN, 0));
+      g.addColorStop(0, rgba(GOLD, 0)); g.addColorStop(0.09, rgba(GOLD, 0.8)); g.addColorStop(0.1, rgba(GOLD, 0)); g.addColorStop(1, rgba(GOLD, 0));
       ctx.strokeStyle = g; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke(); ctx.lineWidth = 1;
     }
 
@@ -215,10 +239,12 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
         glow(p.x, p.y, 20, pl.rgb, 0.35 * (1 - k));
       }
       ctx.globalAlpha = open;
+      // a station is a gold-rimmed bead with a gold seed; a call fills it with the caller's hue
       ctx.fillStyle = age < 1.4 ? rgba(pl.rgb, 1) : rgba(DISC, 1);
-      ctx.strokeStyle = age < 1.4 ? rgba(pl.rgb, 1) : rgba(SUN, 0.55); ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, TAU); ctx.fill(); ctx.stroke();
-      const lx = cx + Math.cos(p.a) * (R + 18), ly = cy + Math.sin(p.a) * (R + 18);
+      ctx.strokeStyle = age < 1.4 ? rgba(pl.rgb, 1) : rgba(GOLD, 0.9); ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 4.4, 0, TAU); ctx.fill(); ctx.stroke();
+      if (age >= 1.4) { ctx.fillStyle = rgba(GOLD, 0.95); ctx.beginPath(); ctx.arc(p.x, p.y, 1.6, 0, TAU); ctx.fill(); }
+      const lx = cx + Math.cos(p.a) * (R + 21), ly = cy + Math.sin(p.a) * (R + 21);
       ctx.font = `600 10px ${SANS}`;
       ctx.textAlign = Math.abs(Math.cos(p.a)) < 0.3 ? 'center' : Math.cos(p.a) > 0 ? 'left' : 'right';
       ctx.fillStyle = rgba(INK, age < 1.4 ? 0.85 : 0.55);
@@ -246,7 +272,8 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     ctx.fillStyle = disc; ctx.beginPath(); ctx.arc(cx, cy, dR, 0, TAU); ctx.fill();
     ctx.restore();
     ctx.strokeStyle = rgba(DISC, 0.95); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, dR, 0, TAU); ctx.stroke();
-    const gs = dR * 1.34 * (1 + flare * 0.12), k32 = gs / 32;
+    ctx.strokeStyle = rgba(GOLD, 0.6 * open); ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(cx, cy, dR + 3.5, 0, TAU); ctx.stroke();
+    const gs =dR * 1.34 * (1 + flare * 0.12), k32 = gs / 32;
     ctx.save();
     ctx.translate(cx - gs / 2, cy - gs / 2 - dR * 0.03); ctx.scale(k32, k32);
     const lg = ctx.createLinearGradient(6, 4, 26, 26);
@@ -314,25 +341,135 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
       ctx.globalAlpha = 1;
     }
   }
-  // One petal from the core out to `tip`, `half` wide at its belly. `open` (0..1) unfolds it; `lit` tints it.
-  function petal(angle, tip, half, a0, a1, open, i, t, lit) {
-    const k = Math.max(0, Math.min(1, open * 1.7 - i * 0.07));
-    if (k <= 0) return;
-    const e = 1 - Math.pow(1 - k, 3);
-    const sway = reduce.matches ? 1 : 1 + Math.sin(t * 0.8 + i * 1.7) * 0.014;
-    const r0 = sunR * 0.9, r1 = r0 + (tip - r0) * e * sway, w = half * (0.35 + 0.65 * e), L = r1 - r0;
-    ctx.save();
-    ctx.translate(cx, cy); ctx.rotate(angle);
-    ctx.beginPath();
-    ctx.moveTo(r0, 0);
-    ctx.bezierCurveTo(r0 + L * 0.3, -w, r0 + L * 0.74, -w * 0.82, r1, 0);
-    ctx.bezierCurveTo(r0 + L * 0.74, w * 0.82, r0 + L * 0.3, w, r0, 0);
-    const g = ctx.createLinearGradient(r0, 0, r1, 0);
-    g.addColorStop(0, rgba(SUN, a0 * e)); g.addColorStop(1, rgba(CORAL, a1 * e));
-    ctx.fillStyle = g; ctx.fill();
-    if (lit) { ctx.fillStyle = rgba(lit.rgb, lit.a); ctx.fill(); }
-    ctx.strokeStyle = `rgba(255,255,255,${0.7 * e})`; ctx.lineWidth = 1; ctx.stroke();
+  // ---------- the lotus artwork ----------
+  // A classic padma in fine line, back to front: a bezel (beads outside, a milled tick ring, a gold diamond between
+  // each pair of stations), seven broad back petals between the stations, seven petals that end AT the stations,
+  // seven inner petals, a cup of fourteen, then a ring of gold stamens round the core. Every petal: pale violet base
+  // to rose tip, one lit half (a carved look), an outline, an engraved inner contour, a midrib and (big ones) veins.
+  // reach and half are shares of R; delay is when the tier opens during the bloom (back tiers first).
+  const PETAL = {
+    back: { reach: 0.8, half: 0.33, a0: 0.05, a1: 0.1, line: 0.3, lw: 0.9, veins: false, delay: 0 },
+    main: { reach: 0.985, half: 0.27, a0: 0.07, a1: 0.18, line: 0.62, lw: 1.1, veins: true, delay: 0.08 },
+    inner: { reach: 0.58, half: 0.2, a0: 0.08, a1: 0.2, line: 0.55, lw: 1, veins: true, delay: 0.3 },
+    cup: { reach: 0.36, half: 0.085, a0: 0.1, a1: 0.24, line: 0.5, lw: 0.9, veins: false, delay: 0.45 },
+  };
+  const unfold = (open, delay, i = 0) => {
+    const k = Math.max(0, Math.min(1, open * 1.8 - delay - i * 0.035));
+    return 1 - Math.pow(1 - k, 3);
+  };
+  // One petal along +x from r0: a narrow base, a full belly, then an ogee (S-curve) into a pointed tip.
+  // `half` = true traces only the upper half and closes along the midrib (the lit half).
+  function petalPath(c, r0, L, w, half = false) {
+    const b = w * 0.14;
+    c.beginPath();
+    if (half) { c.moveTo(r0, 0); c.lineTo(r0, -b); } else c.moveTo(r0, -b);
+    c.bezierCurveTo(r0 + L * 0.16, -w * 0.96, r0 + L * 0.5, -w * 1.1, r0 + L * 0.66, -w * 0.76);
+    c.bezierCurveTo(r0 + L * 0.79, -w * 0.5, r0 + L * 0.87, -w * 0.07, r0 + L, 0);
+    if (!half) {
+      c.bezierCurveTo(r0 + L * 0.87, w * 0.07, r0 + L * 0.79, w * 0.5, r0 + L * 0.66, w * 0.76);
+      c.bezierCurveTo(r0 + L * 0.5, w * 1.1, r0 + L * 0.16, w * 0.96, r0, b);
+    }
+    c.closePath();
+  }
+  function petalSize(tier, r0, e = 1) {
+    const T = PETAL[tier];
+    const reach = tier === 'cup' ? Math.max(R * T.reach, sunR * 2.3) : R * T.reach;
+    return { L: (reach - r0) * (0.3 + 0.7 * e), w: R * T.half * (0.3 + 0.7 * e) };
+  }
+  function drawPetal(c, angle, tier, e, r0) {
+    if (e <= 0) return;
+    const T = PETAL[tier], { L, w } = petalSize(tier, r0, e);
+    if (L <= 2) return;
+    c.save(); c.translate(cx, cy); c.rotate(angle);
+    petalPath(c, r0, L, w);
+    const g = c.createLinearGradient(r0, 0, r0 + L, 0);
+    g.addColorStop(0, rgba(SUN, T.a0 * e)); g.addColorStop(1, rgba(CORAL, T.a1 * e));
+    c.fillStyle = g; c.fill();
+    petalPath(c, r0, L, w, true);
+    c.fillStyle = `rgba(255,255,255,${SHEEN * e})`; c.fill();
+    petalPath(c, r0, L, w);
+    c.lineWidth = T.lw; c.strokeStyle = rgba(LINE, T.line * e); c.stroke();
+    petalPath(c, r0 + L * 0.08, L * 0.84, w * 0.68);
+    c.lineWidth = 0.7; c.strokeStyle = rgba(LINE, T.line * 0.4 * e); c.stroke();
+    c.beginPath(); c.moveTo(r0 + L * 0.05, 0); c.lineTo(r0 + L * 0.93, 0);
+    if (T.veins) for (const s of [-1, 1]) for (const k of [0.28, 0.52, 0.74]) {
+      c.moveTo(r0 + L * 0.1, s * w * 0.04);
+      c.quadraticCurveTo(r0 + L * 0.42, s * w * k, r0 + L * (0.68 + 0.18 * (1 - k)), s * w * k * 0.3);
+    }
+    c.lineWidth = 0.6; c.strokeStyle = rgba(LINE, T.line * 0.3 * e); c.stroke();
+    c.restore();
+  }
+  // The bezel and the two outer tiers (static: cached by paintLayer once the bloom is over).
+  function outerArt(c, open) {
+    const N = STATIONS.length, step = TAU / N, r0 = sunR * 0.85;
+    const eb = unfold(open, 0);
+    if (eb > 0) {
+      c.save(); c.globalAlpha = eb;
+      const nb = Math.max(N * 6, Math.round((TAU * (R + 7)) / 6)), rb = R + 7;
+      c.beginPath();
+      for (let j = 0; j < nb; j++) {
+        const a = (j / nb) * TAU, x = cx + Math.cos(a) * rb, y = cy + Math.sin(a) * rb;
+        c.moveTo(x + 0.8, y); c.arc(x, y, 0.8, 0, TAU);
+      }
+      c.fillStyle = rgba(LINE, 0.3); c.fill();
+      c.strokeStyle = rgba(LINE, 0.16); c.lineWidth = 0.7; c.beginPath(); c.arc(cx, cy, R - 6, 0, TAU); c.stroke();
+      if (R > 110) { // milled ticks: none where a station or a diamond sits, a longer one every third
+        c.beginPath();
+        for (let j = 0; j < N * 12; j++) {
+          if (j % 6 === 0) continue;
+          const a = -Math.PI / 2 + (j / (N * 12)) * TAU, r1 = R - (j % 3 === 0 ? 5 : 2.5);
+          c.moveTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R); c.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+        }
+        c.strokeStyle = rgba(LINE, 0.24); c.lineWidth = 0.6; c.stroke();
+      }
+      c.fillStyle = rgba(GOLD, 0.85);
+      for (let i = 0; i < N; i++) {
+        const a = -Math.PI / 2 + (i + 0.5) * step;
+        c.save(); c.translate(cx + Math.cos(a) * (R - 3), cy + Math.sin(a) * (R - 3)); c.rotate(a);
+        c.beginPath(); c.moveTo(4.5, 0); c.lineTo(0, 2.2); c.lineTo(-4.5, 0); c.lineTo(0, -2.2); c.closePath(); c.fill();
+        c.restore();
+      }
+      c.restore();
+    }
+    for (let i = 0; i < N; i++) drawPetal(c, -Math.PI / 2 + (i + 0.5) * step, 'back', unfold(open, PETAL.back.delay, i), r0);
+    for (let i = 0; i < N; i++) drawPetal(c, -Math.PI / 2 + i * step, 'main', unfold(open, PETAL.main.delay, i), r0);
+  }
+  // The inner tier, the cup and the stamens (drawn every frame: they drift).
+  function innerArt(c, open) {
+    const N = STATIONS.length, step = TAU / N, r0 = sunR * 0.8;
+    for (let i = 0; i < N; i++) drawPetal(c, -Math.PI / 2 + (i + 0.5) * step, 'inner', unfold(open, PETAL.inner.delay, i), r0);
+    for (let j = 0; j < N * 2; j++) drawPetal(c, -Math.PI / 2 + (j + 0.5) * (step / 2), 'cup', unfold(open, PETAL.cup.delay, j * 0.5), r0);
+    const es = unfold(open, 0.6);
+    if (es <= 0) return;
+    const M = 56, rA = sunR * 1.2, tips = [];
+    c.beginPath();
+    for (let j = 0; j < M; j++) {
+      const a = (j / M) * TAU + (j % 2) * 0.02, rB = rA + sunR * (0.28 + 0.08 * ((j * 5) % 3)) * es;
+      c.moveTo(cx + Math.cos(a) * rA, cy + Math.sin(a) * rA); c.lineTo(cx + Math.cos(a) * rB, cy + Math.sin(a) * rB);
+      tips.push([cx + Math.cos(a) * rB, cy + Math.sin(a) * rB]);
+    }
+    c.strokeStyle = rgba(GOLD, 0.45 * es); c.lineWidth = 0.6; c.stroke();
+    c.beginPath();
+    for (const [x, y] of tips) { c.moveTo(x + 1.1, y); c.arc(x, y, 1.1, 0, TAU); }
+    c.fillStyle = rgba(GOLD, 0.85 * es); c.fill();
+  }
+  // A station tier petal lit by a call: a wash of the caller's hue and a glowing outline.
+  function litPetal(angle, rgb, a) {
+    const r0 = sunR * 0.85, { L, w } = petalSize('main', r0);
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(angle);
+    petalPath(ctx, r0, L, w);
+    ctx.fillStyle = rgba(rgb, 0.2 * a); ctx.fill();
+    ctx.shadowColor = rgba(rgb, 0.8 * a); ctx.shadowBlur = 12;
+    ctx.strokeStyle = rgba(rgb, 0.9 * a); ctx.lineWidth = 1.3; ctx.stroke();
     ctx.restore();
+  }
+  function paintLayer(fn) {
+    const c = document.createElement('canvas');
+    c.width = canvas.width; c.height = canvas.height;
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fn(g, 1);
+    return c;
   }
   function spaced(text, x, y) {
     if ('letterSpacing' in ctx) { ctx.letterSpacing = '1.4px'; ctx.fillText(text, x, y); ctx.letterSpacing = '0px'; }
@@ -381,7 +518,7 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     }
     while (ripples.length && clock - ripples[0].t > 2) ripples.shift();
   }
-  function busy() { return (bloomAt >= 0 && clock - bloomAt < 2.2) || particles.length || ripples.length || Array.from(orbs.values()).some((o) => o.energy > 0.05); }
+  function busy() { return (bloomAt >= 0 && clock - bloomAt < 2.6) || particles.length || ripples.length || Array.from(orbs.values()).some((o) => o.energy > 0.05); }
   function frame(ts) {
     raf = requestAnimationFrame(frame);
     const minGap = reduce.matches ? 160 : busy() ? 24 : 48; // ~40 fps when busy, ~20 idle
