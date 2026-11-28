@@ -30,6 +30,7 @@ from .missions import MissionManager
 from .models import ModelManager
 from .research_api import Research, add_routes as add_research_routes
 from .library import Library, add_routes as add_library_routes
+from .guide import Guide, add_routes as add_guide_routes
 from .recall import Recall
 from .research_run import Runner, read_boot
 from .notify import Notifier
@@ -104,6 +105,7 @@ class Hub:
         self.recall = Recall(self)  # the box's memory, searched by Talk
         self.research = Research(self)
         self.library = Library(self)
+        self.guide = Guide(self)  # the reading coach in the report reader (sabha/guide.py)
         self.runner = Runner(self, cfg.research_repo)
         self.public_link = ""
         self.notifier = Notifier(self)  # phone push, Telegram, WhatsApp, email, calls (sabha/notify.py)
@@ -137,6 +139,7 @@ class Hub:
         await self.missions.close()
         await self.councils.close()
         await self.talk.close()
+        await self.guide.close()
         await self.models.close()
         await self.telemetry.close()
         if self.http is not None:
@@ -965,6 +968,7 @@ def create_app(hub: Hub) -> web.Application:
     r.add_get("/api/events", all_events)
     add_research_routes(r, _hub, _body)
     add_library_routes(r, _hub, _body)
+    add_guide_routes(r, _hub, _body)
     add_nirmana_routes(r, _hub, _body)
     add_box_routes(r, _hub, _body)
     r.add_get("/api/exchanges/{scope}/{id}", get_exchanges)

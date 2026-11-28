@@ -3,6 +3,7 @@
 // (NOTEBOOK.md: every paper as it was read and every note the model wrote) and Papers (every card, as a shelf).
 // Citations like [2505.11893] become chips with the paper's short name; a chip opens a peek with the paper's line,
 // its best number and its card. Sections get a table of contents with scroll spy. Download (.md) and Print (PDF).
+// On the Report tab the guide (web/js/guide.js) stays with the reader: a floating chat, a walkthrough, a map.
 import { h, icon, clear, setText, append } from './dom.js';
 import { get, post, enc } from './api.js';
 import { exchangePanel } from './exchanges.js';
@@ -10,6 +11,7 @@ import { renderInto } from './md.js';
 import { fmtAgo } from './format.js';
 import { toast } from './notify.js';
 import { keepReport } from './library.js';
+import { createGuide } from './guide.js';
 
 const POLL_MS = 30000;
 const CITE = /\[(\d{4}\.\d{4,5})(?:v\d+)?\]|\[unverified citation removed\]/g;
@@ -99,6 +101,9 @@ export function openReport(opts = {}) {
   const root = h('div.rp', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Research report' }, bar, scroll, peekEl);
   document.body.appendChild(root);
   document.documentElement.classList.add('rp-open');
+  // the guide: a coach that stays with you on the Report tab (web/js/guide.js); it remembers per mission
+  const guide = createGuide({ root, scroll });
+  const guideKey = () => 'research-' + ((ov() && ov().mission && ov().mission.id) || wanted || 'living');
   void root.offsetWidth;
   root.classList.add('open');
 
@@ -330,7 +335,7 @@ export function openReport(opts = {}) {
         : 'Every number comes from a quote in the paper (open a citation, then Read the card). Citations the team never read are marked unverified.'));
     clear(scroll).appendChild(h('div.rp-wrap', null, h('div.rp-layout', null, toc(secs), article)));
     scroll.scrollTop = top;
-    if (kind === 'report') keep();
+    if (kind === 'report') { keep(); guide.setPage(body, guideKey(), { title: head.title, question: head.question }); } else guide.show(false);
   }
   // A finished report goes into the library (and GitHub when connected) the moment it is shown: no save button.
   async function keep() {
@@ -570,6 +575,7 @@ export function openReport(opts = {}) {
     tabBtns.forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === k)));
     hidePeek();
     paintRefine();
+    if (k !== 'report') guide.show(false);
     if (k === 'papers') paintPapers(); else if (k === 'talk') paintConv(); else paintDoc(k, false);
   }
   async function poll() {
@@ -595,6 +601,7 @@ export function openReport(opts = {}) {
       current = null;
       clearInterval(st.timer); clearInterval(st.refineTimer);
       if (st.spy) st.spy.disconnect();
+      guide.destroy();
       removeEventListener('keydown', onKey);
       document.removeEventListener('pointerdown', onDocClick, true);
       root.classList.remove('open');
