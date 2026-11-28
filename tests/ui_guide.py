@@ -50,7 +50,7 @@ async def main():
         # select words on the page: the pill offers to explain them
         ok = await page.evaluate(r'''() => {
           const el = [...document.querySelectorAll('.rp-md [data-g]')].find((e) => { const r = e.getBoundingClientRect();
-            return r.top > 120 && r.bottom < innerHeight - 120 && r.right < innerWidth - 460 && e.textContent.trim().length > 80; });
+            return r.top > 120 && r.bottom < innerHeight - 120 && r.left < innerWidth - 700 && e.textContent.trim().length > 80; });
           if (!el) return false;
           const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
           while ((n = w.nextNode()) && n.data.trim().length < 40) {}
