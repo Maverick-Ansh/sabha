@@ -738,3 +738,48 @@ error}`. Read: `GET /api/research/calls` and `GET /api/exchanges/{scope}/{id}` (
 -> `{total, matched, rows (previews), more, endpoints (per-model load), steps, tracks}`), one in full: `.../calls/{n}`,
 `.../{id}/{n}`. App: the research reader's Conversations tab (`#/research/talk`), Council and Talk "Conversations" buttons.
 `POST /api/box/update {models?, hub?}` (section 20): git pull, then restart this box's model servers and/or hub.
+
+## 22. The guide: a coach in the report reader (`sabha/guide.py`, `web/js/guide.js`)
+
+On the Report tab the reader carries a guide that stays with you while you read: a floating **port** (a lotus orb
+until opened, `G` toggles it, drag it by its head, double-click the head to put it back), a **walkthrough**, a **map**
+and **questions it expects you to have** where you are. The page is cut into parts in the browser, because the page
+is what gets marked: a part never crosses a section (h2); findings, papers, experiments and wave entries are a part
+each; other blocks gather under their h3/h4 up to about 240 words. Each part's elements get `data-g="c07"`.
+
+The browser tracks what is on the screen (the part under the reading line at 36% of the height, plus every part in
+view) and what was read (a part counts as read after `clamp(words/40, 4, 12)` seconds under the reading line). Both go
+with every question. The hub keeps, per report (`key` = `research-<mission>`), in `<data>/guide/<key>.json`: the plan
+(for this exact text, by digest), the predicted questions, every turn, the running summary and what was read, so the
+guide remembers the reader on the next visit.
+
+| Method & path | Body | Returns |
+|---|---|---|
+| `POST /api/guide/open` | `{key, title, question, chunks: [{id, sec, head, text}]}` (ids `c1`..`c999`, text up to 3000 chars, up to 400 parts) | `{sid, key, digest, plan or null, turns (last 30), summary (bool), read, predicted, parts: [{id, imp, gist, words}], model, mock}`. Starts planning in the background when there is no plan for this text. |
+| `POST /api/guide/plan` | `{sid, refresh?, wait? (s, default 150)}` | `{plan, pending, parts: [{id, imp}]}`; `pending: true` with a plan from the section kinds when the model is still at it |
+| `POST /api/guide/predict` | `{sid, chunk, read?}` | `{chunk, questions: [3], cached}` (the reader model; cached per part) |
+| `POST /api/guide/ask` | `{sid, q, visible: [ids], read: [ids]}` | an NDJSON stream (below) |
+| `POST /api/guide/reset` | `{sid}` | forgets the conversation (not the plan) |
+
+A plan: `{intro, stops: [{chunk, title, why, mark, ask: [2]}], by: "model" | "sections"}`. The deep model picks 5-8
+stops from an outline (must-read parts with 700 characters, the dossier with 150); a stop whose part does not exist
+is dropped, a `mark` that is not in the part's text is replaced by the part's first words, fewer than 3 stops falls
+back to the plan from the section kinds (the answer, up to three findings, then one comparison, experiment, open
+question, synthesis part). Importance `imp`: 3 = on the tour or the answer/findings, 2 = worth it, 1 = skim (how the
+run went, the dossier, wave log, lab notebook).
+
+The ask stream, one JSON object per line: `{t: "ctx", parts, visible, read, of, summary, turns}` (what the answer
+reads: the on-screen parts, the best BM25 matches, the parts cited in the last answer, up to 9000 characters), then
+`{t: "go", chunk}` when the reader asked to be taken somewhere (the model's first line `GO c12`, never shown), then
+`{t: "text", s}` pieces, then `{t: "done", cites, go, turns, error}` or `{t: "error", error}`. The prompt carries the
+outline of every part, the summary of earlier turns, what was read, what is on screen and the last 4 turns word for
+word; once 2 more turns have left that window, the reader model folds them into the summary in the background.
+Answers cite parts as `[c12]`; the UI turns them into chips that take you there. Every model call is recorded under
+exchanges scope `guide` (`GET /api/exchanges/guide/<key>`). With a mock model (demo) the plan comes from the section
+kinds and answers quote the matching parts.
+
+The walkthrough: a spotlight on the part (the rest of the page dims, scrolling still works), the stop's `mark` words
+highlighted on the page, an arrow drawn from the coach card to them, and the card (stop n of N, title, why it matters,
+the two questions, answered right on the card, Back / Next, dots to jump). Arrows move between stops, `Esc` ends the
+walkthrough (and only that). On a phone the port is a bottom sheet and the card sits at the bottom. Tests:
+`tests/test_guide.py` (hub, fake model), `tests/ui_guide.py` (real browser, screenshots).
