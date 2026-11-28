@@ -226,6 +226,14 @@ class Runner:
             if rc == 0:  # the repo already has results: build on them
                 git("checkout", "-q", "-B", "main")
                 git("reset", "-q", "--mixed", "origin/main")
+                # The index is now the repo's, but this folder holds only what this box made: put back every file the
+                # repo has and the folder lacks (the library, earlier missions, README), never touching a local file.
+                # Without this the daemon's first `git add -A` committed all of them as deleted (seen 2026-11-28: a
+                # fresh box's run wiped library/ from the repo's tip).
+                r = subprocess.run(["git", "ls-files", "-d", "-z"], cwd=self.repo, capture_output=True, text=True, timeout=60)
+                gone = [x for x in r.stdout.split("\0") if x]
+                for i in range(0, len(gone), 200):
+                    git("checkout", "-q", "--", *gone[i:i + 200])
             else:
                 git("checkout", "-q", "-B", "main")
             return f"git sync on: {repo}, pushed every 10 minutes"
