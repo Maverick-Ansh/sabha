@@ -137,6 +137,20 @@
 .gd-dot.done { background: rgba(var(--core-a-rgb), .55); }
 .gd-dot.on { width: 20px; border-radius: 4px; background: var(--brand); }
 
+/* ---------- the first-visit nudge and the selection pill ---------- */
+.gd-nudge { position: fixed; z-index: 46; right: 90px; bottom: 26px; display: flex; align-items: center; gap: 10px; max-width: min(460px, calc(100vw - 120px));
+  padding: 10px 10px 10px 14px; border-radius: 16px; background: rgba(var(--glass-rgb), .96); border: 1px solid rgba(var(--core-a-rgb), .3);
+  box-shadow: var(--shadow-lg); font-size: 13px; line-height: 1.4; animation: gd-rise .4s var(--ease) .6s both; }
+.gd-nudge::after { content: ""; position: absolute; right: -6px; bottom: 20px; width: 12px; height: 12px; transform: rotate(45deg);
+  background: inherit; border-right: 1px solid rgba(var(--core-a-rgb), .3); border-top: 1px solid rgba(var(--core-a-rgb), .3); }
+.gd-nudge .btn { flex: none; gap: 4px; }
+.gd-nudge .gd-x { margin: 0; }
+.gd-selask { position: fixed; z-index: 47; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 9px; border-radius: var(--r-pill);
+  border: 1px solid rgba(var(--core-a-rgb), .4); background: rgba(var(--glass-rgb), .97); color: var(--ink); font: 600 12.5px var(--f-ui); cursor: pointer;
+  box-shadow: 0 8px 24px rgba(var(--core-a-rgb), .28); animation: gd-pop .2s var(--ease) both; }
+.gd-selask:hover { background: var(--brand-soft); }
+@media (max-width: 759px) { .gd-nudge { right: 80px; bottom: 18px; flex-wrap: wrap; } }
+
 /* ---------- phone: the port is a bottom sheet, the card sits over it ---------- */
 @media (max-width: 759px) {
   .gd-port { left: 8px !important; right: 8px !important; top: auto !important; bottom: 8px !important; width: auto; height: min(68vh, 560px); border-radius: 20px; }
@@ -147,4 +161,4 @@
   .gd-card { left: 8px !important; right: 8px; width: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .gd-port, .gd-card, .gd-chip, .gd-hls i, .gd-spot, .gd-orb.ping::after, .gd-eye { animation: none; transition: none; } }
-@media print { .gd-port, .gd-orb, .gd-spot, .gd-hls, .gd-arrow, .gd-card { display: none !important; } }
+@media print { .gd-port, .gd-orb, .gd-nudge, .gd-selask, .gd-spot, .gd-hls, .gd-arrow, .gd-card { display: none !important; } }

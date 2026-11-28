@@ -5,6 +5,7 @@
 //   matters and the questions you are likely to have there (ask them right on the card).
 // - Map: the report cut into parts, what to read and what to skim, how long each takes, what you have read.
 // - Questions it expects you to have at the part you stopped on, one tap to ask.
+// - Select any words on the page: a pill offers to explain them, with the part they come from.
 // The page is cut into parts here (the page is what gets marked); the hub plans, predicts and answers (sabha/guide.py).
 import { h, icon, clear, setText, autogrow, replace } from './dom.js';
 import { post, getToken } from './api.js';
@@ -97,7 +98,14 @@ export function createGuide({ root, scroll }) {
   const port = h('aside.gd-port', { role: 'complementary', 'aria-label': 'Guide', hidden: true }, head, nowEl, log, mapEl, sugEl, form);
   const badge = h('span.gd-badge', { hidden: true });
   const orb = h('button.gd-orb', { title: 'Your guide (G)', 'aria-label': 'Open the guide', hidden: true, onclick: () => setOpen(true) }, lotusGlyph(26), badge);
-  root.append(port, orb);
+  // a nudge beside the orb on a first visit: the walkthrough is one tap away
+  const nudge = h('div.gd-nudge', { hidden: true, role: 'status' },
+    h('span.gd-nudge-t', null, h('b', null, 'Your guide is here.'), ' I can walk you through the parts that matter.'),
+    h('button.btn.sm.brand', { onclick: () => { nudge.hidden = true; startTour(0); } }, icon('play', 11), 'Walk me through'),
+    h('button.gd-x', { 'aria-label': 'Not now', title: 'Not now', onclick: () => { nudge.hidden = true; } }, icon('x', 12)));
+  // select words on the page: a pill offers to explain them
+  const selBtn = h('button.gd-selask', { hidden: true, onmousedown: (e) => e.preventDefault(), onclick: () => askSel() }, lotusGlyph(15), 'Ask the guide');
+  root.append(port, orb, nudge, selBtn);
 
   // drag the port by its head (wide screens); the place is remembered
   const place = () => {
@@ -119,6 +127,7 @@ export function createGuide({ root, scroll }) {
 
   function setOpen(on) {
     st.open = on; lsSet({ open: on });
+    if (on) nudge.hidden = true;
     paintShell();
     if (on) { place(); requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; if (!narrow()) ta.focus({ preventScroll: true }); }); }
   }
@@ -428,6 +437,34 @@ export function createGuide({ root, scroll }) {
           st.read.has(c.id) ? h('span.gd-ok', { title: 'You read this' }, icon('check', 11)) : h('span.gd-ok.no'))))));
   }
 
+  // ---------- ask about what you selected ----------
+  let sel = null;
+  function onSel() {
+    const s = document.getSelection();
+    const txt = s && !s.isCollapsed ? s.toString().replace(/\s+/g, ' ').trim() : '';
+    const node = s && s.anchorNode ? (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement) : null;
+    const g = node && node.closest ? node.closest('[data-g]') : null;
+    if (!st.shown || st.tour || !txt || txt.length < 3 || txt.length > 700 || !g || !scroll.contains(g) || !st.by.has(g.dataset.g)) { selBtn.hidden = true; sel = null; return; }
+    const r = s.getRangeAt(0).getBoundingClientRect();
+    sel = { text: txt, chunk: g.dataset.g };
+    selBtn.hidden = false;
+    selBtn.style.left = clamp(r.left + r.width / 2 - 62, 8, innerWidth - 150) + 'px';
+    selBtn.style.top = (r.top > 90 ? r.top - 42 : r.bottom + 10) + 'px';
+  }
+  function askSel() {
+    if (!sel) return;
+    const { text, chunk } = sel;
+    selBtn.hidden = true; sel = null;
+    try { document.getSelection().removeAllRanges(); } catch { /* fine */ }
+    setOpen(true);
+    ask(text.split(' ').length <= 4 ? `What does "${text}" mean here?` : `Explain this in plain words: "${short(text, 500)}"`, { visible: [chunk] });
+  }
+  const onUp = () => setTimeout(onSel, 0);
+  scroll.addEventListener('mouseup', onUp);
+  scroll.addEventListener('keyup', onUp);
+  scroll.addEventListener('touchend', () => setTimeout(onSel, 250));
+  scroll.addEventListener('scroll', () => { if (!selBtn.hidden) { selBtn.hidden = true; sel = null; } }, { passive: true });
+
   // ---------- talking ----------
   function say(who, text) {
     const body = h('div.gd-body' + (who === 'ai' ? '.md' : ''));
@@ -483,7 +520,7 @@ export function createGuide({ root, scroll }) {
       for (const el of [mdEl, inCard && inCard.md].filter(Boolean)) { renderInto(el, text + (final ? '' : ' ▍')); if (final) chips(el); }
       log.scrollTop = log.scrollHeight;
     };
-    const visible = [st.now, ...Array.from(st.visible).filter((x) => x !== st.now)].filter(Boolean).slice(0, 3);
+    const visible = opt.visible || [st.now, ...Array.from(st.visible).filter((x) => x !== st.now)].filter(Boolean).slice(0, 3);
     const body = { sid: st.sid, q, visible, read: Array.from(st.read) };
     try {
       let res = await stream(body);
@@ -585,6 +622,12 @@ export function createGuide({ root, scroll }) {
     const r = await st.opening;
     st.opening = null;
     if (!sameKey || !log.childElementCount) welcome(r);
+    const seen = lsGet().nudged || {};
+    if (r && !st.open && !(r.turns || []).length && !seen[key]) {  // once per report
+      lsSet({ nudged: { ...seen, [key]: 1 } });
+      nudge.hidden = false;
+      setTimeout(() => { nudge.hidden = true; }, 12000);
+    }
     paintMeter();
     if (st.view === 'map') paintMap();
     setTimeout(whereAmI, 300);
@@ -620,7 +663,7 @@ export function createGuide({ root, scroll }) {
       scroll.removeEventListener('scroll', onScroll);
       removeEventListener('keydown', onKey, true);
       removeEventListener('resize', onResize);
-      port.remove(); orb.remove(); spot.remove(); hls.remove(); arrow.remove(); card.remove();
+      port.remove(); orb.remove(); nudge.remove(); selBtn.remove(); spot.remove(); hls.remove(); arrow.remove(); card.remove();
     },
   };
 }

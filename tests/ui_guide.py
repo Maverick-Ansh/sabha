@@ -1,5 +1,5 @@
 """The guide in a real browser (Playwright): orb, port, predicted questions, the walkthrough (spotlight, arrow, card,
-an answer on the card), the map, a "take me to" question and a follow-up. Writes <out>/g_<theme>_N_*.jpg and logs
+an answer on the card), the map, a "take me to" question, a follow-up and asking about selected words. Writes <out>/g_<theme>_N_*.jpg and logs
 timings and console errors. Needs a hub with a report and ready models; easiest with --no-auth on a test port.
 Run: python tests/ui_guide.py http://127.0.0.1:8791 dark web/_shots
 """
@@ -47,5 +47,26 @@ async def main():
         await page.wait_for_function("() => { const m = [...document.querySelectorAll('.gd-msg.ai')].pop(); return m && !m.querySelector('.gd-thinking') && m.textContent.length > 40 }", timeout=200000)
         log("followup answer after", round(time.time() - t, 1), "s; cites:", await page.locator(".gd-cite").count())
         await page.wait_for_timeout(800); await shot("9_followup")
+        # select words on the page: the pill offers to explain them
+        ok = await page.evaluate(r'''() => {
+          const el = [...document.querySelectorAll('.rp-md [data-g]')].find((e) => { const r = e.getBoundingClientRect();
+            return r.top > 120 && r.bottom < innerHeight - 120 && r.right < innerWidth - 460 && e.textContent.trim().length > 80; });
+          if (!el) return false;
+          const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+          while ((n = w.nextNode()) && n.data.trim().length < 40) {}
+          if (!n) return false;
+          const i = n.data.search(/\S/), r = document.createRange();
+          r.setStart(n, i); r.setEnd(n, Math.min(n.data.length, i + 48));
+          const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+          document.querySelector('.rp-scroll').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+          return true; }''')
+        await page.wait_for_timeout(500)
+        log("selection made:", ok, "| pill visible:", await page.locator(".gd-selask").is_visible())
+        await shot("10_select")
+        if await page.locator(".gd-selask").is_visible():
+            await page.click(".gd-selask"); t = time.time()
+            await page.wait_for_function("() => { const m = [...document.querySelectorAll('.gd-msg.ai')].pop(); return m && !m.querySelector('.gd-thinking') && m.textContent.length > 40 }", timeout=200000)
+            log("selection answer after", round(time.time() - t, 1), "s")
+            await page.wait_for_timeout(800); await shot("11_select_answer")
         await b.close()
 asyncio.run(main())
