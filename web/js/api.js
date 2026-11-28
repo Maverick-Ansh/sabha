@@ -11,6 +11,7 @@ function lsGet(k) { try { return localStorage.getItem(k) || ''; } catch { return
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } }
 
 // Read #token=... (possibly mixed with a route like #/watch&token=...), store it, strip it from the URL.
+// Safe to call twice: main.js calls it before the top bar fetches anything, and boot() calls it again.
 export function initToken() {
   const hash = location.hash || '';
   const m = hash.match(/[#&?]token=([^&]+)/);
@@ -21,7 +22,7 @@ export function initToken() {
     if (rest && !rest.startsWith('#')) rest = '#' + rest;
     if (rest === '#') rest = '';
     history.replaceState(null, '', location.pathname + location.search + rest);
-  } else {
+  } else if (!token) {
     token = lsGet(TOKEN_KEY);
   }
   return token;
