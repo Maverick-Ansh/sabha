@@ -1,4 +1,4 @@
-// The orbit: a lotus seen from above, two tiers of see-through petals with a metal finish. The outer
+// The orbit: a lotus seen from above, two tiers of see-through glowing petals. The outer
 // petals end at the tool stations, agents circle the core as glossy orbs, and the mark sits on a glass
 // disc in the middle. Drawn on <canvas>. Light theme: glows use multiply / soft alpha so nothing washes
 // out on paper.
@@ -19,12 +19,13 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
   // glows multiply on the light page (nothing washes out) and add light on the dark one (multiply would hide them)
   const blendNow = () => (document.documentElement.dataset.theme === 'dark' ? 'screen' : 'multiply');
   let BLEND = blendNow();
-  // METAL is the lotus's edge colour: silver-lilac on dark, pewter-violet on light. `art` caches the drawn flower and
-  // `petals` its outline paths; a theme change or a resize drops them.
-  let METAL, art = null, petals = null;
+  // EDGE is the petal edge colour (near-white lilac on dark, deep violet on light), METAL the ring and station rims.
+  // `art` caches the drawn flower; a theme change or a resize drops it.
+  let EDGE, METAL, art = null;
   const inkNow = () => {
     const dark = document.documentElement.dataset.theme === 'dark';
     METAL = dark ? [222, 214, 255] : SUN.map((c) => Math.round(c * 0.55));
+    EDGE = dark ? [238, 233, 255] : SUN.map((c) => Math.round(c * 0.6));
     art = null;
   };
   inkNow();
@@ -85,7 +86,7 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     cx = W / 2; cy = (H - foot) / 2 + 4;
     R = Math.max(60, Math.min((W - 112) / 2, (H - foot - 64) / 2)); // side room for station labels
     sunR = Math.max(22, Math.min(40, R * 0.15));
-    art = null; petals = null;
+    art = null;
     layoutOrbs();
     if (!active) draw();
   }
@@ -180,12 +181,18 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     glow(cx, cy - R * 0.2, R * 0.8, CORAL, 0.05);
     const open = reduce.matches ? 1 : bloomAt < 0 ? 0 : Math.min(1, (t - bloomAt) / 2.2);
     const N = STATIONS.length, step = TAU / N;
-    // the flower never moves: drawn once into a layer when it is open; only the shine travels over it
+    // the flower never moves: drawn once into a layer when it is open
     if (open < 1) lotusArt(ctx, open);
     else {
       if (!art) art = paintLayer(lotusArt);
       ctx.drawImage(art, 0, 0, W, H);
-      shine(t);
+    }
+    // the violet bloom from the core over the petals (dark page)
+    if (BLEND === 'screen') {
+      ctx.globalCompositeOperation = 'screen';
+      glow(cx, cy, R * 0.95, SUN, (0.16 + Math.min(0.08, running * 0.02)) * open);
+      glow(cx, cy, R * 0.48, [196, 182, 255], 0.3 * open);
+      ctx.globalCompositeOperation = 'source-over';
     }
     // a station that just got a call lights its petal in the caller's hue
     for (let i = 0; i < N; i++) {
@@ -343,29 +350,26 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     }
   }
   // ---------- the lotus artwork ----------
-  // Two tiers of seven see-through petals: the outer ones end at the stations, the inner ones sit between them, and
-  // where they cross the edges make a light lattice. Each petal has a metal finish: chrome bands along its glowing
-  // edge, bright rims and a lit ridge across its face (a bent metal sheet), and one faint inner line. A slow light
-  // turns round the flower (shine) and slides along the metal. reach and half are shares of R.
+  // Two tiers of seven see-through almond petals: the outer ones end at the stations, the inner ones sit between
+  // them and end in a glowing node. Each petal: a soft violet face, a bright edge with a violet glow, and two fine
+  // silk lines that meet the edge at the base and the tip. On the dark page a violet bloom from the core lights the
+  // middle of the flower. reach and half are shares of R.
   const TIERS = [
-    { reach: 0.985, half: 0.34, offset: 0, delay: 0 },
-    { reach: 0.64, half: 0.25, offset: 0.5, delay: 0.25 },
+    { reach: 0.985, half: 0.4, offset: 0, delay: 0 },
+    { reach: 0.62, half: 0.3, offset: 0.5, delay: 0.25 },
   ];
   const unfold = (open, delay, i = 0) => {
     const k = Math.max(0, Math.min(1, open * 1.8 - delay - i * 0.035));
     return 1 - Math.pow(1 - k, 3);
   };
   const petalBase = () => sunR * 0.8;
-  // One petal along +x from r0: a narrow base, a full belly, then an ogee (S-curve) into a pointed tip.
-  // Works on a canvas context or a Path2D (which has no beginPath).
+  // One almond petal along +x from r0: a narrow base, a full belly near the inner third, a pointed tip.
   function petalPath(c, r0, L, w) {
-    const b = w * 0.14;
-    if (c.beginPath) c.beginPath();
+    const b = w * 0.12;
+    c.beginPath();
     c.moveTo(r0, -b);
-    c.bezierCurveTo(r0 + L * 0.16, -w * 0.96, r0 + L * 0.5, -w * 1.1, r0 + L * 0.66, -w * 0.76);
-    c.bezierCurveTo(r0 + L * 0.79, -w * 0.5, r0 + L * 0.87, -w * 0.07, r0 + L, 0);
-    c.bezierCurveTo(r0 + L * 0.87, w * 0.07, r0 + L * 0.79, w * 0.5, r0 + L * 0.66, w * 0.76);
-    c.bezierCurveTo(r0 + L * 0.5, w * 1.1, r0 + L * 0.16, w * 0.96, r0, b);
+    c.bezierCurveTo(r0 + L * 0.2, -w * 1.2, r0 + L * 0.76, -w * 0.46, r0 + L, 0);
+    c.bezierCurveTo(r0 + L * 0.76, w * 0.46, r0 + L * 0.2, w * 1.2, r0, b);
     c.closePath();
   }
   // The whole flower (static: cached by paintLayer once the bloom is over).
@@ -378,62 +382,24 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
       const a = -Math.PI / 2 + (i + T.offset) * step;
       c.save(); c.translate(cx, cy); c.rotate(a);
       petalPath(c, r0, L, w);
-      // the face: violet at the base to rose at the tip...
-      const along = c.createLinearGradient(r0, 0, r0 + L, 0);
-      along.addColorStop(0, rgba(SUN, (dark ? 0.1 : 0.08) * e)); along.addColorStop(1, rgba(CORAL, (dark ? 0.16 : 0.12) * e));
-      c.fillStyle = along; c.fill();
-      // ...shaded across like bent metal: bright rims, a dark trough each side, a lit ridge on the midrib
-      const hi = dark ? 1 : 3;
-      const across = c.createLinearGradient(0, -w, 0, w);
-      across.addColorStop(0, `rgba(255,255,255,${0.16 * hi * e})`);
-      across.addColorStop(0.3, 'rgba(255,255,255,0)');
-      across.addColorStop(0.5, `rgba(255,255,255,${0.08 * hi * e})`);
-      across.addColorStop(0.7, 'rgba(255,255,255,0)');
-      across.addColorStop(1, `rgba(255,255,255,${0.06 * hi * e})`);
-      c.fillStyle = across; c.fill();
-      // the edge: chrome bands along its length, glowing
-      const edge = c.createLinearGradient(r0, 0, r0 + L, 0);
-      edge.addColorStop(0, rgba(METAL, 0.3 * e)); edge.addColorStop(0.35, rgba(METAL, 0.95 * e));
-      edge.addColorStop(0.6, rgba(METAL, 0.45 * e)); edge.addColorStop(0.88, rgba(METAL, 0.9 * e)); edge.addColorStop(1, rgba(METAL, 0.6 * e));
-      c.save(); c.shadowColor = rgba(SUN, (dark ? 0.9 : 0.35) * e); c.shadowBlur = dark ? 10 : 4;
-      c.strokeStyle = edge; c.lineWidth = 1.2; c.stroke(); c.restore();
-      petalPath(c, r0 + L * 0.1, L * 0.82, w * 0.55);
-      c.strokeStyle = rgba(METAL, 0.22 * e); c.lineWidth = 0.7; c.stroke();
+      const face = c.createLinearGradient(r0, 0, r0 + L, 0);
+      face.addColorStop(0, rgba(dark ? [184, 170, 255] : SUN, (dark ? 0.2 : 0.12) * e));
+      face.addColorStop(0.55, rgba(SUN, (dark ? 0.08 : 0.05) * e));
+      face.addColorStop(1, rgba(SUN, (dark ? 0.16 : 0.09) * e));
+      c.fillStyle = face; c.fill();
+      c.save(); c.shadowColor = rgba(SUN, (dark ? 1 : 0.4) * e); c.shadowBlur = dark ? 12 : 5;
+      c.strokeStyle = rgba(EDGE, (dark ? 0.9 : 0.8) * e); c.lineWidth = 1.3; c.stroke(); c.restore();
+      for (const [k, al] of [[0.62, 0.26], [0.3, 0.18]]) { // silk lines
+        petalPath(c, r0, L, w * k);
+        c.strokeStyle = rgba(EDGE, al * e); c.lineWidth = 0.7; c.stroke();
+      }
       c.restore();
       if (T.offset) { // a glowing node at each inner tip (the outer tips are the stations)
-        const x = cx + Math.cos(a) * (r0 + L), y = cy + Math.sin(a) * (r0 + L);
-        const g = c.createRadialGradient(x, y, 0, x, y, 7);
-        g.addColorStop(0, rgba(dark ? [255, 255, 255] : METAL, 0.95 * e)); g.addColorStop(0.3, rgba(SUN, 0.35 * e)); g.addColorStop(1, rgba(SUN, 0));
-        c.fillStyle = g; c.beginPath(); c.arc(x, y, 7, 0, TAU); c.fill();
+        const x = cx + Math.cos(a) * (r0 + L), y = cy + Math.sin(a) * (r0 + L), g = c.createRadialGradient(x, y, 0, x, y, 8);
+        g.addColorStop(0, rgba(dark ? [255, 255, 255] : EDGE, 0.95 * e)); g.addColorStop(0.3, rgba(SUN, 0.4 * e)); g.addColorStop(1, rgba(SUN, 0));
+        c.fillStyle = g; c.beginPath(); c.arc(x, y, 8, 0, TAU); c.fill();
       }
     }
-  }
-  // Every petal as one Path2D (for the shine), built once per size.
-  function petalPaths() {
-    if (petals) return petals;
-    const N = STATIONS.length, step = TAU / N, r0 = petalBase(), p = new Path2D();
-    for (const T of TIERS) for (let i = 0; i < N; i++) {
-      const one = new Path2D();
-      petalPath(one, r0, R * T.reach - r0, R * T.half);
-      p.addPath(one, new DOMMatrix().translateSelf(cx, cy).rotateSelf(((-Math.PI / 2 + (i + T.offset) * step) * 180) / Math.PI));
-    }
-    return (petals = p);
-  }
-  // The metal shine: two soft bands of light half a turn apart (a turned metal piece shows two highlights) rotate
-  // slowly; the petal edges catch them brightly, the faces faintly.
-  function shine(t) {
-    if (!ctx.createConicGradient) return;
-    const dark = BLEND === 'screen', g = ctx.createConicGradient(reduce.matches ? -0.9 : t * 0.16, cx, cy);
-    for (const [o, k] of [[0, 1], [0.5, 0.6]]) {
-      g.addColorStop(o, 'rgba(255,255,255,0)'); g.addColorStop(o + 0.07, `rgba(255,255,255,${k})`); g.addColorStop(o + 0.14, 'rgba(255,255,255,0)');
-    }
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    const p = petalPaths();
-    ctx.save();
-    ctx.globalCompositeOperation = dark ? 'screen' : 'source-over';
-    ctx.strokeStyle = g; ctx.lineWidth = 1.4; ctx.globalAlpha = dark ? 0.9 : 0.95; ctx.stroke(p);
-    ctx.fillStyle = g; ctx.globalAlpha = dark ? 0.1 : 0.28; ctx.fill(p);
-    ctx.restore();
   }
   // An outer petal lit by a call: a wash of the caller's hue and a glowing outline.
   function litPetal(angle, rgb, a) {
