@@ -153,8 +153,9 @@ export function createGuide({ root, scroll }) {
     const { x, y } = readingLine();
     let cid = '';
     for (const dy of [0, 24, -24, 60, -60]) {
-      const el = document.elementFromPoint(x, y + dy);
-      const g = el && el.closest && el.closest('[data-g]');
+      // look through the guide's own panels (on a phone the sheet covers the reading line)
+      const el = document.elementsFromPoint(x, y + dy).find((e) => e.closest && e.closest('[data-g]'));
+      const g = el && el.closest('[data-g]');
       if (g && st.by.has(g.dataset.g)) { cid = g.dataset.g; break; }
     }
     if (!cid && st.visible.size) cid = Array.from(st.visible).sort()[0];
@@ -404,7 +405,7 @@ export function createGuide({ root, scroll }) {
     if (side === 'right') { sx = x - 4; sy = clamp(my, y + 24, y + ch - 24); ex = Math.min(mk.right, r.right) + 8; ey = my; }
     else if (side === 'left') { sx = x + cw + 4; sy = clamp(my, y + 24, y + ch - 24); ex = Math.max(mk.left, r.left) - 8; ey = my; }
     else { sx = x + Math.min(cw - 30, Math.max(30, (mk.left + mk.right) / 2 - x)); sy = side === 'below' ? y - 4 : y - 4; ex = (mk.left + mk.right) / 2; ey = side === 'below' ? mk.bottom + 6 : mk.bottom + 6; }
-    const visible = ey > 50 && ey < H - 10 && !(narrow() && ey > y);
+    const visible = !narrow() && ey > 50 && ey < H - 10;  // on a phone the spotlight and the highlight say enough
     line.style.display = visible ? '' : 'none';
     const cx1 = (sx + ex) / 2, cy1 = Math.min(sy, ey) - Math.max(30, Math.abs(ex - sx) * 0.22);
     line.setAttribute('d', `M${sx.toFixed(1)} ${sy.toFixed(1)} Q${cx1.toFixed(1)} ${cy1.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`);
