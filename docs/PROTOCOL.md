@@ -781,5 +781,12 @@ kinds and answers quote the matching parts.
 The walkthrough: a spotlight on the part (the rest of the page dims, scrolling still works), the stop's `mark` words
 highlighted on the page, an arrow drawn from the coach card to them, and the card (stop n of N, title, why it matters,
 the two questions, answered right on the card, Back / Next, dots to jump). Arrows move between stops, `Esc` ends the
-walkthrough (and only that). On a phone the port is a bottom sheet and the card sits at the bottom. Tests:
+walkthrough (and only that). On a phone the port is a bottom sheet, the card sits at the bottom, the orb hides and no
+arrow is drawn. The marked words are never wrapped in the page: a highlight layer follows the words' line boxes
+(`Range.getClientRects`), so drop caps, citation chips and saved pages are untouched.
+
+Select any words on the page (3 to 700 characters inside one part): an "Ask the guide" pill appears over them and asks
+`What does "<words>" mean here?` (up to 4 words) or `Explain this in plain words: "<words>"`, with that part as the
+screen. On a reader's first visit to a report (no turns yet), a nudge beside the orb offers the walkthrough once
+(`localStorage` `sabha.guide.nudged[key]`). Tests:
 `tests/test_guide.py` (hub, fake model), `tests/ui_guide.py` (real browser, screenshots).
