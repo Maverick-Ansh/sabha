@@ -35,6 +35,7 @@ log = logging.getLogger("sabha.research")
 HUES = ("sky", "lilac", "mint", "sun", "rose", "coral")
 STATES = ("carded", "queued", "reading", "rejected", "failed")
 ALIVE_S = 90            # live.json is rewritten at least every 10 s; older than this means the daemon is not running
+STALE_S = 6 * 3600      # "running" with no live.json for this long: the box ended mid-run (shown as stopped)
 SUMMARY_TTL_S = 300
 DOC_MAX = 200 * 1024
 SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,80}$")
@@ -195,7 +196,12 @@ class Research:
             plan = self._cached(os.path.join(mroot, "plan.json"), lambda p: read_json(p, {}) or {}, {})
             head = self._cached(os.path.join(mroot, "brief.md"), lambda p: _read_text(p, 600), "")
             tm = re.search(r"^title:\s*(.+)$", head, re.M) or re.search(r"^#\s+(.+)$", head, re.M)
-            out.append({"id": name, "status": st.get("status") or "waiting", "error": st.get("error") or "",
+            status, error = st.get("status") or "waiting", st.get("error") or ""
+            if status == "running":  # a box that died mid-run leaves "running" for good (an earlier box's run in the repo)
+                ep = (read_json(os.path.join(mroot, "state", "live.json"), {}) or {}).get("epoch") or 0
+                if not isinstance(ep, (int, float)) or time.time() - ep > STALE_S:
+                    status, error = "stopped", error or "the box it ran on ended before the run finished"
+            out.append({"id": name, "status": status, "error": error,
                         "started": _epoch(st.get("started")),
                         "title": (_read_text(os.path.join(mroot, "state", "report_title.txt"), 300).strip()  # the finished report's own title
                                   or (tm.group(1).strip() if tm else name))[:120],
@@ -217,8 +223,11 @@ class Research:
         running = [m for m in ms if m["status"] == "running"]
         if running:
             return max(running, key=lambda m: m["started"])["id"]
-        waiting = [m for m in ms if m["status"] != "done"]
-        return (waiting[0] if waiting else ms[-1])["id"]
+        waiting = [m for m in ms if m["status"] == "waiting"]
+        if waiting:
+            return waiting[0]["id"]
+        # every box numbers its missions from 001, so the last name is not the newest: the latest started one is
+        return max(ms, key=lambda m: m["started"])["id"]
 
     # ------------------------------------------------------------ one mission, read once per request
 
