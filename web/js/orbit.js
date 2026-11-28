@@ -1,5 +1,7 @@
 // The orbit: a lotus seen from above. Each outer petal ends at a tool station, agents circle the
-// core as glossy orbs, and the mark sits on a glass disc in the middle. Drawn on <canvas>.
+// core as glossy orbs, and the mark sits on a glass disc in the middle. The petals are see-through with
+// glowing edges and fine silk lines, the inner ones end where two outer petals touch, and light rays
+// leave the core. Drawn on <canvas>; the still flower is cached in a layer.
 // Light theme: glows use multiply / soft alpha so nothing washes out on paper.
 import { subscribe, getState, agents, agentById } from './store.js';
 import { rgbOf, rgba, hueOf, stationFor, STATIONS, truncate, statusLabel } from './format.js';
@@ -18,7 +20,8 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
   // glows multiply on the light page (nothing washes out) and add light on the dark one (multiply would hide them)
   const blendNow = () => (document.documentElement.dataset.theme === 'dark' ? 'screen' : 'multiply');
   let BLEND = blendNow();
-  addEventListener('sabha-theme', () => { INK = rgbOf('ink'); PAPER = rgbOf('paper'); DISC = rgbOf('disc'); BLEND = blendNow(); });
+  let art = null; // the drawn flower, cached once it has opened; a resize or a theme change drops it
+  addEventListener('sabha-theme', () => { INK = rgbOf('ink'); PAPER = rgbOf('paper'); DISC = rgbOf('disc'); BLEND = blendNow(); art = null; });
   let W = 0, H = 0, dpr = 1, cx = 0, cy = 0, R = 0, sunR = 30;
   let active = false, raf = 0, last = 0, clock = 0, sunFlare = -9, bloomAt = -1;
   const orbs = new Map();         // agent_id -> orb state ('r:<track>' for a research agent)
@@ -75,6 +78,7 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     cx = W / 2; cy = (H - foot) / 2 + 4;
     R = Math.max(60, Math.min((W - 112) / 2, (H - foot - 64) / 2)); // side room for station labels
     sunR = Math.max(22, Math.min(40, R * 0.15));
+    art = null;
     layoutOrbs();
     if (!active) draw();
   }
@@ -169,16 +173,26 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     glow(cx, cy - R * 0.2, R * 0.8, CORAL, 0.05);
     const open = reduce.matches ? 1 : bloomAt < 0 ? 0 : Math.min(1, (t - bloomAt) / 1.9);
     const N = STATIONS.length, step = TAU / N;
-    const drift = reduce.matches ? 0 : Math.sin(t * 0.11) * 0.05;
+    if (open < 1) lotusArt(ctx, open);
+    else {
+      if (!art) art = paintLayer(lotusArt);
+      ctx.drawImage(art, 0, 0, W, H);
+    }
+    // a station that just got a call lights its petal in the caller's hue
     for (let i = 0; i < N; i++) {
       const pl = pulses[STATIONS[i]], age = pl ? t - pl.t : 9;
-      petal(-Math.PI / 2 + i * step, R * 0.99, R * 0.47, 0.115, 0.045, open, i, t, age < 1.6 ? { rgb: pl.rgb, a: 0.26 * (1 - age / 1.6) } : null);
+      if (age < 1.6) litPetal(-Math.PI / 2 + i * step, pl.rgb, 1 - age / 1.6);
     }
-    for (let i = 0; i < N; i++) petal(-Math.PI / 2 + (i + 0.5) * step + drift, R * 0.6, R * 0.3, 0.12, 0.06, open, i + 3, t);
+    // violet light from the core over the petals (dark page)
+    if (BLEND === 'screen') {
+      ctx.globalCompositeOperation = 'screen';
+      glow(cx, cy, R * 0.62, SUN, (0.16 + Math.min(0.08, running * 0.02)) * open);
+      ctx.globalCompositeOperation = 'source-over';
+    }
 
     // the ring, with one slow glint running round it
     ctx.lineWidth = 1;
-    ctx.strokeStyle = rgba(SUN, 0.2 * open); ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = rgba(SUN, (BLEND === 'screen' ? 0.45 : 0.3) * open); ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
     if (ctx.createConicGradient && open === 1) {
       const sweep = reduce.matches ? -0.6 : t * 0.22;
       const g = ctx.createConicGradient(sweep, cx, cy);
@@ -215,9 +229,11 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
         glow(p.x, p.y, 20, pl.rgb, 0.35 * (1 - k));
       }
       ctx.globalAlpha = open;
-      ctx.fillStyle = age < 1.4 ? rgba(pl.rgb, 1) : rgba(DISC, 1);
-      ctx.strokeStyle = age < 1.4 ? rgba(pl.rgb, 1) : rgba(SUN, 0.55); ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, TAU); ctx.fill(); ctx.stroke();
+      // a glowing pearl at the petal tip; a call fills it with the caller's hue
+      if (age >= 1.4) { ctx.globalCompositeOperation = BLEND; glow(p.x, p.y, 13, SUN, 0.6); ctx.globalCompositeOperation = 'source-over'; }
+      ctx.fillStyle = age < 1.4 ? rgba(pl.rgb, 1) : BLEND === 'screen' ? 'rgba(246,243,255,1)' : rgba(DISC, 1);
+      ctx.strokeStyle = age < 1.4 ? rgba(pl.rgb, 1) : rgba(SUN, 0.8); ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 3.8, 0, TAU); ctx.fill(); ctx.stroke();
       const lx = cx + Math.cos(p.a) * (R + 18), ly = cy + Math.sin(p.a) * (R + 18);
       ctx.font = `600 10px ${SANS}`;
       ctx.textAlign = Math.abs(Math.cos(p.a)) < 0.3 ? 'center' : Math.cos(p.a) > 0 ? 'left' : 'right';
@@ -246,6 +262,11 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     ctx.fillStyle = disc; ctx.beginPath(); ctx.arc(cx, cy, dR, 0, TAU); ctx.fill();
     ctx.restore();
     ctx.strokeStyle = rgba(DISC, 0.95); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, dR, 0, TAU); ctx.stroke();
+    ctx.save(); // a glowing violet rim on the disc
+    ctx.shadowColor = rgba(SUN, 0.9); ctx.shadowBlur = 14;
+    ctx.strokeStyle = rgba(SUN, (BLEND === 'screen' ? 0.85 : 0.5) * open); ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(cx, cy, dR + 1, 0, TAU); ctx.stroke();
+    ctx.restore();
     const gs = dR * 1.34 * (1 + flare * 0.12), k32 = gs / 32;
     ctx.save();
     ctx.translate(cx - gs / 2, cy - gs / 2 - dR * 0.03); ctx.scale(k32, k32);
@@ -314,25 +335,94 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
       ctx.globalAlpha = 1;
     }
   }
-  // One petal from the core out to `tip`, `half` wide at its belly. `open` (0..1) unfolds it; `lit` tints it.
-  function petal(angle, tip, half, a0, a1, open, i, t, lit) {
-    const k = Math.max(0, Math.min(1, open * 1.7 - i * 0.07));
-    if (k <= 0) return;
-    const e = 1 - Math.pow(1 - k, 3);
-    const sway = reduce.matches ? 1 : 1 + Math.sin(t * 0.8 + i * 1.7) * 0.014;
-    const r0 = sunR * 0.9, r1 = r0 + (tip - r0) * e * sway, w = half * (0.35 + 0.65 * e), L = r1 - r0;
-    ctx.save();
-    ctx.translate(cx, cy); ctx.rotate(angle);
-    ctx.beginPath();
-    ctx.moveTo(r0, 0);
-    ctx.bezierCurveTo(r0 + L * 0.3, -w, r0 + L * 0.74, -w * 0.82, r1, 0);
-    ctx.bezierCurveTo(r0 + L * 0.74, w * 0.82, r0 + L * 0.3, w, r0, 0);
-    const g = ctx.createLinearGradient(r0, 0, r1, 0);
-    g.addColorStop(0, rgba(SUN, a0 * e)); g.addColorStop(1, rgba(CORAL, a1 * e));
-    ctx.fillStyle = g; ctx.fill();
-    if (lit) { ctx.fillStyle = rgba(lit.rgb, lit.a); ctx.fill(); }
-    ctx.strokeStyle = `rgba(255,255,255,${0.7 * e})`; ctx.lineWidth = 1; ctx.stroke();
+  // ---------- the lotus artwork ----------
+  // Outer petals end at the stations; inner petals sit between them and end exactly where two outer petals touch
+  // (found by walking out along the line halfway between them), which is where a glowing node sits. Each petal:
+  // a faint violet face, a bright edge with a violet glow, and silk lines that fan from the base to the tip.
+  // Fine light rays leave the core under the disc. half is a share of R.
+  const OUTER_HALF = 0.32, INNER_HALF = 0.22;
+  const petalBase = () => sunR * 0.9;
+  // One petal along +x from r0: a narrow base, a round belly near 40% of its length, then an S-curve into a sharp
+  // tip. Works on a canvas context or a Path2D (which has no beginPath).
+  function petalPath(c, r0, L, w) {
+    const b = w * 0.12;
+    if (c.beginPath) c.beginPath();
+    c.moveTo(r0, -b);
+    c.bezierCurveTo(r0 + L * 0.16, -w * 0.96, r0 + L * 0.5, -w * 1.1, r0 + L * 0.66, -w * 0.76);
+    c.bezierCurveTo(r0 + L * 0.79, -w * 0.5, r0 + L * 0.87, -w * 0.07, r0 + L, 0);
+    c.bezierCurveTo(r0 + L * 0.87, w * 0.07, r0 + L * 0.79, w * 0.5, r0 + L * 0.66, w * 0.76);
+    c.bezierCurveTo(r0 + L * 0.5, w * 1.1, r0 + L * 0.16, w * 0.96, r0, b);
+    c.closePath();
+  }
+  // How far out two neighbouring outer petals still overlap, on the line halfway between them.
+  function touchR(r0, L, w) {
+    const tc = document.createElement('canvas').getContext('2d'), p = new Path2D();
+    petalPath(p, r0, L, w);
+    const a = Math.PI / STATIONS.length, ca = Math.cos(a), sa = Math.sin(a);
+    let rt = 0;
+    for (let r = r0; r <= r0 + L; r += 0.5) if (tc.isPointInPath(p, r * ca, r * sa)) rt = r;
+    return rt > r0 + 4 ? rt : R * 0.6;
+  }
+  function lotusArt(c, open) {
+    const N = STATIONS.length, step = TAU / N, r0 = petalBase(), dark = BLEND === 'screen';
+    const EDGE = dark ? [238, 233, 255] : SUN.map((v) => Math.round(v * 0.6));
+    const Lo = R * 0.985 - r0, wo = R * OUTER_HALF, rt = touchR(r0, Lo, wo);
+    const tiers = [{ L: Lo, w: wo, off: 0, delay: 0, silk: [0.78, 0.56, 0.34, 0.14] },
+      { L: rt - r0, w: R * INNER_HALF, off: 0.5, delay: 0.3, silk: [0.66, 0.36] }];
+    // light rays from the core (the disc covers their roots)
+    const er = Math.max(0, Math.min(1, open * 1.6 - 0.4));
+    if (er > 0) {
+      const r1 = sunR * 1.05, r2 = sunR * (1.6 + 1.3 * er), g = c.createRadialGradient(cx, cy, r1, cx, cy, r2);
+      g.addColorStop(0, rgba(dark ? [214, 204, 255] : SUN, (dark ? 0.55 : 0.4) * er)); g.addColorStop(1, rgba(SUN, 0));
+      c.beginPath();
+      for (let j = 0; j < 72; j++) {
+        const a = (j / 72) * TAU, rr = r2 * (j % 3 ? 0.82 : 1);
+        c.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); c.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+      }
+      c.strokeStyle = g; c.lineWidth = 0.6; c.stroke();
+    }
+    for (const T of tiers) for (let i = 0; i < N; i++) {
+      const k = Math.max(0, Math.min(1, open * 1.8 - T.delay - i * 0.035)), e = 1 - Math.pow(1 - k, 3);
+      if (e <= 0) continue;
+      const L = T.L * (0.3 + 0.7 * e), w = T.w * (0.3 + 0.7 * e), a = -Math.PI / 2 + (i + T.off) * step;
+      c.save(); c.translate(cx, cy); c.rotate(a);
+      petalPath(c, r0, L, w);
+      const face = c.createLinearGradient(r0, 0, r0 + L, 0);
+      face.addColorStop(0, rgba(SUN, (dark ? 0.24 : 0.14) * e)); face.addColorStop(0.6, rgba(SUN, (dark ? 0.06 : 0.04) * e));
+      face.addColorStop(1, rgba(SUN, (dark ? 0.12 : 0.08) * e));
+      c.fillStyle = face; c.fill();
+      for (const kk of T.silk) { petalPath(c, r0, L, w * kk); c.strokeStyle = rgba(EDGE, (dark ? 0.13 : 0.12) * e); c.lineWidth = 0.55; c.stroke(); }
+      petalPath(c, r0, L, w);
+      c.shadowColor = rgba(SUN, (dark ? 1 : 0.4) * e); c.shadowBlur = dark ? 10 : 4;
+      c.strokeStyle = rgba(EDGE, (dark ? 0.92 : 0.85) * e); c.lineWidth = 1.2; c.stroke();
+      c.restore();
+    }
+    // a glowing node where two outer petals touch (the inner tips meet it)
+    const en = Math.max(0, Math.min(1, open * 1.8 - 0.6));
+    if (en > 0) for (let i = 0; i < N; i++) {
+      const a = -Math.PI / 2 + (i + 0.5) * step, x = cx + Math.cos(a) * rt, y = cy + Math.sin(a) * rt;
+      const g = c.createRadialGradient(x, y, 0, x, y, 9);
+      g.addColorStop(0, rgba(dark ? [255, 255, 255] : EDGE, 0.95 * en)); g.addColorStop(0.25, rgba(SUN, 0.45 * en)); g.addColorStop(1, rgba(SUN, 0));
+      c.fillStyle = g; c.beginPath(); c.arc(x, y, 9, 0, TAU); c.fill();
+    }
+  }
+  // An outer petal lit by a call: a wash of the caller's hue and a glowing outline.
+  function litPetal(angle, rgb, a) {
+    const r0 = petalBase();
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(angle);
+    petalPath(ctx, r0, R * 0.985 - r0, R * OUTER_HALF);
+    ctx.fillStyle = rgba(rgb, 0.2 * a); ctx.fill();
+    ctx.shadowColor = rgba(rgb, 0.85 * a); ctx.shadowBlur = 14;
+    ctx.strokeStyle = rgba(rgb, 0.95 * a); ctx.lineWidth = 1.4; ctx.stroke();
     ctx.restore();
+  }
+  function paintLayer(fn) {
+    const c = document.createElement('canvas');
+    c.width = canvas.width; c.height = canvas.height;
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fn(g, 1);
+    return c;
   }
   function spaced(text, x, y) {
     if ('letterSpacing' in ctx) { ctx.letterSpacing = '1.4px'; ctx.fillText(text, x, y); ctx.letterSpacing = '0px'; }
