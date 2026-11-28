@@ -340,18 +340,16 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
   // (found by walking out along the line halfway between them), which is where a glowing node sits. Each petal:
   // a faint violet face, a bright edge with a violet glow, and silk lines that fan from the base to the tip.
   // Fine light rays leave the core under the disc. half is a share of R.
-  const OUTER_HALF = 0.32, INNER_HALF = 0.22;
+  const OUTER_HALF = 0.42, INNER_HALF = 0.3;
   const petalBase = () => sunR * 0.9;
-  // One petal along +x from r0: a narrow base, a round belly near 40% of its length, then an S-curve into a sharp
-  // tip. Works on a canvas context or a Path2D (which has no beginPath).
+  // One petal along +x from r0: a narrow base, rounded sides widest near 40% of its length (0.675 w), a sharp tip
+  // (~78 degrees). Works on a canvas context or a Path2D (which has no beginPath).
   function petalPath(c, r0, L, w) {
     const b = w * 0.12;
     if (c.beginPath) c.beginPath();
     c.moveTo(r0, -b);
-    c.bezierCurveTo(r0 + L * 0.16, -w * 0.96, r0 + L * 0.5, -w * 1.1, r0 + L * 0.66, -w * 0.76);
-    c.bezierCurveTo(r0 + L * 0.79, -w * 0.5, r0 + L * 0.87, -w * 0.07, r0 + L, 0);
-    c.bezierCurveTo(r0 + L * 0.87, w * 0.07, r0 + L * 0.79, w * 0.5, r0 + L * 0.66, w * 0.76);
-    c.bezierCurveTo(r0 + L * 0.5, w * 1.1, r0 + L * 0.16, w * 0.96, r0, b);
+    c.bezierCurveTo(r0 + L * 0.12, -w * 0.95, r0 + L * 0.62, -w * 0.85, r0 + L, 0);
+    c.bezierCurveTo(r0 + L * 0.62, w * 0.85, r0 + L * 0.12, w * 0.95, r0, b);
     c.closePath();
   }
   // How far out two neighbouring outer petals still overlap, on the line halfway between them.
@@ -402,8 +400,10 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     if (en > 0) for (let i = 0; i < N; i++) {
       const a = -Math.PI / 2 + (i + 0.5) * step, x = cx + Math.cos(a) * rt, y = cy + Math.sin(a) * rt;
       const g = c.createRadialGradient(x, y, 0, x, y, 9);
-      g.addColorStop(0, rgba(dark ? [255, 255, 255] : EDGE, 0.95 * en)); g.addColorStop(0.25, rgba(SUN, 0.45 * en)); g.addColorStop(1, rgba(SUN, 0));
+      g.addColorStop(0, rgba(SUN, 0.7 * en)); g.addColorStop(1, rgba(SUN, 0));
       c.fillStyle = g; c.beginPath(); c.arc(x, y, 9, 0, TAU); c.fill();
+      c.fillStyle = dark ? `rgba(250,248,255,${en})` : rgba(EDGE, en);
+      c.beginPath(); c.arc(x, y, 2.4, 0, TAU); c.fill();
     }
   }
   // An outer petal lit by a call: a wash of the caller's hue and a glowing outline.
