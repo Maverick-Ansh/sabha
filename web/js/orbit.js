@@ -199,6 +199,13 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(drift); ctx.translate(-cx, -cy);
     innerArt(ctx, open);
     ctx.restore();
+    // light from the core over the petals (dark page only: on paper the pale bases already read as lit)
+    if (BLEND === 'screen') {
+      ctx.globalCompositeOperation = 'screen';
+      glow(cx, cy, R * 0.82, SUN, (0.12 + Math.min(0.08, running * 0.02)) * open);
+      glow(cx, cy, R * 0.42, CORAL, 0.07 * open);
+      ctx.globalCompositeOperation = 'source-over';
+    }
 
     // the bezel ring, with one slow gold glint running round it
     ctx.lineWidth = 1;
@@ -284,6 +291,12 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     // darkened lilac on the light page, lightened lilac on the dark one (the dark version vanished: seen on a phone)
     ctx.font = `600 9.5px ${SANS}`;
+    { // a soft pill under the label: it sits on the inner petals
+      const text = running ? `${running} IN SESSION` : 'IN SESSION';
+      const pw = ctx.measureText(text).width + text.length * 1.4 + 14, py = cy + dR + 17;
+      ctx.fillStyle = rgba(PAPER, 0.78 * open);
+      ctx.beginPath(); ctx.roundRect ? ctx.roundRect(cx - pw / 2, py - 8, pw, 16, 8) : ctx.rect(cx - pw / 2, py - 8, pw, 16); ctx.fill();
+    }
     ctx.fillStyle = BLEND === 'screen' ? rgba(SUN.map((c) => c + (255 - c) * 0.55), 0.95) : rgba(SUN.map((c) => c * 0.72), 0.95);
     spaced(running ? `${running} IN SESSION` : 'IN SESSION', cx, cy + dR + 17);
 
@@ -391,7 +404,7 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     const g = c.createLinearGradient(r0, 0, r0 + L, 0);
     g.addColorStop(0, dark ? rgba(SUN, (0.16 + 0.14 * k) * e) : `rgba(255,255,255,${0.6 * e})`);
     g.addColorStop(0.55, rgba(SUN, (dark ? 0.08 : 0.06) * e));
-    g.addColorStop(1, rgba(CORAL, (dark ? 0.24 + 0.08 * k : 0.22 + 0.08 * k) * e));
+    g.addColorStop(1, rgba(CORAL, (dark ? 0.36 + 0.1 * k : 0.22 + 0.08 * k) * e));
     c.fillStyle = g; c.fill();
     petalPath(c, r0, L, w, true);
     c.fillStyle = `rgba(255,255,255,${SHEEN * e})`; c.fill();
