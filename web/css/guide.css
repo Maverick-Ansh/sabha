@@ -109,9 +109,10 @@
 .gd-line { fill: none; stroke: rgba(var(--core-b-rgb), .95); stroke-width: 2.2; stroke-linecap: round; filter: drop-shadow(0 0 6px rgba(var(--core-b-rgb), .55)); }
 .gd-line.draw { transition: stroke-dashoffset .75s cubic-bezier(.3, .7, .2, 1) .15s; }
 .gd-tip { fill: rgba(var(--core-b-rgb), 1); }
-mark.gd-mark { color: inherit; padding: 0 1px; border-radius: 3px; background: linear-gradient(100deg, rgba(var(--core-b-rgb), .42), rgba(var(--core-a-rgb), .36)) no-repeat 0 100% / 100% 100%;
-  box-shadow: 0 0 0 1px rgba(var(--core-b-rgb), .25); animation: gd-hl .8s var(--ease) .35s both; }
-@keyframes gd-hl { from { background-size: 0 100%; } to { background-size: 100% 100%; } }
+.gd-hls { position: fixed; inset: 0; z-index: 40; pointer-events: none; }
+.gd-hls i { position: fixed; border-radius: 4px; background: linear-gradient(100deg, rgba(var(--core-b-rgb), .34), rgba(var(--core-a-rgb), .28));
+  box-shadow: 0 0 0 1px rgba(var(--core-b-rgb), .28), 0 0 16px rgba(var(--core-b-rgb), .22); transform-origin: left center; animation: gd-hl .7s var(--ease) .3s both; }
+@keyframes gd-hl { from { transform: scaleX(0); opacity: .4; } to { transform: none; opacity: 1; } }
 .gd-card { position: fixed; z-index: 42; width: min(350px, calc(100vw - 16px)); max-height: calc(100vh - 100px); overflow-y: auto; padding: 14px 16px 12px; border-radius: 20px;
   background: rgba(var(--glass-rgb), .97); border: 1px solid rgba(var(--core-a-rgb), .3); box-shadow: var(--shadow-lg), 0 0 40px rgba(var(--core-a-rgb), .18);
   backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px); transition: left .45s var(--ease), top .45s var(--ease); }
@@ -145,5 +146,5 @@ mark.gd-mark { color: inherit; padding: 0 1px; border-radius: 3px; background: l
   .gd-orb { right: 14px; bottom: 14px; }
   .gd-card { left: 8px !important; right: 8px; width: auto; }
 }
-@media (prefers-reduced-motion: reduce) { .gd-port, .gd-card, .gd-chip, mark.gd-mark, .gd-spot, .gd-orb.ping::after, .gd-eye { animation: none; transition: none; } }
-@media print { .gd-port, .gd-orb, .gd-spot, .gd-arrow, .gd-card { display: none !important; } mark.gd-mark { background: none; box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) { .gd-port, .gd-card, .gd-chip, .gd-hls i, .gd-spot, .gd-orb.ping::after, .gd-eye { animation: none; transition: none; } }
+@media print { .gd-port, .gd-orb, .gd-spot, .gd-hls, .gd-arrow, .gd-card { display: none !important; } }

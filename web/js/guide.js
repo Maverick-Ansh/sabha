@@ -6,7 +6,7 @@
 // - Map: the report cut into parts, what to read and what to skim, how long each takes, what you have read.
 // - Questions it expects you to have at the part you stopped on, one tap to ask.
 // The page is cut into parts here (the page is what gets marked); the hub plans, predicts and answers (sabha/guide.py).
-import { h, icon, clear, setText, autogrow } from './dom.js';
+import { h, icon, clear, setText, autogrow, replace } from './dom.js';
 import { post, getToken } from './api.js';
 import { renderInto } from './md.js';
 import { lotusGlyph } from './lotus.js';
@@ -250,10 +250,12 @@ export function createGuide({ root, scroll }) {
     setTimeout(() => flash(c), reduced() ? 0 : 380);
   }
 
-  // mark words on the page: find them in the part's text (case and spacing ignored), wrap each touched text node
-  function markWords(c, words) {
+  // The words to look at: found in the part's text (case and spacing ignored) and returned as a Range. The page is
+  // never changed: a highlight layer follows the Range's line boxes (wrapping them in <mark> broke the answer's drop
+  // cap, whose floated first letter then sat inside the mark).
+  function findWords(c, words) {
     const want = String(words || '').toLowerCase().replace(/\s+/g, ' ').trim();
-    if (!want) return [];
+    if (!want) return null;
     const nodes = [];
     for (const el of c.els) {
       const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -269,34 +271,22 @@ export function createGuide({ root, scroll }) {
         flat += ch; map.push([nd, i]);
       }
     }
-    let at = flat.indexOf(want);
-    if (at < 0) at = flat.indexOf(want.split(' ').slice(0, 5).join(' '));
-    if (at < 0) return [];
-    const end = Math.min(flat.length, at + want.length) - 1;
-    const segs = new Map();
-    for (let i = at; i <= end; i++) {
-      const [nd, off] = map[i];
-      const sg = segs.get(nd) || [off, off];
-      sg[0] = Math.min(sg[0], off); sg[1] = Math.max(sg[1], off);
-      segs.set(nd, sg);
-    }
-    const marks = [];
-    for (const [nd, [a, b]] of segs) {
-      if (nd.parentElement && nd.parentElement.closest('.rp-cite')) continue;
-      const r = document.createRange();
-      r.setStart(nd, a); r.setEnd(nd, b + 1);
-      const mk = h('mark.gd-mark');
-      try { r.surroundContents(mk); marks.push(mk); } catch { /* crosses an element: skip that node */ }
-    }
-    return marks;
+    let at = flat.indexOf(want), len = want.length;
+    if (at < 0) { const pre = want.split(' ').slice(0, 5).join(' '); at = flat.indexOf(pre); len = pre.length; }
+    if (at < 0 || !map.length) return null;
+    const [n0, o0] = map[at], [n1, o1] = map[Math.min(map.length - 1, at + len - 1)];
+    const r = document.createRange();
+    try { r.setStart(n0, o0); r.setEnd(n1, o1 + 1); } catch { return null; }
+    return r;
   }
-  function unmark() {
-    for (const mk of root.querySelectorAll('mark.gd-mark')) {
-      const p = mk.parentNode;
-      while (mk.firstChild) p.insertBefore(mk.firstChild, mk);
-      mk.remove(); p.normalize();
-    }
+  const hls = h('div.gd-hls', { 'aria-hidden': 'true' });
+  function paintHl(range) {
+    const rects = range ? Array.from(range.getClientRects()).filter((x) => x.width > 1 && x.height < 64) : [];
+    while (hls.children.length > rects.length) hls.lastChild.remove();
+    while (hls.children.length < rects.length) hls.appendChild(h('i'));
+    rects.forEach((x, i) => Object.assign(hls.children[i].style, { left: x.left - 2 + 'px', top: x.top + 1 + 'px', width: x.width + 4 + 'px', height: x.height - 2 + 'px' }));
   }
+  function unmark() { clear(hls); }
 
   // ---------- the walkthrough ----------
   const spot = h('div.gd-spot', { hidden: true });
@@ -313,7 +303,7 @@ export function createGuide({ root, scroll }) {
   arrow.appendChild(line);
   arrow.style.display = 'none';
   const card = h('div.gd-card', { hidden: true, role: 'dialog', 'aria-label': 'Walkthrough' });
-  root.append(spot, arrow, card);
+  root.append(spot, hls, arrow, card);
 
   async function startTour(from) {
     if (!st.sid) return;
@@ -331,8 +321,8 @@ export function createGuide({ root, scroll }) {
     }
     const stops = (plan.stops || []).filter((s) => st.by.has(s.chunk));
     if (!stops.length) return;
-    st.tour = { i: 0, stops, intro: plan.intro || '' };
-    if (narrow()) setOpen(false);
+    st.tour = { i: 0, stops, intro: plan.intro || '', wasOpen: st.open };
+    if (st.open) setOpen(false);  // the card is the guide now; the port comes back when the walkthrough ends
     root.classList.add('gd-touring');
     spot.hidden = false; card.hidden = false; arrow.style.display = '';
     goStop(from || 0);
@@ -340,8 +330,10 @@ export function createGuide({ root, scroll }) {
   }
   function endTour() {
     if (!st.tour) return;
+    const back = st.tour.wasOpen;
     st.tour = null;
     unmark();
+    if (back && st.shown) setOpen(true);
     root.classList.remove('gd-touring');
     spot.hidden = true; card.hidden = true; arrow.style.display = 'none';
     tourBtn.classList.remove('on');
@@ -352,13 +344,13 @@ export function createGuide({ root, scroll }) {
     t.i = clamp(i, 0, t.stops.length - 1);
     const stop = t.stops[t.i], c = st.by.get(stop.chunk);
     unmark();
-    t.marks = markWords(c, stop.mark);
+    t.range = findWords(c, stop.mark);
     t.c = c; t.drawn = false;
     st.read.add(c.id); paintMeter();
-    bring(c, t.marks[0]);
+    bring(c, t.range);
     const ans = h('div.gd-card-ans');
     const dots = h('div.gd-dots', null, t.stops.map((_, j) => h('button.gd-dot' + (j === t.i ? '.on' : j < t.i ? '.done' : ''), { 'aria-label': `Stop ${j + 1}`, onclick: () => goStop(j) })));
-    clear(card).append(
+    replace(card,  // dom.js append: the native one prints a null child as "null"
       h('div.gd-card-top', null, h('span.gd-step.micro', null, `stop ${t.i + 1} of ${t.stops.length}`), h('span.micro.dim.ellipsis', null, label(c)),
         h('button.gd-x', { title: 'End the walkthrough (Esc)', 'aria-label': 'End the walkthrough', onclick: endTour }, icon('x', 14))),
       t.i === 0 && t.intro ? h('p.gd-intro', null, t.intro) : null,
@@ -386,7 +378,9 @@ export function createGuide({ root, scroll }) {
     const pad = 12;
     Object.assign(spot.style, { top: r.top - pad + 'px', left: r.left - pad - 4 + 'px', width: r.width + pad * 2 + 8 + 'px', height: r.height + pad * 2 + 'px' });
     const W = root.clientWidth, H = root.clientHeight, cw = card.offsetWidth, ch = card.offsetHeight;
-    const mk = t.marks && t.marks[0] ? t.marks[0].getBoundingClientRect() : { top: r.top + 10, bottom: r.top + 30, left: r.left, right: r.left + 160 };
+    paintHl(t.range);
+    const first = t.range ? Array.from(t.range.getClientRects()).find((x) => x.width > 1 && x.height < 64) : null;
+    const mk = first || { top: r.top + 10, bottom: r.top + 30, left: r.left, right: r.left + 160 };
     let x, y, side;
     if (narrow()) { side = 'bottom'; x = 8; y = H - ch - 8; }
     else if (r.right + 40 + cw < W - 12) { side = 'right'; x = r.right + 40; y = clamp(mk.top - 46, 70, H - ch - 14); }
@@ -626,7 +620,7 @@ export function createGuide({ root, scroll }) {
       scroll.removeEventListener('scroll', onScroll);
       removeEventListener('keydown', onKey, true);
       removeEventListener('resize', onResize);
-      port.remove(); orb.remove(); spot.remove(); arrow.remove(); card.remove();
+      port.remove(); orb.remove(); spot.remove(); hls.remove(); arrow.remove(); card.remove();
     },
   };
 }

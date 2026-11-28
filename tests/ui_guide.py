@@ -27,7 +27,7 @@ async def main():
         await page.click(".gd-start >> nth=0"); t = time.time()
         await page.wait_for_selector(".gd-card:not([hidden])", timeout=200000); log("tour card after", round(time.time() - t, 1), "s")
         await page.wait_for_timeout(2600); await shot("4_tour1")
-        log("marks on page:", await page.locator("mark.gd-mark").count(), "| stops:", await page.locator(".gd-dot").count())
+        log("marks on page:", await page.locator(".gd-hls i").count(), "| stops:", await page.locator(".gd-dot").count())
         await page.click(".gd-card button:has-text('Next')"); await page.wait_for_timeout(2600); await shot("5_tour2")
         chip = page.locator(".gd-card-ask .gd-chip").first
         if await chip.count():
