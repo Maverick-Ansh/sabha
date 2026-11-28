@@ -31,7 +31,7 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     art = null;
   };
   inkNow();
-  addEventListener('sabha-theme', () => { INK = rgbOf('ink'); PAPER = rgbOf('paper'); DISC = rgbOf('disc'); BLEND = blendNow(); inkNow(); });
+  addEventListener('sabha-theme', () => { INK = rgbOf('ink'); PAPER = rgbOf('paper'); DISC = rgbOf('disc'); BLEND = blendNow(); inkNow(); if (!active) draw(); });
   let W = 0, H = 0, dpr = 1, cx = 0, cy = 0, R = 0, sunR = 30;
   let active = false, raf = 0, last = 0, clock = 0, sunFlare = -9, bloomAt = -1;
   const orbs = new Map();         // agent_id -> orb state ('r:<track>' for a research agent)
@@ -346,13 +346,16 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
   // each pair of stations), seven broad back petals between the stations, seven petals that end AT the stations,
   // seven inner petals, a cup of fourteen, then a ring of gold stamens round the core. Every petal: pale violet base
   // to rose tip, one lit half (a carved look), an outline, an engraved inner contour, a midrib and (big ones) veins.
-  // reach and half are shares of R; delay is when the tier opens during the bloom (back tiers first).
+  // reach and half are shares of R; depth 0 (back) .. 1 (front) sets the shade (front tiers are lighter, as if lit
+  // from the core); delay is when the tier opens during the bloom (back tiers first). Petals are SOLID, so a tier
+  // hides what lies behind it and the back tier only shows in the gaps (a painted lotus, not a wireframe).
   const PETAL = {
-    back: { reach: 0.8, half: 0.33, a0: 0.05, a1: 0.1, line: 0.3, lw: 0.9, veins: false, delay: 0 },
-    main: { reach: 0.985, half: 0.27, a0: 0.07, a1: 0.18, line: 0.62, lw: 1.1, veins: true, delay: 0.08 },
-    inner: { reach: 0.58, half: 0.2, a0: 0.08, a1: 0.2, line: 0.55, lw: 1, veins: true, delay: 0.3 },
-    cup: { reach: 0.36, half: 0.085, a0: 0.1, a1: 0.24, line: 0.5, lw: 0.9, veins: false, delay: 0.45 },
+    back: { reach: 0.8, half: 0.33, depth: 0, line: 0.34, lw: 0.9, veins: false, delay: 0 },
+    main: { reach: 0.985, half: 0.27, depth: 0.35, line: 0.6, lw: 1.1, veins: true, delay: 0.08 },
+    inner: { reach: 0.58, half: 0.2, depth: 0.7, line: 0.55, lw: 1, veins: true, delay: 0.3 },
+    cup: { reach: 0.36, half: 0.085, depth: 1, line: 0.5, lw: 0.9, veins: false, delay: 0.45 },
   };
+  const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
   const unfold = (open, delay, i = 0) => {
     const k = Math.max(0, Math.min(1, open * 1.8 - delay - i * 0.035));
     return 1 - Math.pow(1 - k, 3);
@@ -381,9 +384,14 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     const T = PETAL[tier], { L, w } = petalSize(tier, r0, e);
     if (L <= 2) return;
     c.save(); c.translate(cx, cy); c.rotate(angle);
+    const dark = BLEND === 'screen', k = T.depth;
     petalPath(c, r0, L, w);
+    c.fillStyle = rgba(mix(PAPER, SUN, dark ? 0.15 + 0.13 * k : 0.07 + 0.09 * k), e); c.fill();
+    // the wash: light at the base (pale on paper, a violet glow on dark), rose at the tip
     const g = c.createLinearGradient(r0, 0, r0 + L, 0);
-    g.addColorStop(0, rgba(SUN, T.a0 * e)); g.addColorStop(1, rgba(CORAL, T.a1 * e));
+    g.addColorStop(0, dark ? rgba(SUN, (0.16 + 0.14 * k) * e) : `rgba(255,255,255,${0.6 * e})`);
+    g.addColorStop(0.55, rgba(SUN, (dark ? 0.08 : 0.06) * e));
+    g.addColorStop(1, rgba(CORAL, (dark ? 0.24 + 0.08 * k : 0.22 + 0.08 * k) * e));
     c.fillStyle = g; c.fill();
     petalPath(c, r0, L, w, true);
     c.fillStyle = `rgba(255,255,255,${SHEEN * e})`; c.fill();
