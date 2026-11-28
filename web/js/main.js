@@ -35,6 +35,10 @@ initTheme();
 const root = document.getElementById('app');
 let helloHead = 0, helloSeen = false, pongSeen = false, conn = null, gateEl = null, mode = null;
 
+// The views and the top bar below fetch as they are built (the top bar asks for /api/settings), so the key from the
+// link must be read first: a fetch without it got a 401, and the 401 opened the gate on a correct link.
+initToken();
+
 // ---------- views ----------
 const views = { research: createResearch(), watch: createWatch(), talk: createTalk(), work: createWork(), council: createCouncil(), nirmana: createNirmana() };
 const topbar = createTopbar({ onMode: (m) => setMode(m), onCrew: () => openCrew(), onPalette: () => openPalette() });
