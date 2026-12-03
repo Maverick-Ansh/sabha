@@ -11,6 +11,7 @@ import { createWork } from './work.js';
 import { createCouncil } from './council.js';
 import { createResearch, researchAvailable } from './research.js';
 import { createNirmana } from './nirmana.js';
+import { createDesk } from './desk.js';
 import { createBoot } from './boot.js';
 import { openDrawer } from './drawer.js';
 import { openCrew } from './crew.js';
@@ -36,7 +37,7 @@ const root = document.getElementById('app');
 let helloHead = 0, helloSeen = false, pongSeen = false, conn = null, gateEl = null, mode = null;
 
 // ---------- views ----------
-const views = { research: createResearch(), watch: createWatch(), talk: createTalk(), work: createWork(), council: createCouncil(), nirmana: createNirmana() };
+const views = { research: createResearch(), desk: createDesk(), watch: createWatch(), talk: createTalk(), work: createWork(), council: createCouncil(), nirmana: createNirmana() };
 const topbar = createTopbar({ onMode: (m) => setMode(m), onCrew: () => openCrew(), onPalette: () => openPalette() });
 const viewsEl = h('main.views', null, Object.values(views).map((v) => v.el));
 const bootStrip = createBoot();
@@ -63,7 +64,7 @@ function setMode(next) {
   inEl.classList.remove('entering'); void inEl.offsetWidth; inEl.classList.add('entering');
   views[mode].setActive(true);
 }
-const modeFromHash = () => { const m = location.hash.match(/^#\/(research|watch|talk|work|council|nirmana)\b/); return m ? m[1] : null; };
+const modeFromHash = () => { const m = location.hash.match(/^#\/(research|desk|watch|talk|work|council|nirmana)\b/); return m ? m[1] : null; };
 addEventListener('hashchange', () => { const m = modeFromHash(); if (m) setMode(m); });
 
 nav.go = setMode;
@@ -83,7 +84,7 @@ addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
   if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
   if (document.querySelector('.modal, .drawer, .slideover, .r-sheet')) return;
-  const i = ['1', '2', '3', '4', '5', '6'].indexOf(e.key);
+  const i = ['1', '2', '3', '4', '5', '6', '7'].indexOf(e.key);
   if (i >= 0) { e.preventDefault(); setMode(MODES[i]); }
 });
 

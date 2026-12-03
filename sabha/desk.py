@@ -630,7 +630,14 @@ class Desk:
                 more = f" (+{len(cols) - 40} more)" if len(cols) > 40 else ""
                 lines.append(f"- table {t['name']}: {t['rows']:,} rows, from {name}{' sheet ' + t['sheet'] if t.get('sheet') else ''}. Columns: {cs}{more}")
             if e.get("pages"):
-                lines.append(f"- document {name}: {e['pages']} pages. Starts: {e.get('preview', '')[:200]}")
+                text = ""
+                if long:  # the lead reads short documents whole (a policy, a contract): rules to test the data against
+                    try:
+                        pages = json.loads(Path(e.get("text_path", "")).read_text("utf-8"))
+                        text = " ".join(" ".join(p.get("text", "") for p in pages).split())[:3000]
+                    except (OSError, ValueError):
+                        text = ""
+                lines.append(f"- document {name}: {e['pages']} pages. " + (f"Text: {text}" if text else f"Starts: {e.get('preview', '')[:200]}"))
         return "\n".join(lines) or "- (no ready files)"
 
     # ------------------------------------------------------------ orient
