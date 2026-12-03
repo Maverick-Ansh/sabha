@@ -29,11 +29,13 @@ import json
 import logging
 import math
 import re
+import secrets
 import shutil
 import time
 from pathlib import Path
 
 from . import exchanges
+from .desktools import sign
 from .talk import ChatError, stream_chat, strip_think
 from .util import ApiError, new_id, now
 
@@ -81,6 +83,7 @@ HOW TO WORK
    Every number in --claim must appear in that --sql result. Use --kind
    anomaly | risk | data-quality | forecast | recommendation | artifact | answer when it fits, --impact high when it changes a decision.
 4. If you build a file (cleaned table, pivot, chart), save it under out/ and record it: finding "..." --claim "..." --file out/x.csv
+   Only the finding command records a finding: never write findings.jsonl yourself (the hub ignores hand-written ones).
 5. Stop when the task is answered. End with one short paragraph: what you found, and the next thing worth checking.
 {retry}"""
 
@@ -265,7 +268,45 @@ def _norm_rows(result: dict) -> list:
     return sorted(repr([n(v) for v in r]) for r in result.get("rows", []))
 
 
-def verify_finding(f: dict) -> dict:
+def clean_finding(f) -> dict | None:
+    """A findings.jsonl record in a shape the hub can trust to read, or None. Agents have a shell: a record may be
+    hand-written, half-written or malformed. Evidence keeps only well-formed items."""
+    if not isinstance(f, dict) or not isinstance(f.get("id"), str) or not f["id"]:
+        return None
+    out = {k: f.get(k) for k in ("id", "ts", "task", "by", "headline", "claim", "kind", "impact", "sig")}
+    out["headline"] = str(out.get("headline") or "")[:300]
+    out["claim"] = str(out.get("claim") or "")[:2000]
+    ev = []
+    for e in f.get("evidence") if isinstance(f.get("evidence"), list) else []:
+        if not isinstance(e, dict):
+            continue
+        e = dict(e)
+        if e.get("kind") == "sql":
+            r = e.get("result")
+            if not (isinstance(r, dict) and isinstance(r.get("rows"), list) and all(isinstance(x, list) for x in r["rows"])):
+                e["result"] = {"columns": [], "rows": [], "total": 0, "malformed": True}
+            if not isinstance(e.get("query"), str):
+                continue
+        ev.append(e)
+    out["evidence"] = ev
+    return out
+
+
+def verify_finding(f: dict, signed: bool = True) -> dict:
+    """verify_finding, but never raises: a finding that breaks the checker is unverified, with the reason."""
+    try:
+        v = _verify(f)
+    except Exception as ex:
+        return {"verdict": "unverified", "score": 0.0, "reproducible": None, "grounded": [], "ungrounded": [],
+                "notes": [f"the checker could not read this finding: {type(ex).__name__}"], "ts": round(time.time(), 3)}
+    if not signed:
+        v["notes"].insert(0, "not recorded with the finding command (hand-written into the file): cannot be verified")
+        v["score"] = min(v["score"], 0.3)
+        v["verdict"] = "unverified"
+    return v
+
+
+def _verify(f: dict) -> dict:
     """The hub's check of one finding: re-run its query, ground its numbers, check its files and quotes."""
     from . import desktools
     parts, notes = [], []
@@ -400,8 +441,14 @@ class Desk:
                     f = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(f, dict) and f.get("id") and f["id"] not in seen:
+                f = clean_finding(f)
+                if f is not None and f["id"] not in seen:
                     seen.add(f["id"])
+                    key = (self.jobs.get(jid) or {}).get("key", "")
+                    f["signed"] = bool(key) and f.get("sig") == sign(key, f)
+                    m = re.match(r"(t\d+)", str(f.get("task") or ""))  # an agent once wrote "t1_analyze"
+                    if m:
+                        f["task"] = m.group(1)
                     out.append(f)
         checks = _read(self.dir(jid) / "checks.json", {})
         for f in out:
@@ -454,7 +501,7 @@ class Desk:
         job = {"id": jid, "title": title, "goal": goal, "files": [e["name"] for e in ready], "hours": hours,
                "workers": workers, "created": now(), "started": now(), "ends_at": self._deadline(hours),
                "status": "running", "phase": "orienting", "wave": 0, "understanding": "", "next": "",
-               "notes": [], "error": "", "stats": {}, "workers_ids": []}
+               "notes": [], "error": "", "stats": {}, "workers_ids": [], "key": secrets.token_hex(16)}
         d = self.dir(jid)
         (d / "work" / "out").mkdir(parents=True, exist_ok=True)
         self.jobs[jid] = job
@@ -546,24 +593,35 @@ class Desk:
             if not job.get("understanding") and not stop.is_set():
                 await self._orient(job)
             last_plan = 0.0
+            errors = 0
             while not stop.is_set() and time.time() < job["ends_at"]:
                 tasks = self.tasks(jid)
-                await self._reap(job, tasks)
-                await self._verify_new(job, tasks)
-                todo = [t for t in tasks if t["status"] == "todo"]
-                doing = [t for t in tasks if t["status"] == "doing"]
-                if len(todo) < job["workers"] and time.time() - last_plan > 60:
-                    last_plan = time.time()
-                    await self._plan(job, tasks)
-                    await self._report(job)
+                try:
+                    await self._reap(job, tasks)
+                    await self._verify_new(job, tasks)
                     todo = [t for t in tasks if t["status"] == "todo"]
-                while len(doing) < job["workers"] and todo:
-                    todo.sort(key=lambda t: (t.get("priority", 2), t["created"]))
-                    t = todo.pop(0)
-                    await self._dispatch(job, tasks, t)
-                    doing.append(t)
-                job["phase"] = "working"
-                job["stats"] = self._stats(jid, tasks)
+                    doing = [t for t in tasks if t["status"] == "doing"]
+                    if len(todo) < job["workers"] and time.time() - last_plan > 60:
+                        last_plan = time.time()
+                        await self._plan(job, tasks)
+                        await self._report(job)
+                        todo = [t for t in tasks if t["status"] == "todo"]
+                    while len(doing) < job["workers"] and todo:
+                        todo.sort(key=lambda t: (t.get("priority", 2), t["created"]))
+                        t = todo.pop(0)
+                        await self._dispatch(job, tasks, t)
+                        doing.append(t)
+                    job["phase"] = "working"
+                    job["stats"] = self._stats(jid, tasks)
+                    errors = 0
+                except asyncio.CancelledError:
+                    raise
+                except Exception as ex:  # one bad tick (a malformed record, a full disk) must not end hours of work
+                    errors += 1
+                    log.exception("desk job %s tick", jid)
+                    job["error"] = f"{type(ex).__name__}: {ex}"[:300]
+                    if errors >= 20:
+                        raise
                 self.save(job, tasks)
                 try:
                     await asyncio.wait_for(stop.wait(), TICK_S)
@@ -698,6 +756,7 @@ class Desk:
         rec = {"id": "F" + new_id("h")[-6:], "ts": round(time.time(), 3), "task": "hub", "by": "hub",
                "headline": headline, "claim": claim, "kind": kind, "impact": impact,
                "evidence": [{"kind": "sql", "query": query, "result": res}]}
+        rec["sig"] = sign(job.setdefault("key", secrets.token_hex(16)), rec)
         with open(self.dir(job["id"]) / "findings.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
 
@@ -802,7 +861,8 @@ class Desk:
         body = {"prompt": self._task_prompt(job, t), "agent_id": agent_id,
                 "title": f"Desk · {t['title'][:90]}",
                 "_workspace": f"desk/{job['id']}/work",
-                "_env": {"SABHA_DESK": str(self.dir(job["id"])), "SABHA_DESK_TASK": t["id"]},
+                "_env": {"SABHA_DESK": str(self.dir(job["id"])), "SABHA_DESK_TASK": t["id"],
+                         "SABHA_DESK_KEY": job.setdefault("key", secrets.token_hex(16))},
                 "_desk": {"job": job["id"], "task": t["id"]}}
         try:
             m = await self.hub.missions.create(body)
@@ -824,6 +884,7 @@ class Desk:
                 rec = {"id": "F" + new_id("m")[-6:], "ts": round(time.time(), 3), "task": t["id"], "by": "mock",
                        "headline": f"{table['name']} has {n:,} rows", "claim": f"The table {table['name']} holds {n} rows.",
                        "kind": "insight", "impact": "low", "evidence": [{"kind": "sql", "query": q, "result": res}]}
+                rec["sig"] = sign(job.setdefault("key", secrets.token_hex(16)), rec)
                 with open(self.dir(job["id"]) / "findings.jsonl", "a", encoding="utf-8") as fh:
                     fh.write(json.dumps(rec, default=str) + "\n")
         t["mock_done"] = True
@@ -875,7 +936,7 @@ class Desk:
         if not new:
             return
         for f in new[:6]:
-            checks[f["id"]] = await asyncio.to_thread(verify_finding, f)
+            checks[f["id"]] = await asyncio.to_thread(verify_finding, f, f.get("signed", False))
         _write(self.dir(jid) / "checks.json", checks)
         # task scores: the reward each finished task earned (RL signal; sabha/deskgym.py)
         for t in tasks:

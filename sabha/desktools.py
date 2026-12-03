@@ -298,6 +298,16 @@ def cmd_docs(args) -> int:
     return 2
 
 
+def sign(key: str, f: dict) -> str:
+    """The finding command's signature over what a finding claims and the query it rests on. A record an agent
+    writes into findings.jsonl by hand (seen: a made-up result {"rows": 25}) has none and is never verified."""
+    import hashlib
+    import hmac
+    q = "|".join(str(e.get("query") or e.get("path") or e.get("file") or "") for e in f.get("evidence") or [] if isinstance(e, dict))
+    msg = f"{f.get('id')}|{f.get('task')}|{f.get('headline')}|{f.get('claim')}|{q}"
+    return hmac.new(key.encode(), msg.encode(), hashlib.sha256).hexdigest()[:24]
+
+
 def cmd_finding(args) -> int:
     desk = os.environ.get("SABHA_DESK", "")
     home = Path(desk) if desk else drive_home()
@@ -330,6 +340,9 @@ def cmd_finding(args) -> int:
     rec = {"id": fid, "ts": round(time.time(), 3), "task": os.environ.get("SABHA_DESK_TASK", ""),
            "headline": head[:200], "claim": claim[:2000], "kind": args.kind or "insight",
            "impact": args.impact or "medium", "evidence": evidence}
+    key = os.environ.get("SABHA_DESK_KEY", "")
+    if key:  # the hub checks this: a record written into the file by hand has no valid signature
+        rec["sig"] = sign(key, rec)
     home.mkdir(parents=True, exist_ok=True)
     with open(home / "findings.jsonl", "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")

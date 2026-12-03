@@ -38,6 +38,7 @@ from .boxes import Boxes, add_routes as add_box_routes
 from .drive import Drive
 from .desk import Desk
 from .desk_api import add_routes as add_desk_routes
+from .voice import Voice, add_routes as add_voice_routes
 from . import exchanges
 from .research_feed import ResearchFeed
 from . import catalog
@@ -117,6 +118,7 @@ class Hub:
         os.environ["SABHA_DRIVE"] = str(Path(cfg.data_dir) / "drive")  # the drive tools (sabha/desktools.py) read it
         self.drive = Drive(cfg.data_dir, self.settings)  # files the agents work on, mirrored to a private HF dataset
         self.desk = Desk(self)  # desk jobs: agents working on the drive's files for hours (sabha/desk.py)
+        self.voice = Voice(self)  # speech in and out, and Listen: documents as spoken conversations (sabha/voice.py)
         self.sockets: set[web.WebSocketResponse] = set()
 
     async def start(self) -> None:
@@ -134,6 +136,8 @@ class Hub:
         self.feed.start()
         self.boxes.start()
         self.desk.start()
+        if self.voice.installed():
+            asyncio.get_running_loop().create_task(self.voice.ensure())
         if not self.cfg.demo:
             self.drive.sync.pull_later()
         self.store.save_now()
@@ -978,6 +982,7 @@ def create_app(hub: Hub) -> web.Application:
     add_nirmana_routes(r, _hub, _body)
     add_box_routes(r, _hub, _body)
     add_desk_routes(r, _hub, _body)
+    add_voice_routes(r, _hub, _body)
     r.add_get("/api/exchanges/{scope}/{id}", get_exchanges)
     r.add_get("/api/exchanges/{scope}/{id}/{n}", get_exchange)
     r.add_get("/api/memory/search", memory_search)

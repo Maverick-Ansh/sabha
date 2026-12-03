@@ -440,6 +440,7 @@ class TalkManager:
             raise ApiError(409, "the agent is still replying; stop it or wait")
         first = not any(m["role"] == "user" for m in thread["messages"])
         user = self.append(thread, "user", content)
+        thread["voice"] = bool(body.get("voice"))  # spoken: the reply is heard, so it is written to be said
         if first and thread["title"].startswith("Talk with"):
             thread["title"] = short(content, 48)
         assistant_id = new_id("msg")
@@ -522,6 +523,8 @@ class TalkManager:
                 await self._mock_stream(thread, agent, model, piece)
             else:
                 system = await asyncio.to_thread(self._system, thread, agent)
+                if thread.get("voice") and getattr(self.hub, "voice", None):
+                    system += self.hub.voice.rules()
                 pre = await asyncio.to_thread(self._prefetch, thread)
                 if pre:  # memory that matches the owner's message, handed over before the model even asks
                     system += pre[0]

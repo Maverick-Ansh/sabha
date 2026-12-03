@@ -117,6 +117,21 @@ def drive_and_tools(tmp: Path) -> None:
     v1, v2 = verify_finding(fs[0]), verify_finding(fs[1])
     check(f"verifier: honest finding verified ({v1['verdict']} {v1['score']})", v1["verdict"] == "verified")
     check(f"verifier: made-up number not verified ({v2['verdict']} {v2['score']})", v2["verdict"] != "verified" and "99,999" in v2["ungrounded"])
+    # signed by the tool with the job's key; a hand-written record (seen on the box: "rows": 25) is never verified
+    from sabha.desk import clean_finding
+    from sabha.desktools import sign
+    os.environ["SABHA_DESK_KEY"] = "k" * 32
+    desktools.main(["finding", "South sells 5000", "--claim", "South sells 5000.0", "--sql", "SELECT region, sum(amount) FROM sales WHERE region = 'S' GROUP BY 1"])
+    rec = json.loads((desk_dir / "findings.jsonl").read_text().splitlines()[-1])
+    check("tool signs with the job key", rec.get("sig") == sign("k" * 32, rec))
+    forged = {"id": "Fforge", "task": "t1_analyze", "by": "hub", "headline": "25 violations", "claim": "25 invoices over 50,000",
+              "evidence": [{"kind": "sql", "query": "SELECT region FROM sales", "result": {"columns": ["region"], "rows": 25, "total": 1}}]}
+    cf = clean_finding(forged)
+    check("malformed result is cleaned, not crashed on", cf["evidence"][0]["result"]["rows"] == [] and cf["evidence"][0]["result"].get("malformed"))
+    vf = verify_finding(cf, signed=cf.get("sig") == sign("k" * 32, cf))
+    check(f"hand-written record is not verified ({vf['verdict']})", vf["verdict"] == "unverified" and "hand-written" in vf["notes"][0])
+    check("garbage records are dropped", clean_finding({"id": 3}) is None and clean_finding("x") is None)
+    os.environ.pop("SABHA_DESK_KEY", None)
     # the data changes under the finding: no longer reproducible
     pl.DataFrame({"region": ["N"], "amount": [1.0]}).write_csv(tmp / "sales.csv")
     d.put_file(tmp / "sales.csv", push=False)
