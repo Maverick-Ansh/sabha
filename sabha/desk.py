@@ -251,11 +251,12 @@ def numeric_cells(result: dict) -> list[float]:
 
 
 def _norm_rows(result: dict) -> list:
+    """Rows as a sorted list: a query without ORDER BY may return the same rows in another order."""
     def n(v):
         if isinstance(v, float):
             return round(v, 4)
         return v
-    return [[n(v) for v in r] for r in result.get("rows", [])]
+    return sorted(repr([n(v) for v in r]) for r in result.get("rows", []))
 
 
 def verify_finding(f: dict) -> dict:
@@ -333,8 +334,13 @@ def verify_finding(f: dict) -> dict:
     if not nums:
         notes.append("the claim carries no number")
     base = sum(parts) / len(parts) if parts else 0.0
-    score = round(0.5 * base + 0.5 * g, 3)
-    verdict = "verified" if score >= 0.85 else "partial" if score >= 0.5 else "unverified"
+    score = round(0.4 * base + 0.6 * g, 3)
+    if score >= 0.85 and not missing:
+        verdict = "verified"
+    elif g >= 0.5 and base >= 0.5:
+        verdict = "partial"  # the evidence holds, but some numbers of the claim are not in it
+    else:
+        verdict = "unverified"
     return {"verdict": verdict, "score": score, "reproducible": reproducible, "grounded": matched,
             "ungrounded": missing, "notes": notes, "ts": round(time.time(), 3)}
 
