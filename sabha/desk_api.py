@@ -159,6 +159,61 @@ def add_routes(router, hub_of, body_of) -> None:
     router.add_get("/api/desk", desk_list)
     router.add_post("/api/desk/jobs", desk_create)
     router.add_get("/api/desk/rewards", desk_rewards)
+
+    # ---------- exams: every model answers the same checkable questions about the drive's tables (sabha/deskgym.py)
+    import json as _json
+    import time as _time
+
+    from . import deskgym
+    from .util import new_id
+
+    def exams_dir(request) -> Path:
+        d = Path(hub_of(request).cfg.data_dir) / "desk" / "exams"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    async def exam_start(request):
+        b = await body_of(request)
+        hub = hub_of(request)
+        roles = [str(r) for r in (b.get("models") or ["deep", "reader"])][:6]
+        rec = {"id": new_id("ex"), "created": _time.time(), "status": "running", "n": max(1, min(int(b.get("n") or 20), 200)),
+               "seed": int(b.get("seed") or 0), "think": bool(b.get("think")), "tables": b.get("tables") or None, "error": "",
+               "models": {r: {"status": "queued", "results": [], "done": 0} for r in roles}}
+        d = exams_dir(request)
+
+        def save(r):
+            (d / f"{r['id']}.json").write_text(_json.dumps(r, ensure_ascii=False, default=str), "utf-8")
+        save(rec)
+
+        async def go():
+            try:
+                await deskgym.exam(hub, rec, save)
+            except Exception as e:  # noqa: BLE001
+                rec.update(status="failed", error=f"{type(e).__name__}: {e}")
+                save(rec)
+        asyncio.get_running_loop().create_task(go())
+        return web.json_response({"id": rec["id"], "status": "running"}, status=201)
+
+    async def exam_list(request):
+        out = []
+        for p in sorted(exams_dir(request).glob("ex_*.json"), reverse=True)[:30]:
+            try:
+                r = _json.loads(p.read_text("utf-8"))
+            except ValueError:
+                continue
+            out.append({"id": r["id"], "created": r["created"], "status": r["status"], "n": r["n"],
+                        "models": {k: {x: v.get(x) for x in ("status", "name", "done", "accuracy", "mean_reward", "ran")} for k, v in r["models"].items()}})
+        return web.json_response({"exams": out})
+
+    async def exam_get(request):
+        p = exams_dir(request) / f"{request.match_info['id']}.json"
+        if not p.exists() or not request.match_info["id"].startswith("ex_"):
+            raise ApiError(404, "no such exam")
+        return web.Response(text=p.read_text("utf-8"), content_type="application/json")
+
+    router.add_post("/api/desk/exams", exam_start)
+    router.add_get("/api/desk/exams", exam_list)
+    router.add_get("/api/desk/exams/{id}", exam_get)
     router.add_get("/api/desk/jobs/{id}", desk_get)
     router.add_post("/api/desk/jobs/{id}/stop", desk_stop)
     router.add_post("/api/desk/jobs/{id}/resume", desk_resume)
