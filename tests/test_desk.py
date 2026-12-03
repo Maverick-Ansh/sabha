@@ -176,7 +176,7 @@ def hub_api(tmp: Path) -> None:
         def has_verdicts():
             d = call("GET", f"/api/desk/jobs/{jid}")
             fs = d["findings"]
-            return d if fs and all(f.get("check") for f in fs) and d["report"] else None
+            return d if fs and any(f.get("by") == "mock" for f in fs) and all(f.get("check") for f in fs) and d["report"] else None
         d = wait(has_verdicts, 90, 2)
         check("desk job: findings with verdicts and a report", bool(d))
         if d:
