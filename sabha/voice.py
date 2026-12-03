@@ -163,8 +163,12 @@ class Voice:
         self.setup_proc: subprocess.Popen | None = None
         self.listens: dict[str, dict] = {}
         for p in sorted((self.home / "listen").glob("*.json")):
+            if p.name.endswith(".script.json"):  # the script beside each audio is a list, not a record (it crashed the hub once)
+                continue
             try:
                 d = json.loads(p.read_text("utf-8"))
+                if not isinstance(d, dict) or not d.get("id"):
+                    continue
                 if d.get("status") == "working":
                     d["status"], d["error"] = "failed", "the hub restarted while it was being made"
                 self.listens[d["id"]] = d
