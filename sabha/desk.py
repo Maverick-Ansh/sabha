@@ -42,6 +42,10 @@ log = logging.getLogger("sabha.desk")
 FINISHED = ("done", "failed", "stopped")
 TICK_S = 4.0
 MAX_TRIES = 2
+NUDGE_S = 10 * 60  # a task with no finding after this long gets one interrupt: record now
+TASK_MAX_S = 25 * 60  # then it is stopped
+NUDGE = ("Time check from the hub: record what you have found so far NOW with `finding \"headline\" --claim \"...\" --sql \"...\"`, "
+         "one finding per result, before anything else. Then finish the task in at most 5 more steps.")
 WORKERS = [  # name, model role, hue, persona
     ("Ganit", "deep", "sky", "You are Ganit, a careful data analyst. You compute, you do not summarise. Every claim you make comes from a query you ran."),
     ("Lekha", "reader", "mint", "You are Lekha, an accountant's eye on data: totals must tie out, duplicates and odd values get caught. You compute, you do not summarise."),
@@ -72,7 +76,9 @@ TOOLS (run them with your shell tool):
 HOW TO WORK
 1. Look at the columns you need (data TABLE). Then run the queries that answer the task. Aggregate in SQL: never print whole tables.
 2. Check a number a second way when it is cheap (a total against the sum of its parts, a count against a distinct count).
-3. Record 1 to 3 findings with `finding`. Every number in --claim must appear in that --sql result. Use --kind
+3. Record a finding THE MOMENT a query gives you a number that answers part of the task: do not save them for the end
+   (a run can be cut off, and what is not recorded is lost). 1 to 3 findings per task.
+   Every number in --claim must appear in that --sql result. Use --kind
    anomaly | risk | data-quality | forecast | recommendation | artifact | answer when it fits, --impact high when it changes a decision.
 4. If you build a file (cleaned table, pivot, chart), save it under out/ and record it: finding "..." --claim "..." --file out/x.csv
 5. Stop when the task is answered. End with one short paragraph: what you found, and the next thing worth checking.
@@ -787,7 +793,7 @@ class Desk:
             return
         agent_id = free[0]
         t["tries"] += 1
-        t.update(status="doing", started=now(), agent_id=agent_id, ended=None)
+        t.update(status="doing", started=now(), agent_id=agent_id, ended=None, nudged=False)
         agent = self.hub.store.agents[agent_id]
         if agent.get("harness") == "mock":
             t["mission_id"] = None
@@ -832,7 +838,16 @@ class Desk:
                     t.update(status="failed", result="the mission was deleted", ended=now())
                     continue
                 if m.get("status") not in FINISHED:
-                    if time.time() - (t.get("started") or time.time()) > 40 * 60:  # one task, at most 40 min
+                    age = time.time() - (t.get("started") or time.time())
+                    mine = any(f.get("task") == t["id"] for f in self.findings(job["id"]))
+                    if age > NUDGE_S and not mine and not t.get("nudged"):
+                        # small models explore and forget to record: interrupt the run, same session, one instruction
+                        t["nudged"] = True
+                        try:
+                            await self.hub.missions.note(m["id"], {"text": NUDGE, "interrupt": True})
+                        except ApiError:
+                            pass
+                    elif age > TASK_MAX_S:
                         await self.hub.missions.stop(m["id"])
                     continue
                 t["result"] = (m.get("result_text") or m.get("error") or "")[-1500:]
