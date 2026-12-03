@@ -49,8 +49,16 @@ def main():
     random.seed(a.seed)
     torch.manual_seed(a.seed)
 
+    import peft.import_utils as _pi
     from peft import LoraConfig, get_peft_model
     from transformers import AutoModelForCausalLM, AutoTokenizer
+    # the Kaggle image has torchao 0.10, which peft refuses (ImportError at get_peft_model); LoRA here never needs it
+    _pi.is_torchao_available = lambda: False
+    try:
+        import peft.tuners.lora.torchao as _pt
+        _pt.is_torchao_available = lambda: False
+    except Exception:  # noqa: BLE001
+        pass
 
     items = [json.loads(ln) for ln in open(a.gym, encoding="utf-8") if ln.strip()]
     ev, tr = items[-a.eval:], items[:-a.eval] or items
