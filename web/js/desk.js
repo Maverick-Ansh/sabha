@@ -8,6 +8,7 @@ import { renderInto } from './md.js';
 import { toast } from './notify.js';
 import { fmtBytes, fmtNum, fmtAgo, fmtDur, serverNow, truncate } from './format.js';
 import { nav } from './nav.js';
+import { listens, startListen, listenUrl, voiceStatus, voiceReady, openVoiceSettings } from './voice.js';
 
 const CHUNK = 4 * 1024 * 1024;  // one request stays far below the tunnel's 100 MB cap
 const LENGTHS = [[0.5, '30 min'], [1, '1 h'], [2, '2 h'], [4, '4 h'], [8, '8 h'], [0, 'Until the session ends']];
@@ -291,7 +292,46 @@ export function createDesk() {
     }
     const md = h('div.md.dk-md');
     renderInto(md, detail.report);
-    body.append(h('div.card.dk-report', null, md));
+    body.append(listenBar(j), h('div.card.dk-report', null, md));
+  }
+
+  // ---------- Listen: the report as a two-voice conversation. The bar (and its <audio>) lives across repaints,
+  // so the 4-second poll never cuts the playback off.
+  const bars = new Map();  // job id -> { el, rec, key, audio, checked }
+  function listenBar(j) {
+    let b = bars.get(j.id);
+    if (!b) { b = { el: h('div.card.ls-bar'), rec: null, key: '', audio: null, checked: 0 }; bars.set(j.id, b); paintListen(j, b); }
+    const every = b.rec && b.rec.status === 'working' ? 3000 : 30000;
+    if (Date.now() - b.checked > every) { b.checked = Date.now(); refreshListen(j, b); }
+    return b.el;
+  }
+  async function refreshListen(j, b) {
+    let all = [];
+    try { all = await listens(); } catch { /* voice routes absent */ }
+    const rec = all.find((r) => r.source === 'desk' && r.ref === j.id) || null;
+    const key = rec ? `${rec.id}:${rec.status}:${rec.done_lines}:${rec.step}` : 'none';
+    if (key === b.key) return;
+    b.key = key; b.rec = rec;
+    paintListen(j, b);
+  }
+  function paintListen(j, b) {
+    const rec = b.rec;
+    const go = h('button.btn.sm', { onclick: async () => {
+      const st = await voiceStatus(true);
+      if (!voiceReady(st)) { openVoiceSettings(); return; }
+      go.disabled = true;
+      try { b.rec = await startListen({ source: 'desk', id: j.id, minutes: 3 }); b.key = ''; b.checked = Date.now(); paintListen(j, b); }
+      catch (e) { go.disabled = false; toast('Could not start', { tone: 'coral', sub: e.message }); }
+    } }, icon('headphones', 13), rec && rec.status === 'done' ? 'Make a new one' : 'Listen');
+    if (rec && rec.status === 'done') {
+      if (!b.audio || b.audio.dataset.id !== rec.id) b.audio = h('audio', { controls: true, preload: 'metadata', src: listenUrl(rec.id), dataset: { id: rec.id } });
+      replace(b.el, icon('headphones', 16), h('span.ls-t', null, h('b', null, 'Listen. '), `Asha and Dev talk the report through · ${fmtDur(rec.seconds)}`), b.audio, go);
+    } else if (rec && rec.status === 'working') {
+      replace(b.el, icon('headphones', 16), h('span.ls-t', null, h('b', null, 'Making the audio… '), rec.lines ? `voicing line ${rec.done_lines} of ${rec.lines}` : (rec.step || 'writing the script')));
+    } else {
+      replace(b.el, icon('headphones', 16), h('span.ls-t', null, h('b', null, 'Listen to this report. '), 'Two voices talk it through in about 3 minutes.'),
+        rec && rec.status === 'failed' ? h('span.ls-t.dk-cloud-err', null, rec.error) : null, h('span.spacer'), go);
+    }
   }
 
   function paintFindings(body) {

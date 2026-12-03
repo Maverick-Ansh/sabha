@@ -1,0 +1,56 @@
+/* Voice: the mic and speaker in the Talk composer, the hands-free voice mode, the voice settings sheet, Listen. */
+
+.talk-composer .mic.listening { color: var(--white); background: var(--coral); box-shadow: 0 0 0 calc(4px + var(--lvl, 0) * 10px) rgba(var(--coral-rgb), .22); transition: box-shadow 60ms linear; }
+.talk-composer .mic.busy { color: var(--lilac-deep); animation: vm-breathe 1s ease-in-out infinite; }
+.talk-composer .speak[aria-pressed="true"] { color: var(--lilac-deep); background: rgba(var(--core-a-rgb), .12); }
+.talk-composer .speak.speaking { animation: vm-breathe 1.1s ease-in-out infinite; }
+.talk-composer .vmode { color: var(--lilac-deep); }
+
+/* ---------------------------------------------------------------- voice mode */
+.vm { position: fixed; inset: 0; z-index: 65; display: flex; flex-direction: column; align-items: center;
+  background: radial-gradient(120% 90% at 50% 40%, rgba(var(--core-a-rgb), .20), transparent 60%), rgba(var(--paper-rgb), .92);
+  backdrop-filter: blur(22px) saturate(1.4); -webkit-backdrop-filter: blur(22px) saturate(1.4); animation: fade var(--t) var(--ease) both; }
+.vm-top { width: 100%; display: flex; align-items: center; gap: 6px; padding: 16px 18px; }
+.vm-name { font-weight: 650; font-size: 15px; letter-spacing: -.01em; }
+.vm-stage { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; }
+.vm-orb { --lvl: 0; position: relative; width: 210px; height: 210px; border: 0; padding: 0; border-radius: 50%; cursor: pointer; background: transparent; outline: none; }
+.vm-core { position: absolute; inset: 0; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff 0%, rgba(255,255,255,.0) 32%), conic-gradient(from 210deg, var(--core-a), var(--core-b), #9D8FFA, var(--core-a));
+  box-shadow: 0 30px 80px -20px rgba(var(--core-a-rgb), .65), inset 0 0 40px rgba(255,255,255,.35);
+  transform: scale(calc(.9 + var(--lvl) * .22)); transition: transform 70ms linear; }
+.vm-ring { position: absolute; inset: -18px; border-radius: 50%; border: 2px solid rgba(var(--core-a-rgb), .25); opacity: 0; }
+.vm[data-phase="listening"] .vm-ring, .vm[data-phase="hearing"] .vm-ring { opacity: 1; animation: vm-ring 1.8s ease-out infinite; }
+.vm[data-phase="thinking"] .vm-core, .vm[data-phase="transcribing"] .vm-core { animation: vm-spin 2.4s linear infinite, vm-breathe 1.4s ease-in-out infinite; }
+.vm[data-phase="speaking"] .vm-core { animation: vm-talk .5s ease-in-out infinite alternate; }
+.vm[data-phase="idle"] .vm-core { filter: saturate(.5); opacity: .7; }
+.vm-label { font-size: 15px; color: var(--ink-2); min-height: 22px; }
+.vm-lines { width: min(680px, calc(100vw - 32px)); padding: 0 0 48px; display: flex; flex-direction: column; gap: 10px; text-align: center; }
+.vm-you { color: var(--ink-3); font-size: 14px; }
+.vm-you:not(:empty)::before { content: '“'; }
+.vm-you:not(:empty)::after { content: '”'; }
+.vm-them { font-size: 17px; line-height: 1.5; color: var(--ink); max-height: 30vh; overflow: auto; }
+@keyframes vm-ring { from { transform: scale(.92); opacity: .9; } to { transform: scale(1.25); opacity: 0; } }
+@keyframes vm-spin { to { filter: hue-rotate(360deg); } }
+@keyframes vm-breathe { 50% { opacity: .7; } }
+@keyframes vm-talk { from { transform: scale(.95); } to { transform: scale(1.04); } }
+
+/* ---------------------------------------------------------------- settings sheet */
+.vs-modal { width: min(560px, calc(100vw - 32px)); top: 10vh; }
+.vs-body { padding: 6px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
+.vs-field label { display: block; font-size: 12px; font-weight: 600; color: var(--ink-3); margin-bottom: 6px; }
+.vs-field .seg { flex-wrap: wrap; }
+.vs-field .select { width: 100%; }
+.vs-row { display: flex; align-items: center; gap: 12px; }
+.vs-row input[type="range"] { flex: 1; accent-color: var(--action); }
+.vs-auto { font-size: 13.5px; }
+.vs-clone { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: var(--brand-soft); font-size: 13px; line-height: 1.45; }
+.vs-clone .btn { flex: none; }
+.vs-p { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
+.vs-p.small { font-size: 12px; color: var(--ink-3); }
+.vs-log { max-height: 180px; overflow: auto; font: 11.5px/1.45 var(--f-mono); background: var(--wash); padding: 10px; border-radius: 10px; white-space: pre-wrap; }
+
+/* ---------------------------------------------------------------- Listen */
+.ls-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 16px; }
+.ls-bar audio { flex: 1; min-width: 240px; height: 36px; }
+.ls-bar .ls-t { font-size: 13px; color: var(--ink-2); }
+.ls-bar .ls-t b { color: var(--ink); }

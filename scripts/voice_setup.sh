@@ -14,5 +14,8 @@ uv pip install --python /opt/voice/bin/python chatterbox-tts >/tmp/voice_pip.log
 say "kokoro, whisper deps, aiohttp"
 uv pip install --python /opt/voice/bin/python "kokoro>=0.9.4" soundfile aiohttp "misaki[en]" transformers torch >>/tmp/voice_pip.log 2>&1 \
   || { tail -5 /tmp/voice_pip.log; fail "kokoro install"; }
+say "English sentence model for Kokoro (spaCy en_core_web_sm; without it Kokoro fails with E050)"
+uv pip install --python /opt/voice/bin/python pip >>/tmp/voice_pip.log 2>&1
+/opt/voice/bin/python -m spacy download en_core_web_sm >>/tmp/voice_pip.log 2>&1 || say "spaCy model download failed: Kokoro English may not load"
 /opt/voice/bin/python -c "import torch, kokoro; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())" || fail "import check"
 echo VOICE_SETUP_OK

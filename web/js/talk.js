@@ -8,6 +8,7 @@ import { md, renderInto } from './md.js';
 import { toast } from './notify.js';
 import { dispatchMission } from './composer.js';
 import { nav } from './nav.js';
+import { voiceStatus, voiceReady, recordUtterance, transcribe, createSpeaker, openVoiceSettings, openVoiceMode } from './voice.js';
 
 const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
 const SUGGEST = ['What has our research found so far?', 'Which papers fit my taste best, and why?', 'What did the last council conclude?', 'Plan the next experiment with me'];
@@ -38,17 +39,28 @@ export function createTalk() {
   const modeBtns = ['chat', 'mission'].map((m) => h('button', { 'aria-pressed': String(m === mode), onclick: () => setMode(m) }, m === 'chat' ? 'Chat' : 'Mission'));
   const planChk = h('input', { type: 'checkbox' });
   const planLbl = h('label.check.plan-first', { hidden: true }, planChk, 'plan first');
-  const mic = Speech ? h('button.btn.ghost.icon.mic', { title: 'Speak', onclick: toggleMic }, icon('mic', 17)) : null;
-  const sendBtn = h('button.btn.ink.icon.send', { title: 'Send (Enter)', onclick: send }, icon('up', 17));
+  const mic = h('button.btn.ghost.icon.mic', { title: 'Speak: click, talk, and it sends when you pause', onclick: toggleMic }, icon('mic', 17));
+  let speakOn = false, speakId = null, speakNext = false, vmode = null;
+  try { speakOn = localStorage.getItem('sabha.speak') === '1'; } catch { /* ignore */ }
+  const speaker = createSpeaker({ onState: (s) => speakBtn.classList.toggle('speaking', s === 'speaking') });
+  const speakBtn = h('button.btn.ghost.icon.speak', { title: 'Read replies aloud', 'aria-pressed': String(speakOn), onclick: () => {
+    speakOn = !speakOn; speakBtn.setAttribute('aria-pressed', String(speakOn));
+    try { localStorage.setItem('sabha.speak', speakOn ? '1' : '0'); } catch { /* ignore */ }
+    if (!speakOn) speaker.stop();
+  } }, icon('speaker', 17));
+  const vmBtn = h('button.btn.ghost.icon.vmode', { title: 'Voice mode: a hands-free conversation', onclick: startVoiceMode }, icon('wave', 17));
+  const sendBtn = h('button.btn.ink.icon.send', { title: 'Send (Enter)', onclick: () => send() }, icon('up', 17));
   const stopBtn = h('button.btn.icon.stop', { title: 'Stop the reply', hidden: true, onclick: stopReply }, icon('stop', 15));
   const composer = h('div.talk-composer.card', null, ta,
-    h('div.tc-row', null, h('div.seg.seg-sm', null, modeBtns), planLbl, h('span.spacer'), mic, stopBtn, sendBtn));
+    h('div.tc-row', null, h('div.seg.seg-sm', null, modeBtns), planLbl, h('span.spacer'), vmBtn, speakBtn, mic, stopBtn, sendBtn));
+  const voiceBtn = h('button.btn.sm.ghost.talk-conv', { title: 'Voice: speaker, voice, speed, way of talking, your own voice', onclick: () => openVoiceSettings() },
+    icon('gear', 14), h('span', null, 'Voice'));
   const convBtn = h('button.btn.sm.ghost.talk-conv', { title: 'Every exchange of this conversation in full: system prompt, memory and tool results the model saw, its whole answer',
     onclick: () => { if (!threadId) return; const t = getState().threads && getState().threads[threadId];
       openExchanges({ title: `Conversations · ${(t && t.title) || 'Talk'}`, scope: 'talk', id: threadId,
         who: (name) => { const a = Object.values(getState().agents || {}).find((x) => x.name === name); return { name: name || 'Talk', hue: a ? hueOf(a) : null }; } }); } },
     icon('chat', 14), h('span', null, 'Conversations'));
-  const main = h('main.talk-main', null, h('div.talk-top', null, railBtn, chips, convBtn), scroller, h('div.talk-foot', null, composer));
+  const main = h('main.talk-main', null, h('div.talk-top', null, railBtn, chips, voiceBtn, convBtn), scroller, h('div.talk-foot', null, composer));
   const el = h('div', { class: 'view talk' + (railOpen ? '' : ' rail-closed'), 'data-view': 'talk' }, rail, main);
 
   ta.addEventListener('keydown', (e) => {
@@ -247,7 +259,17 @@ export function createTalk() {
     renderRail();
     return t.id;
   }
-  async function send() {
+  // one chat message; voice=true: the owner spoke, so the agent writes a reply meant to be heard
+  async function postChat(text, voice) {
+    const tid = await ensureThread();
+    busyLocal = true; updateBusy();
+    const r = await post(`/api/threads/${enc(tid)}/messages`, { content: text, voice: !!voice });
+    if (r && r.user) addMessage(r.user, true);
+    if (r && r.assistant_id && !bubbles.has(r.assistant_id)) paintBubble(assistantBubble(r.assistant_id), false);
+    toBottom(true);
+    return r && r.assistant_id;
+  }
+  async function send(opts = {}) {
     const text = ta.value.trim();
     if (!text) return;
     if (!agentId) { toast('Seat an agent first', { sub: 'Open Crew to add one.', tone: 'sun' }); return; }
@@ -257,10 +279,13 @@ export function createTalk() {
       if (mode === 'mission') {
         await dispatchMission({ prompt: text, agent_id: agentId, require_plan_approval: planChk.checked, thread_id: tid });
       } else {
-        busyLocal = true; updateBusy();
-        const r = await post(`/api/threads/${enc(tid)}/messages`, { content: text });
-        if (r && r.user) addMessage(r.user, true);
-        if (r && r.assistant_id && !bubbles.has(r.assistant_id)) paintBubble(assistantBubble(r.assistant_id), false);
+        speaker.stop();
+        const st = opts.voice ? await voiceStatus() : null;
+        const speak = speakOn || !!(opts.voice && st && st.settings && st.settings.auto_speak);
+        speakId = null; speakNext = speak;  // the reply may start streaming before the POST returns its id
+        const id = await postChat(text, opts.voice);
+        if (speak) speakId = id;
+        speakNext = false;
       }
       toBottom(true);
     } catch (e) {
@@ -279,9 +304,33 @@ export function createTalk() {
     stopBtn.hidden = !busy; sendBtn.hidden = busy;
   }
 
-  let rec = null;
-  function toggleMic() {
+  let rec = null, boxRec = null;
+  async function toggleMic() {
+    if (boxRec) { boxRec.stop(); return; }
     if (rec) { rec.stop(); return; }
+    const st = await voiceStatus();
+    if (voiceReady(st)) {  // Whisper on the box: nothing leaves your own GPUs
+      try {
+        mic.classList.add('listening');
+        boxRec = await recordUtterance({ onLevel: (v) => mic.style.setProperty('--lvl', v.toFixed(3)) });
+        const blob = await boxRec.done;
+        boxRec = null;
+        mic.classList.remove('listening');
+        if (!blob) { toast('I did not hear anything', { tone: 'sun' }); return; }
+        mic.classList.add('busy');
+        const r = await transcribe(blob);
+        mic.classList.remove('busy');
+        const text = (r.text || '').trim();
+        if (!text) { toast('I did not catch that', { tone: 'sun' }); return; }
+        ta.value = (ta.value ? ta.value.replace(/\s*$/, ' ') : '') + text; fit();
+        send({ voice: true });
+      } catch (e) {
+        boxRec = null; mic.classList.remove('listening', 'busy');
+        toast('Microphone', { tone: 'coral', sub: e.message });
+      }
+      return;
+    }
+    if (!Speech) { toast('Voice is not set up on this box', { tone: 'sun', sub: 'open Voice (top right) to set it up' }); return; }
     rec = new Speech();
     rec.lang = navigator.language || 'en-US';
     rec.interimResults = true;
@@ -291,6 +340,15 @@ export function createTalk() {
     rec.onerror = () => { rec = null; mic.classList.remove('listening'); };
     mic.classList.add('listening');
     rec.start();
+  }
+
+  async function startVoiceMode() {
+    if (!agentId) { toast('Seat an agent first', { tone: 'sun' }); return; }
+    const st = await voiceStatus(true);
+    if (!voiceReady(st)) { openVoiceSettings(); return; }
+    speaker.stop();
+    const a = agentById(agentId);
+    vmode = openVoiceMode({ agentName: a ? a.name : 'Sabha', send: (text) => postChat(text, true), onClose: () => { vmode = null; } });
   }
 
   function atBottom() { return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80; }
@@ -303,13 +361,21 @@ export function createTalk() {
     const stick = atBottom();
     const b = assistantBubble(d.message_id);
     if (d.thinking) b.thinking += d.thinking;
-    if (d.text) b.text += d.text;
+    if (d.text) {
+      b.text += d.text;
+      if (speakNext && !speakId) speakId = d.message_id;
+      if (vmode) vmode.onDelta(d.message_id, d.text);
+      else if (d.message_id === speakId) speaker.feed(d.text);
+    }
     if (d.step) addStep(b, d.step);
     paintBubble(b, false);
     if (stick) toBottom(true);
   });
   subscribe('chatdone', (ev) => {
-    const b = bubbles.get((ev.data || {}).message_id);
+    const mid = (ev.data || {}).message_id;
+    if (vmode) vmode.onDone(mid);
+    else if (mid && mid === speakId) { speaker.flush(); speakId = null; }
+    const b = bubbles.get(mid);
     if (b) paintBubble(b, true);
     if (ev.thread_id === threadId || !ev.thread_id) { busyLocal = false; updateBusy(); }
   });
