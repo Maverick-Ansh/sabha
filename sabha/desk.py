@@ -407,6 +407,9 @@ class Desk:
         for d in sorted(self.home.iterdir()) if self.home.is_dir() else []:
             j = _read(d / "job.json", None)
             if isinstance(j, dict) and j.get("id"):
+                if not j.get("key"):  # a job from before findings were signed: judge its older findings the old way
+                    j["key"], j["key_since"] = secrets.token_hex(16), round(time.time(), 3)
+                    _write(d / "job.json", j)
                 self.jobs[j["id"]] = j
 
     # ------------------------------------------------------------ files
@@ -444,8 +447,10 @@ class Desk:
                 f = clean_finding(f)
                 if f is not None and f["id"] not in seen:
                     seen.add(f["id"])
-                    key = (self.jobs.get(jid) or {}).get("key", "")
-                    f["signed"] = bool(key) and f.get("sig") == sign(key, f)
+                    job = self.jobs.get(jid) or {}
+                    key = job.get("key", "")
+                    legacy = not f.get("sig") and float(f.get("ts") or 0) < float(job.get("key_since") or 0)
+                    f["signed"] = legacy or (bool(key) and f.get("sig") == sign(key, f))
                     m = re.match(r"(t\d+)", str(f.get("task") or ""))  # an agent once wrote "t1_analyze"
                     if m:
                         f["task"] = m.group(1)
@@ -932,7 +937,9 @@ class Desk:
     async def _verify_new(self, job: dict, tasks: list[dict]) -> None:
         jid = job["id"]
         checks = _read(self.dir(jid) / "checks.json", {})
-        new = [f for f in self.findings(jid) if f["id"] not in checks]
+        # new findings, and any judged unsigned that now count as signed (a job from before signing got its key)
+        new = [f for f in self.findings(jid) if f["id"] not in checks
+               or (f.get("signed") and "hand-written" in " ".join(checks[f["id"]].get("notes") or []))]
         if not new:
             return
         for f in new[:6]:
