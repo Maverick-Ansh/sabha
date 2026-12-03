@@ -82,12 +82,12 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     logf = open(out / "log.jsonl", "a", encoding="utf-8")
 
-    def prompt_ids(it):
-        return tok.apply_chat_template(it["messages"], add_generation_prompt=True, return_tensors="pt")[0]
+    def prompt_text(it):  # text, not ids: newer transformers return an Encoding for return_tensors here
+        return tok.apply_chat_template(it["messages"], add_generation_prompt=True, tokenize=False)
 
     @torch.no_grad()
     def generate(its, n, greedy=False):
-        enc = tok([tok.decode(prompt_ids(it)) for it in its], return_tensors="pt", padding=True, add_special_tokens=False).to(dev)
+        enc = tok([prompt_text(it) for it in its], return_tensors="pt", padding=True, add_special_tokens=False).to(dev)
         with torch.autocast(dev, dtype=dtype, enabled=dev == "cuda"):
             g = model.generate(**enc, max_new_tokens=a.max_new, do_sample=not greedy, temperature=1.0, top_p=0.95,
                                num_return_sequences=n, pad_token_id=tok.pad_token_id)
