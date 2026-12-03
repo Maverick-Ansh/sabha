@@ -149,6 +149,8 @@ def make_questions(n: int = 20, seed: int = 0, tables: list[str] | None = None, 
             continue
         if not row or row[0] is None or (isinstance(row[0], float) and math.isnan(row[0])):
             continue
+        if kind == "top" and _tied(con, item):  # seen in the first exam: two regions with the same total, either is right
+            continue
         truth = row[0]
         if isinstance(truth, float):
             truth = round(truth, 4)
@@ -158,6 +160,16 @@ def make_questions(n: int = 20, seed: int = 0, tables: list[str] | None = None, 
         item.update(truth=truth, schema=p["schema"], id=f"g{seed}-{len(out)}")
         out.append(item)
     return out
+
+
+def _tied(con, item: dict) -> bool:
+    """A "which X has the largest total" question whose top two totals are equal has no single right answer."""
+    m = re.match(r"SELECT (\S+) FROM (\S+) WHERE .* ORDER BY (sum\(.*\)) DESC NULLS LAST LIMIT 1$", item["truth_sql"])
+    if not m:
+        return False
+    c, t, agg = m.groups()
+    top = con.execute(f"SELECT {agg} AS s FROM {t} WHERE {c} IS NOT NULL GROUP BY {c} ORDER BY s DESC NULLS LAST LIMIT 2").fetchall()
+    return len(top) == 2 and top[0][0] is not None and top[1][0] is not None and matches(top[0][0], top[1][0])
 
 
 def _one(con, t: str, p: dict, kind: str, rng: random.Random) -> dict | None:
