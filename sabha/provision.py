@@ -264,7 +264,7 @@ class Provisioner:
                     continue
                 where = f"GPU {','.join(map(str, use))}"
                 if p["fits"] == "no":
-                    whys.append(f"{where}: {p['why']}")
+                    whys.append(p["why"] if str(p["why"]).startswith("GPU") else f"{where}: {p['why']}")
                     continue
                 need = {g["index"]: float(p.get("util") or 0.9) * g["mem_mb"] for g in gpus if g["index"] in use}
                 short = [i for i in use if i in free and free[i] < need[i] - 256]

@@ -352,3 +352,21 @@
 .nm-rbox.bx-down .nm-rstate .nm-dot, .nm-rbox.bx-no-answer .nm-rstate .nm-dot { background: var(--st-failed); }
 .nm-rbox.bx-down { outline: 1px solid rgba(255, 90, 90, .45); }
 @media (max-width: 640px) { .nm-addbox { flex-direction: column; } }
+
+/* models agents added (web/js/provision.js) */
+.pv-add { display: flex; gap: 8px; margin-bottom: 12px; }
+.pv-in { flex: 1; min-width: 0; }
+.pv-list { display: flex; flex-direction: column; gap: 10px; }
+.pv-card { padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.pv-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pv-hf { font-size: 13.5px; font-weight: 600; word-break: break-all; }
+.pv-tag { font-size: 12px; color: var(--ink-3); padding: 2px 8px; border-radius: 999px; background: var(--wash); }
+.pv-dim { color: var(--ink-3); font-size: 12px; }
+.pv-why { font-size: 13px; color: var(--ink-2); }
+.pv-probe { font-size: 12.5px; line-height: 1.5; }
+.pv-probe.ok b { color: var(--mint-deep); }
+.pv-probe.bad b { color: var(--coral-deep); }
+.pv-probe code { font: 11.5px/1.45 var(--f-mono); word-break: break-word; }
+.pv-err { font-size: 12.5px; color: var(--coral-deep); line-height: 1.5; }
+.pv-steps summary { cursor: pointer; font-size: 12px; color: var(--ink-3); }
+.pv-steps div { font-size: 12px; line-height: 1.5; padding-left: 10px; color: var(--ink-2); }

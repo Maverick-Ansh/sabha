@@ -738,3 +738,83 @@ error}`. Read: `GET /api/research/calls` and `GET /api/exchanges/{scope}/{id}` (
 -> `{total, matched, rows (previews), more, endpoints (per-model load), steps, tracks}`), one in full: `.../calls/{n}`,
 `.../{id}/{n}`. App: the research reader's Conversations tab (`#/research/talk`), Council and Talk "Conversations" buttons.
 `POST /api/box/update {models?, hub?}` (section 20): git pull, then restart this box's model servers and/or hub.
+
+## 22. Agent tools and environment (`sabha/harness/dsh.py`)
+
+Every dsh mission gets `<data>/bin` first on PATH, with key-free commands the hub writes there: `websearch`, `papers`,
+`webread` (sabha/webtools.py), `data`, `sql`, `docs`, `finding` (sabha/desktools.py, section 23-24) and `models`
+(sabha/modeltools.py, section 26). Environment: `SABHA_DRIVE` (the drive folder), `SABHA_MISSION`, `SABHA_AGENT_NAME`,
+`SABHA_HUB` (http://127.0.0.1:<port>) and `SABHA_AGENT_TOKEN`, a token derived from the hub's (HMAC) that opens
+`/api/provision` and nothing else. The owner's `SABHA_TOKEN` is removed from the agents' environment. A desk mission
+also gets `SABHA_DESK` (the job folder), `SABHA_DESK_TASK` and `SABHA_DESK_KEY` (section 24).
+
+## 23. The drive (`sabha/drive.py`, Desk view left half)
+
+Files the agents work on. `GET /api/drive` = `{files:[{name, size, kind: table|doc|other, status: uploading|queued|
+ingesting|ready|failed, tables:[{name, rows, columns}], pages, error, source: upload|kaggle}], bytes, sync, queue}`.
+Upload in chunks of at most 4 MB: `POST /api/drive/upload?name=&offset=&total=` with the raw bytes (the last chunk
+answers `done: true` and queues the ingest). `GET /api/drive/file/{name}` downloads (also with `?token=` for a plain
+link), `DELETE` removes, `POST /api/drive/file/{name}/ingest` reads it again, `GET /api/drive/table/{table}?limit=`
+previews rows. Ingest: csv/tsv/json/parquet become Parquet through DuckDB; Excel through fastexcel (the header row is
+found in the first 30 rows, names are made unique, "1,234" / "(300)" / "12%" become numbers), one table per sheet
+named `<file>__<sheet>`; pdf, docx, pptx, txt, md and html become pages of text (docx tables become tables too). Each
+table gets a profile (DuckDB SUMMARIZE: type, nulls, distinct, min, max, mean, 5 sample rows) in `catalog.json`, which
+the tools read. Kaggle inputs under /kaggle/input are listed read-only. Cloud mirror: with a Hugging Face token with
+write access (profile panel, or `HF_TOKEN`), files are pushed to the private dataset `<user>/sabha-drive` (or
+`drive_repo`) and pulled back on a new box; `POST /api/drive/sync` pulls now.
+
+## 24. Desk jobs: agents that work on the drive for hours (`sabha/desk.py`, `sabha/desk_api.py`)
+
+`POST /api/desk/jobs {goal, files:[names], hours, workers (1-4), title?}` starts a job. The lead reads the files' profiles and
+short documents, runs the hub's own health scan (duplicate rows, columns at least half empty: findings by `hub`), and
+plans tasks that each produce something checkable (summaries are refused, near duplicates dropped). Workers are dsh
+missions sharing the job's `work/` folder. A worker records a finding only with the `finding` command, which runs its
+query and stores the real result, signed with the job's key (`SABHA_DESK_KEY`, HMAC over id, task, headline, claim and
+queries). The hub verifies every finding: it re-runs the query (rows compared as a set), grounds each number in the
+claim in the fresh result (by the claim's own rounding, 0.5 %, or 2 % for k/M values), checks files parse and quotes
+appear on the cited page. Score = 0.4 x reproducible + 0.6 x grounded; `verified` needs at least 0.85 and no
+ungrounded number, `partial` needs grounding and reproducibility of at least 0.5 each, else `unverified`. A record
+written into findings.jsonl by hand has no valid signature and is never verified (capped at 0.3); malformed records
+are cleaned and cannot stop the job. A task's score (max x 0.7 + mean x 0.3 of its findings) goes to `rewards.jsonl`
+with the prompt: `GET /api/desk/rewards` is the RL signal. Notes (`POST .../note {text}`) become tasks; a task with no
+finding after 10 minutes is told to record what it has, and stopped at 25. `GET /api/desk/jobs/{id}` = `{job, tasks,
+findings (with check), report, rewards}`; `POST .../stop {how: finish|now}`, `POST .../resume {hours}`,
+`GET .../file?path=`, `GET .../export` (zip: report, findings with proof, tasks, built files; `?token=` works),
+`DELETE`. Events: `desk.job`, `desk.finding` (ephemeral).
+
+## 25. Voice (`sabha/voice.py`, `sabha/voice_server.py`, `web/js/voice.js`)
+
+A separate server in its own venv (`/opt/voice`, set up by `scripts/voice_setup.sh`, about 4 minutes) on
+127.0.0.1:8009: Kokoro-82M (fast, Apache 2.0, English, Hindi and more), Chatterbox (the most human, MIT, voice cloning
+and an exaggeration knob) and Whisper large-v3-turbo; each model goes on the GPU with the most free memory, else the CPU.
+`GET /api/voice` = `{installed, running, setting_up, engines:{kokoro|chatterbox|whisper: {loaded, device, error}},
+voices:{engine: [{id, name, lang, gender}]}, settings, styles, setup_log}`. `POST /api/voice/setup` installs or starts
+it. `PUT /api/voice/settings {engine, voice, speed, exaggeration, auto_speak, style: natural|calm|energetic|brief,
+stt_lang, host_a, host_b}`. `POST /api/voice/tts {text, engine?, voice?, speed?}` answers audio (mp3, else wav),
+`POST /api/voice/stt` takes any audio and answers `{text, seconds}`, `POST /api/voice/clone?name=` takes 10 to 30 s of
+speech and answers `{voice}` for Chatterbox, `POST /api/voice/load {engine}`. Talk: `POST /api/threads/{id}/messages`
+with `voice: true` (the owner spoke) adds the speaking-style rules to the reply's system prompt. The app records with
+silence detection, sends the words, and speaks the reply sentence by sentence while it streams; voice mode is the same
+hands-free, with barge-in. Listen: `POST /api/voice/listen {source: desk|drive|text, id?, text?, minutes}` has the deep
+model write a two-host script (Asha asks, Dev explains; thinking off), voices each line and joins them into one mp3;
+`GET /api/voice/listen` lists them, `GET /api/voice/listen/{id}/audio` plays one (`?token=` works). Event `voice.listen`.
+
+## 26. Models agents add (`sabha/provision.py`, `sabha/modeltools.py`, Nirmana "Added by agents")
+
+`POST /api/provision {hf, kind?: llm|tool, task?, why?, by?, probe?: {prompt, expect}, ctx?}` (agents: `models add`).
+`llm`: sized from Hugging Face, placed on the GPU with room in the layout and in real memory, loaded as an extra seat
+(m3, m4, ...: never deep or reader), waited for (at most 30 min), then probed (17 x 23 = 391, plus the agent's probe:
+`expect` must appear in the answer). Failing to start, or a wrong answer: the server is removed again and the record
+says why with the end of its log; a failed start is tried once more with half the context. No room is a `no_room`
+answer: the owner's models are never removed to make room. Unused for 4 hours: removed. `tool`: a small Hugging Face
+model for one task (text-classification, token-classification, zero-shot, feature-extraction, sentence-similarity,
+summarization, translation, question answering, fill-mask, image-to-text, image classification, object detection,
+speech recognition, document QA; under 3 GB, not gated) downloaded and run once on a sample in a separate process
+(`python -m sabha.modeltools selftest`). Record: `{id, hf, kind, task, why, by, status: queued|sizing|loading|testing|
+ready|failed|no_room|removed, steps:[{t, text}], role, test: {probes:[{prompt, expect, answer, ok, seconds, tok_s}]} or
+{output, device, load_s, run_s}, error, last_used}`. `GET /api/provision` = `{models, served (the box's language models
+by role), keep_idle_s}`, `GET /api/provision/find?q=&kind=&task=`, `GET/DELETE /api/provision/{id}`,
+`POST /api/provision/{id}/test`, `POST /api/provision/ask {model: role or id, prompt, system?, max_tokens?, think?}`
+= `{model, text, seconds, usage}`. `models run OWNER/NAME` runs a ready tool model in the agent's own process over
+`--text`, a `--sql` result or a `--file` column, and with `--out` writes every row with `model_label`/`model_score`,
+`model_output` or `embedding`. Event `provision` (ephemeral).
