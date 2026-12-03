@@ -44,7 +44,10 @@ WEB_NOTE = (
     "Do not call the built-in web_search tool: it has no API key here and always fails. "
     "Your context is small, so read one page at a time and write down what you need before the next one."
 )
-TOOLS = {"websearch": "search", "papers": "papers", "webread": "read"}
+TOOLS = {"websearch": ("webtools", "search"), "papers": ("webtools", "papers"), "webread": ("webtools", "read"),
+         # the drive: tables and documents the person uploaded (sabha/desktools.py)
+         "data": ("desktools", "data"), "sql": ("desktools", "sql"), "docs": ("desktools", "docs"),
+         "finding": ("desktools", "finding")}
 
 
 def install_tools(data_dir: Path) -> Path:
@@ -52,14 +55,14 @@ def install_tools(data_dir: Path) -> Path:
     bin_dir = Path(data_dir) / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     pkg_root = Path(__file__).resolve().parents[2]
-    for name, sub in TOOLS.items():
+    for name, (mod, sub) in TOOLS.items():
         if os.name == "nt":
             (bin_dir / f"{name}.cmd").write_text(
-                f'@echo off\nset "PYTHONPATH={pkg_root}"\n"{sys.executable}" -m sabha.webtools {sub} %*\n',
+                f'@echo off\nset "PYTHONPATH={pkg_root}"\n"{sys.executable}" -m sabha.{mod} {sub} %*\n',
                 encoding="utf-8", newline="\r\n")
         else:
             path = bin_dir / name
-            path.write_text(f'#!/bin/sh\nPYTHONPATH="{pkg_root}" exec "{sys.executable}" -m sabha.webtools {sub} "$@"\n',
+            path.write_text(f'#!/bin/sh\nPYTHONPATH="{pkg_root}" exec "{sys.executable}" -m sabha.{mod} {sub} "$@"\n',
                             encoding="utf-8", newline="\n")
             path.chmod(0o755)
     return bin_dir
@@ -204,7 +207,9 @@ class DshHarness(Harness):
             "DSH_HOME": str(home),
             "DSH_PERMISSION_MODE": "danger-full-access",
             "SABHA_LLM_KEY": (os.environ.get(key_env, "") if key_env else "") or "none",
+            "SABHA_DRIVE": str(Path(ctx.data_dir) / "drive"),
         })
+        env.update({str(k): str(v) for k, v in (ctx.mission.get("env") or {}).items()})  # desk jobs: job folder, task id
         args = [exe, "--profile", "headless", "--patch", str(patch), "--json"]
         if ctx.session_id:
             args += ["--session-id", ctx.session_id]

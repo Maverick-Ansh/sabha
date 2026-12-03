@@ -267,6 +267,10 @@ class MissionManager:
         if thread_id is not None and thread_id not in self.store.threads:
             raise ApiError(404, "thread not found")
         mid = new_id("ms")
+        # desk jobs (sabha/desk.py) run many missions in ONE shared workspace with extra env for the drive tools
+        shared = body.get("_workspace")
+        shared = shared if isinstance(shared, str) and shared.startswith("desk/") and ".." not in shared else ""
+        env = body.get("_env") if isinstance(body.get("_env"), dict) else {}
         mission = {
             "id": mid,
             "title": (title or "").strip()[:120] or default_title(prompt),
@@ -281,7 +285,9 @@ class MissionManager:
             "result_text": "",
             "error": "",
             "session_id": "",
-            "workspace": f"workspaces/{mid}",
+            "workspace": shared or f"workspaces/{mid}",
+            "env": {str(k): str(v)[:500] for k, v in list(env.items())[:10]},
+            "desk": body.get("_desk") if isinstance(body.get("_desk"), dict) else None,
             "runs": 0,
             "stats": {"turns": 0, "steps": 0, "tool_calls": 0, "tool_errors": 0,
                       "prompt_tokens": 0, "completion_tokens": 0},
@@ -398,7 +404,8 @@ class MissionManager:
         self.store.mark_dirty()
         ws = self.workspace(mission)
         runs = self.hub.cfg.data_dir / "runs"
-        await asyncio.to_thread(shutil.rmtree, ws, True)
+        if str(mission.get("workspace", "")).startswith("workspaces/"):  # a desk job's shared workspace stays
+            await asyncio.to_thread(shutil.rmtree, ws, True)
         if runs.is_dir():
             for d in runs.glob(f"{mission_id}-r*"):
                 await asyncio.to_thread(shutil.rmtree, d, True)

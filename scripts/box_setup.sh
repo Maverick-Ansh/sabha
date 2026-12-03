@@ -53,4 +53,9 @@ if [ "$WANT_VLLM" = 1 ]; then
   ln -sf /opt/vllm/bin/vllm /usr/local/bin/vllm
   say "vllm $(/opt/vllm/bin/python -c 'import vllm;print(vllm.__version__)' 2>/dev/null)"
 fi
+
+# the drive and desk tools (sabha/drive.py, sabha/desktools.py) run in the hub's own Python: fastexcel reads a
+# million-row sheet in seconds (Arrow); duckdb, polars, pypdf, huggingface_hub ship with the Kaggle and Colab images
+python3 -c "import fastexcel" 2>/dev/null || pip install -q fastexcel xlsxwriter >/dev/null 2>&1 || say "fastexcel install failed (openpyxl fallback)"
+python3 -c "import duckdb, polars, pypdf, huggingface_hub" 2>/dev/null || pip install -q duckdb polars pypdf huggingface_hub >/dev/null 2>&1
 echo SETUP_OK
