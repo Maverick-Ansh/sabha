@@ -407,8 +407,9 @@ class Desk:
         for d in sorted(self.home.iterdir()) if self.home.is_dir() else []:
             j = _read(d / "job.json", None)
             if isinstance(j, dict) and j.get("id"):
-                if not j.get("key"):  # a job from before findings were signed: judge its older findings the old way
-                    j["key"], j["key_since"] = secrets.token_hex(16), round(time.time(), 3)
+                if "key_since" not in j:  # a job from before findings were signed: judge its older findings the old way
+                    j.setdefault("key", secrets.token_hex(16))
+                    j["key_since"] = round(time.time(), 3)  # missions die with the hub; new ones get the key
                     _write(d / "job.json", j)
                 self.jobs[j["id"]] = j
 
@@ -506,7 +507,7 @@ class Desk:
         job = {"id": jid, "title": title, "goal": goal, "files": [e["name"] for e in ready], "hours": hours,
                "workers": workers, "created": now(), "started": now(), "ends_at": self._deadline(hours),
                "status": "running", "phase": "orienting", "wave": 0, "understanding": "", "next": "",
-               "notes": [], "error": "", "stats": {}, "workers_ids": [], "key": secrets.token_hex(16)}
+               "notes": [], "error": "", "stats": {}, "workers_ids": [], "key": secrets.token_hex(16), "key_since": 0}
         d = self.dir(jid)
         (d / "work" / "out").mkdir(parents=True, exist_ok=True)
         self.jobs[jid] = job
