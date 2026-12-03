@@ -64,6 +64,62 @@ THE TEXT ({title}):
 {text}"""
 
 
+_WHO = re.compile(r'"(?:who|speaker|name|host|role)"\s*:\s*"([^"]+)"', re.I)
+_TEXT = re.compile(r'"(?:text|line|says|content)"\s*:\s*"(.*)"\s*,?\s*(?:"\w+"\s*:\s*"[^"]*"\s*)?\}?\s*$', re.S | re.I)
+_PLAIN = re.compile(r"^\W*(Asha|Dev)\W*\s*[:\-–—]\s*(.+)$", re.I)
+
+
+def parse_script(reply: str) -> list[dict]:
+    """The hosts' turns from what the model wrote. Seen on the box: every one of Dev's turns was lost because the
+    text quoted a policy line with unescaped quotes (invalid JSON). Takes JSON lines, a JSON array, broken JSON
+    objects (the text is cut out between its quotes), other key names, and plain "Dev: ..." lines."""
+    reply = strip_think(reply or "").strip()
+    reply = re.sub(r"^```\w*\s*|\s*```$", "", reply)
+    turns: list[tuple[str, str]] = []
+    try:  # a JSON array of turns
+        arr = json.loads(reply)
+        if isinstance(arr, list):
+            for d in arr:
+                if isinstance(d, dict):
+                    who = next((str(d[k]) for k in ("who", "speaker", "name", "host", "role") if d.get(k)), "")
+                    text = next((str(d[k]) for k in ("text", "line", "says", "content") if d.get(k)), "")
+                    turns.append((who, text))
+    except ValueError:
+        pass
+    if not turns:
+        for chunk in re.split(r"\n(?=\s*\[?\s*\{)|(?<=\})\s*,?\s*(?=\{)|\n(?=\W*(?:Asha|Dev)\W*\s*[:\-–—])", reply):
+            c = chunk.strip().strip("[],").strip()
+            if not c:
+                continue
+            if c.startswith("{"):
+                try:
+                    d = json.loads(c)
+                    if isinstance(d, dict):
+                        who = next((str(d[k]) for k in ("who", "speaker", "name", "host", "role") if d.get(k)), "")
+                        text = next((str(d[k]) for k in ("text", "line", "says", "content") if d.get(k)), "")
+                        turns.append((who, text))
+                        continue
+                except ValueError:
+                    pass
+                w, t = _WHO.search(c), _TEXT.search(c)
+                if t:
+                    turns.append((w.group(1) if w else "", t.group(1).replace('\\"', '"')))
+                continue
+            m = _PLAIN.match(c)
+            if m:
+                turns.append((m.group(1), m.group(2)))
+    out, last = [], "Dev"
+    for who, text in turns:
+        text = speakable(text).strip()
+        if not text:
+            continue
+        w = who.strip().lower()
+        who = "Dev" if w.startswith("d") else "Asha" if w.startswith("a") else ("Asha" if last == "Dev" else "Dev")
+        out.append({"who": who, "text": text[:600]})
+        last = who
+    return out
+
+
 def speakable(text: str) -> str:
     """Markdown and bracket ids out, so the voice reads prose."""
     t = re.sub(r"```.*?```", " ", text or "", flags=re.S)
@@ -292,20 +348,12 @@ class Voice:
                          {"who": "Dev", "text": speakable(text)[:400]}]
             else:
                 prompt = SCRIPT_PROMPT.format(words=int(rec["minutes"] * 150), title=rec["title"], text=text[:24000])
-                reply, _, _ = await stream_chat(self.hub.http, model, [{"role": "user", "content": prompt}],
-                                                max_tokens=int(rec["minutes"] * 330) + 400, timeout_s=900)
-                lines = []
-                for ln in strip_think(reply).splitlines():
-                    ln = ln.strip().rstrip(",")
-                    if not ln.startswith("{"):
-                        continue
-                    try:
-                        d = json.loads(ln)
-                    except ValueError:
-                        continue
-                    if isinstance(d, dict) and str(d.get("text") or "").strip():
-                        lines.append({"who": "Dev" if str(d.get("who", "")).lower().startswith("d") else "Asha",
-                                      "text": speakable(str(d["text"]))[:600]})
+                # no thinking: a reasoning model spent the whole budget thinking and wrote four lines
+                quiet = {**model, "extra_body": {**(model.get("extra_body") or {}), "chat_template_kwargs": {"enable_thinking": False}}}
+                reply, _, _ = await stream_chat(self.hub.http, quiet, [{"role": "user", "content": prompt}],
+                                                max_tokens=int(rec["minutes"] * 400) + 600, timeout_s=900)
+                (self.home / "listen" / f"{rec['id']}.raw.txt").write_text(reply or "", "utf-8")
+                lines = parse_script(reply)
             if not lines:
                 raise RuntimeError("the script came back empty")
             rec.update(step="speaking", lines=len(lines))
