@@ -759,6 +759,8 @@ class Desk:
         return lines
 
     def _hub_finding(self, job, headline, claim, query, res, kind, impact) -> None:
+        if any(f.get("by") == "hub" and f.get("headline") == headline for f in self.findings(job["id"])):
+            return  # a hub restart during orient runs the health scan again: seen as the same finding twice
         rec = {"id": "F" + new_id("h")[-6:], "ts": round(time.time(), 3), "task": "hub", "by": "hub",
                "headline": headline, "claim": claim, "kind": kind, "impact": impact,
                "evidence": [{"kind": "sql", "query": query, "result": res}]}
