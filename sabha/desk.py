@@ -197,7 +197,9 @@ def similar(a: str, b: str) -> float:
 
 # ---------------------------------------------------------------- verification
 
-NUM = re.compile(r"(?<![A-Za-z0-9_])[-−]?\$?₹?€?£?\(?\d[\d,]*(?:\.\d+)?\)?\s?(?:%|percent|[kKmMbB](?:n|illion)?\b)?")
+# not after a letter or "letter-" (ids like CC-100, Q3-2025 are not amounts); never ending in a comma ("100," in a list)
+NUM = re.compile(r"(?<![A-Za-z0-9_])(?<![A-Za-z]-)[-−]?\$?₹?€?£?\(?\d(?:[\d,]*\d)?(?:\.\d+)?\)?\s?(?:%|percent|[kKmMbB](?:n|illion)?\b)?")
+CHECK_VERSION = 2  # findings checked by an older verifier are checked again
 
 
 def claim_numbers(text: str) -> list[tuple[float, bool, str]]:
@@ -242,6 +244,41 @@ def grounded(value: float, pct: bool, cells: list[float], raw: str) -> bool:
             if abs(v) >= 1000 and abs(c - v) <= abs(v) * 0.02 and re.search(r"[kKmMbB]", raw):
                 return True  # "4.2M" for 4,213,977
     return False
+
+
+def derived(cells: list[float], limit: int = 40) -> list[float]:
+    """Numbers a claim may honestly compute from its own result: a/b as a share or percent, a+b, a-b.
+    Seen on the box: "5 cost centers have 91% of errors" from a result holding the counts."""
+    xs = [c for c in cells[:limit] if c]
+    out = []
+    for i, a in enumerate(xs):
+        for j, b in enumerate(xs):
+            if i == j:
+                continue
+            out += [a / b * 100, a / b, a - b]
+            if i < j:
+                out.append(a + b)
+    return out
+
+
+def grounded_derived(value: float, pct: bool, cells: list[float], raw: str) -> bool:
+    """Strict match against derived numbers (no k/M leniency): only numbers with 2+ significant digits."""
+    if len(re.sub(r"\D", "", raw).lstrip("0")) < 2:
+        return False
+    decimals = len(raw.split(".")[1].rstrip("%kKmMbBn illion percent")) if "." in raw else 0
+    for c in derived(cells):
+        if abs(c - value) <= max(abs(value) * 0.005, 0.5 * 10 ** (-decimals)):
+            return True
+    return False
+
+
+def table_sizes() -> list[float]:
+    """Row counts of the drive's tables: "0.4% of 1,004,000 rows" may cite the table's size."""
+    try:
+        from .desktools import catalog
+        return [float(t.get("rows") or 0) for t in catalog().get("tables", []) if t.get("rows")]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def numeric_cells(result: dict) -> list[float]:
@@ -299,7 +336,7 @@ def verify_finding(f: dict, signed: bool = True) -> dict:
         v = _verify(f)
     except Exception as ex:
         return {"verdict": "unverified", "score": 0.0, "reproducible": None, "grounded": [], "ungrounded": [],
-                "notes": [f"the checker could not read this finding: {type(ex).__name__}"], "ts": round(time.time(), 3)}
+                "notes": [f"the checker could not read this finding: {type(ex).__name__}"], "ts": round(time.time(), 3), "v": CHECK_VERSION}
     if not signed:
         v["notes"].insert(0, "not recorded with the finding command (hand-written into the file): cannot be verified")
         v["score"] = min(v["score"], 0.3)
@@ -374,8 +411,12 @@ def _verify(f: dict) -> dict:
                 if overlap < 0.8:
                     notes.append("the quote is not on that page")
             cells += [v for v, _, _ in claim_numbers(text)]
-    matched = [raw for v, pct, raw in nums if grounded(v, pct, cells, raw)]
-    missing = [raw for v, pct, raw in nums if not grounded(v, pct, cells, raw)]
+    sizes = table_sizes()
+
+    def ok(v, pct, raw):
+        return grounded(v, pct, cells + sizes, raw) or grounded_derived(v, pct, cells, raw)
+    matched = [raw for v, pct, raw in nums if ok(v, pct, raw)]
+    missing = [raw for v, pct, raw in nums if not ok(v, pct, raw)]
     g = len(matched) / len(nums) if nums else (1.0 if cells else 0.5)
     if missing:
         notes.append("numbers not in the evidence: " + ", ".join(missing[:6]))
@@ -390,7 +431,7 @@ def _verify(f: dict) -> dict:
     else:
         verdict = "unverified"
     return {"verdict": verdict, "score": score, "reproducible": reproducible, "grounded": matched,
-            "ungrounded": missing, "notes": notes, "ts": round(time.time(), 3)}
+            "ungrounded": missing, "notes": notes, "ts": round(time.time(), 3), "v": CHECK_VERSION}
 
 
 # ---------------------------------------------------------------- the manager
@@ -946,7 +987,8 @@ class Desk:
         checks = _read(self.dir(jid) / "checks.json", {})
         # new findings, and any judged unsigned that now count as signed (a job from before signing got its key)
         new = [f for f in self.findings(jid) if f["id"] not in checks
-               or (f.get("signed") and "hand-written" in " ".join(checks[f["id"]].get("notes") or []))]
+               or (f.get("signed") and "hand-written" in " ".join(checks[f["id"]].get("notes") or []))
+               or int(checks[f["id"]].get("v") or 1) < CHECK_VERSION]
         if not new:
             return
         for f in new[:6]:
