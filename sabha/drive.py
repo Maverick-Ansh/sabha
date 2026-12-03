@@ -698,5 +698,11 @@ class HFSync:
             e["synced"] = True
             self.drive._changed(e)
             got.append(name)
+        # and the other way: files uploaded here before a token existed were never pushed (seen on the box)
+        in_cloud = {clean_name(f[len(HF_DIR) + 1:]) for f in names}
+        pushed = [n for n, e in list(self.drive.index.items())
+                  if n not in in_cloud and e.get("source") != "kaggle" and (self.drive.files / n).exists()]
+        for n in pushed:
+            self.push_later(n)
         self.state["last"] = _now()
-        return {"pulled": got, "cloud_files": len(names)}
+        return {"pulled": got, "pushing": pushed, "cloud_files": len(names)}
