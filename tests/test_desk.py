@@ -119,7 +119,7 @@ def drive_and_tools(tmp: Path) -> None:
     check(f"verifier: made-up number not verified ({v2['verdict']} {v2['score']})", v2["verdict"] != "verified" and "99,999" in v2["ungrounded"])
     # from the 4-hour run: ids are not amounts; honest percentages of the result count
     from sabha.desk import claim_numbers, grounded_derived
-    check("CC-100 style ids are not numbers", [r for _, _, r in claim_numbers("5 cost centers (CC-100, CC-500) have 91% of errors")] == ["5", "91%"])
+    check("CC-100 style ids are not numbers", [r for _, _, r in claim_numbers("25 cost centers (CC-100, CC-500) have 91% of errors")] == ["25", "91%"])
     check("a percent computed from the result is grounded", grounded_derived(91.0, True, [109.0, 120.0], "91%"))
     check("a made-up percent is not", not grounded_derived(37.0, True, [109.0, 120.0], "37%"))
     # signed by the tool with the job's key; a hand-written record (seen on the box: "rows": 25) is never verified
