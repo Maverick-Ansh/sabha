@@ -373,9 +373,9 @@ class Nirmana:
             if not any(s.get("role") == replace for s in servers):
                 raise ApiError(404, f"no {replace} server to replace")
             role = replace
-        elif not any(s.get("role") == "deep" for s in servers):
+        elif not body.get("extra") and not any(s.get("role") == "deep" for s in servers):  # extra: an agent's model never takes a crew seat
             role = "deep"
-        elif not any(s.get("role") == "reader" for s in servers):
+        elif not body.get("extra") and not any(s.get("role") == "reader" for s in servers):
             role = "reader"
         else:
             n = 3

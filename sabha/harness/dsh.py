@@ -42,12 +42,17 @@ WEB_NOTE = (
     "  papers \"query\" [--new]                   arXiv search: titles, authors, dates, abstracts\n"
     "  webread URL [--offset N] [--find WORD]   read a page or a PDF as text, 6000 characters at a time\n"
     "Do not call the built-in web_search tool: it has no API key here and always fails. "
-    "Your context is small, so read one page at a time and write down what you need before the next one."
+    "Your context is small, so read one page at a time and write down what you need before the next one.\n"
+    "If the work needs a model you do not have (sentiment of text columns, embeddings to match records, named "
+    "entities, OCR, another language model), use the models command: models find WORDS, models add OWNER/NAME "
+    "(the hub tests it first), models run / models ask. Run models --help for details."
 )
 TOOLS = {"websearch": ("webtools", "search"), "papers": ("webtools", "papers"), "webread": ("webtools", "read"),
          # the drive: tables and documents the person uploaded (sabha/desktools.py)
          "data": ("desktools", "data"), "sql": ("desktools", "sql"), "docs": ("desktools", "docs"),
-         "finding": ("desktools", "finding")}
+         "finding": ("desktools", "finding"),
+         # models the work needs, each tested by the hub before use (sabha/modeltools.py, sabha/provision.py)
+         "models": ("modeltools", "")}
 
 
 def install_tools(data_dir: Path) -> Path:
@@ -201,6 +206,7 @@ class DshHarness(Harness):
         home.mkdir(parents=True, exist_ok=True)
 
         env = dict(os.environ)
+        env.pop("SABHA_TOKEN", None)  # the owner's token opens everything; agents get SABHA_AGENT_TOKEN (models only)
         key_env = model.get("api_key_env") or ""
         env["PATH"] = str(install_tools(Path(ctx.data_dir))) + os.pathsep + env.get("PATH", "")
         env.update({
@@ -208,6 +214,8 @@ class DshHarness(Harness):
             "DSH_PERMISSION_MODE": "danger-full-access",
             "SABHA_LLM_KEY": (os.environ.get(key_env, "") if key_env else "") or "none",
             "SABHA_DRIVE": str(Path(ctx.data_dir) / "drive"),
+            "SABHA_MISSION": str(mission_id),
+            "SABHA_AGENT_NAME": str(ctx.agent.get("name") or "agent"),
         })
         env.update({str(k): str(v) for k, v in (ctx.mission.get("env") or {}).items()})  # desk jobs: job folder, task id
         args = [exe, "--profile", "headless", "--patch", str(patch), "--json"]

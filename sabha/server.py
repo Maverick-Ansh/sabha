@@ -39,6 +39,7 @@ from .drive import Drive
 from .desk import Desk
 from .desk_api import add_routes as add_desk_routes
 from .voice import Voice, add_routes as add_voice_routes
+from .provision import Provisioner, agent_token, add_routes as add_provision_routes
 from . import exchanges
 from .research_feed import ResearchFeed
 from . import catalog
@@ -119,6 +120,9 @@ class Hub:
         self.drive = Drive(cfg.data_dir, self.settings)  # files the agents work on, mirrored to a private HF dataset
         self.desk = Desk(self)  # desk jobs: agents working on the drive's files for hours (sabha/desk.py)
         self.voice = Voice(self)  # speech in and out, and Listen: documents as spoken conversations (sabha/voice.py)
+        self.provision = Provisioner(self)  # models agents add for a job, each tested before use (sabha/provision.py)
+        os.environ["SABHA_HUB"] = f"http://127.0.0.1:{cfg.port}"  # the `models` command (sabha/modeltools.py) calls the hub
+        os.environ["SABHA_AGENT_TOKEN"] = agent_token(cfg.token)  # it opens /api/provision only
         self.sockets: set[web.WebSocketResponse] = set()
 
     async def start(self) -> None:
@@ -136,6 +140,7 @@ class Hub:
         self.feed.start()
         self.boxes.start()
         self.desk.start()
+        self.provision.start()
         if self.voice.installed():
             asyncio.get_running_loop().create_task(self.voice.ensure())
         if not self.cfg.demo:
@@ -144,6 +149,7 @@ class Hub:
 
     async def close(self) -> None:
         await self.desk.close()
+        await self.provision.close()
         await self.boxes.close()
         await self.nirmana.close()
         await self.notifier.close()
@@ -301,9 +307,19 @@ def _token_ok(request: web.Request, cfg: Config) -> bool:
     if header.lower().startswith("bearer "):
         supplied = header[7:].strip()
     elif (request.path == "/ws" or request.path.startswith("/api/research/export/")  # a socket or a plain download link sends no header
-          or (request.path.startswith("/api/library/") and request.path.endswith("/html"))):  # a report opened in a new tab
+          or (request.path.startswith("/api/library/") and request.path.endswith("/html"))  # a report opened in a new tab
+          or (request.method == "GET" and _LINK_PATHS.match(request.path))):  # drive downloads, desk exports, Listen audio
         supplied = request.query.get("token", "")
-    return bool(supplied) and hmac.compare_digest(supplied.encode(), cfg.token.encode())
+    if not supplied:
+        return False
+    if hmac.compare_digest(supplied.encode(), cfg.token.encode()):
+        return True
+    # agents' token (sabha/provision.py): the model routes and nothing else
+    scoped = request.path == "/api/provision" or request.path.startswith("/api/provision/")
+    return scoped and hmac.compare_digest(supplied.encode(), agent_token(cfg.token).encode())
+
+
+_LINK_PATHS = re.compile(r"^/api/(drive/file/[^/]+|desk/jobs/[^/]+/(export|file)|voice/listen/[^/]+/audio)$")
 
 
 @web.middleware
@@ -983,6 +999,7 @@ def create_app(hub: Hub) -> web.Application:
     add_box_routes(r, _hub, _body)
     add_desk_routes(r, _hub, _body)
     add_voice_routes(r, _hub, _body)
+    add_provision_routes(r, _hub, _body)
     r.add_get("/api/exchanges/{scope}/{id}", get_exchanges)
     r.add_get("/api/exchanges/{scope}/{id}/{n}", get_exchange)
     r.add_get("/api/memory/search", memory_search)
