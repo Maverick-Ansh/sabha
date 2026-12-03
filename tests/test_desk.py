@@ -182,7 +182,10 @@ def hub_api(tmp: Path) -> None:
         if d:
             check("desk job: hub's duplicate scan found the repeated rows",
                   any(f.get("by") == "hub" and "duplicate" in f["headline"] for f in d["findings"]))
-            check("desk job: demo worker finding verified", any(f.get("by") == "mock" and f["check"]["verdict"] == "verified" for f in d["findings"]))
+            ok = any(f.get("by") == "mock" and f["check"]["verdict"] == "verified" for f in d["findings"])
+            check("desk job: demo worker finding verified", ok)
+            if not ok:
+                print(json.dumps([{k: f.get(k) for k in ("id", "by", "signed", "headline", "check")} for f in d["findings"]], indent=1)[:2500])
             check("desk job: tasks planned from the schema", len(d["tasks"]) >= 2)
         call("POST", f"/api/desk/jobs/{jid}/stop", {"how": "now"})
         st = wait(lambda: call("GET", f"/api/desk/jobs/{jid}")["job"]["status"] in ("stopped", "finished"), 60, 1)
