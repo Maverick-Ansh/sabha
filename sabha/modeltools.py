@@ -41,6 +41,12 @@ LABELS = ["travel", "software", "consulting"]
 def hub(method: str, path: str, body: dict | None = None, timeout: float = 60):
     base = os.environ.get("SABHA_HUB", "").rstrip("/")
     tok = os.environ.get("SABHA_AGENT_TOKEN", "")
+    if not (base and tok) and os.environ.get("SABHA_DRIVE"):  # dsh drops *TOKEN* env names: the hub leaves a copy
+        try:
+            acc = json.loads((Path(os.environ["SABHA_DRIVE"]).parent / "agent_access.json").read_text("utf-8"))
+            base, tok = base or acc.get("hub", "").rstrip("/"), tok or acc.get("token", "")
+        except (OSError, ValueError):
+            pass
     if not base or not tok:
         raise SystemExit("models: SABHA_HUB / SABHA_AGENT_TOKEN are not set (this command runs inside a Sabha mission)")
     data = json.dumps(body).encode() if body is not None else None

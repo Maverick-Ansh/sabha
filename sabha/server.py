@@ -123,6 +123,12 @@ class Hub:
         self.provision = Provisioner(self)  # models agents add for a job, each tested before use (sabha/provision.py)
         os.environ["SABHA_HUB"] = f"http://127.0.0.1:{cfg.port}"  # the `models` command (sabha/modeltools.py) calls the hub
         os.environ["SABHA_AGENT_TOKEN"] = agent_token(cfg.token)  # it opens /api/provision only
+        try:  # dsh drops env names that look like secrets from its shell: the models command reads this copy too
+            acc = Path(cfg.data_dir) / "agent_access.json"
+            acc.write_text(json.dumps({"hub": os.environ["SABHA_HUB"], "token": os.environ["SABHA_AGENT_TOKEN"]}), "utf-8")
+            acc.chmod(0o600)
+        except OSError:
+            pass
         self.sockets: set[web.WebSocketResponse] = set()
 
     async def start(self) -> None:

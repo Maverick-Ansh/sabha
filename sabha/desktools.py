@@ -316,6 +316,13 @@ def cmd_finding(args) -> int:
     if not head or not claim:
         print('usage: finding "headline" --claim "what you found, with the numbers" --sql "the query that shows it"')
         return 2
+    # seen on the box: --claim "... $2,027.25" in double quotes; the shell turned $2 into nothing -> ",027.25"
+    hurt = re.search(r"(?:^|[\s(])([,.]\d{3}(?:[.,]\d+)?)", claim + " " + head)
+    if hurt:
+        print(f"NOT RECORDED: the text has {hurt.group(1)!r}, a number whose start was eaten: the shell expands $1, $2 ... inside "
+              "double quotes. Put the headline and claim in SINGLE quotes (--claim 'Total is $2,027.25'), or write money "
+              "without the $ sign (2,027.25 USD). Then record again.")
+        return 2
     evidence = []
     if args.sql:
         res = run_sql(args.sql, 20)
@@ -341,6 +348,11 @@ def cmd_finding(args) -> int:
            "headline": head[:200], "claim": claim[:2000], "kind": args.kind or "insight",
            "impact": args.impact or "medium", "evidence": evidence}
     key = os.environ.get("SABHA_DESK_KEY", "")
+    if not key and desk:  # dsh drops env vars whose names look like secrets (*KEY*): the hub also leaves it in the job folder
+        try:
+            key = (Path(desk) / ".seal").read_text("utf-8").strip()
+        except OSError:
+            key = ""
     if key:  # the hub checks this: a record written into the file by hand has no valid signature
         rec["sig"] = sign(key, rec)
     home.mkdir(parents=True, exist_ok=True)

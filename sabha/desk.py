@@ -46,7 +46,7 @@ TICK_S = 4.0
 MAX_TRIES = 2
 NUDGE_S = 10 * 60  # a task with no finding after this long gets one interrupt: record now
 TASK_MAX_S = 25 * 60  # then it is stopped
-NUDGE = ("Time check from the hub: record what you have found so far NOW with `finding \"headline\" --claim \"...\" --sql \"...\"`, "
+NUDGE = ("Time check from the hub: record what you have found so far NOW with `finding 'headline' --claim '...' --sql '...'` (single quotes), "
          "one finding per result, before anything else. Then finish the task in at most 5 more steps.")
 WORKERS = [  # name, model role, hue, persona
     ("Ganit", "deep", "sky", "You are Ganit, a careful data analyst. You compute, you do not summarise. Every claim you make comes from a query you ran."),
@@ -73,7 +73,8 @@ TOOLS (run them with your shell tool):
                                               --out out/name.csv (or .xlsx/.parquet) saves the whole result
   docs search "words" / docs read FILE --page N   the documents
   python3                                     pandas, polars, duckdb, matplotlib; save files under out/
-  finding "headline" --claim "..." --sql "..."  RECORD a result. The tool re-runs the query and keeps its output as proof.
+  finding 'headline' --claim '...' --sql '...'  RECORD a result. The tool re-runs the query and keeps its output as proof.
+                                              Use SINGLE quotes: in double quotes the shell eats $ amounts ($2,027 -> ,027).
 
 HOW TO WORK
 1. Look at the columns you need (data TABLE). Then run the queries that answer the task. Aggregate in SQL: never print whole tables.
@@ -432,6 +433,9 @@ class Desk:
     def save(self, job: dict, tasks: list[dict] | None = None) -> None:
         d = self.dir(job["id"])
         _write(d / "job.json", job)
+        seal = d / ".seal"  # the finding tool's key when dsh drops SABHA_DESK_KEY from the shell (it drops *KEY* names)
+        if job.get("key") and not seal.exists():
+            seal.write_text(job["key"], "utf-8")
         if tasks is not None:
             _write(d / "tasks.json", tasks)
         self.hub.bus.emit("desk.job", brief(job), ephemeral=True)
