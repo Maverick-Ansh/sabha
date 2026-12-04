@@ -43,6 +43,7 @@ log = logging.getLogger("sabha.desk")
 
 FINISHED = ("done", "failed", "stopped")
 TICK_S = 4.0
+BACKUP_S = 600  # copy running jobs (and the box status) to the HF dataset this often
 MAX_TRIES = 2
 NUDGE_S = 10 * 60  # a task with no finding after this long gets one interrupt: record now
 TASK_MAX_S = 25 * 60  # then it is stopped
@@ -615,7 +616,51 @@ class Desk:
 
     # ------------------------------------------------------------ lifecycle
 
+    # ------------------------------------------------------------ copies that outlive the box
+
+    def backup(self, job: dict, final: bool = False) -> None:
+        """Copy the job's results to the drive's Hugging Face dataset, under desk/<job id>/: a Kaggle session ends
+        at 12 h and takes /kaggle/working with it. Only what changed is sent. The job's signing key never leaves."""
+        try:
+            sync = self.hub.drive.sync
+            if not sync.token():
+                return
+            jid, d = job["id"], self.dir(job["id"])
+            safe = {k: v for k, v in job.items() if k != "key"}
+            items = {f"desk/{jid}/job.json": json.dumps(safe, indent=1, default=str).encode()}
+            for name in ("report.md", "findings.jsonl", "checks.json", "tasks.json", "rewards.jsonl"):
+                items[f"desk/{jid}/{name}"] = d / name
+            for a in self.artifacts(jid):
+                items[f"desk/{jid}/{a['path']}"] = d / "work" / a["path"]
+            sync.mirror_later(items, f"sabha desk: {job.get('title', jid)[:60]} ({'final' if final else job.get('phase') or 'running'})")
+        except Exception:  # noqa: BLE001  (a copy must never stop the job)
+            log.exception("desk backup %s", job.get("id"))
+
+    def box_status(self) -> dict:
+        """What box/status.json in the dataset says: when the hub last spoke, its address and the jobs.
+        The address goes WITHOUT the token (whoever has the token controls the box)."""
+        link = ""
+        try:
+            link = (Path(self.hub.cfg.data_dir) / "link.txt").read_text("utf-8").strip().split("#")[0]
+        except OSError:
+            pass
+        jobs = [{k: j.get(k) for k in ("id", "title", "status", "phase", "wave", "ends_at", "ended", "stats", "error")}
+                for j in sorted(self.jobs.values(), key=lambda j: -j.get("created", 0))[:10]]
+        return {"ts": now(), "utc": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "link": link, "jobs": jobs}
+
+    async def _heartbeat(self) -> None:
+        while True:
+            try:
+                if self.hub.drive.sync.token():
+                    st = self.box_status()
+                    self.hub.drive.sync.mirror_later({"box/status.json": json.dumps(st, indent=1, default=str).encode()},
+                                                     "sabha box: status")
+            except Exception:  # noqa: BLE001
+                log.exception("box status")
+            await asyncio.sleep(BACKUP_S)
+
     def start(self) -> None:
+        self._beat = asyncio.create_task(self._heartbeat())
         for jid, j in self.jobs.items():
             if j.get("status") in ("running", "finishing"):
                 tasks = self.tasks(jid)
@@ -626,6 +671,8 @@ class Desk:
                 self._launch(jid)
 
     async def close(self) -> None:
+        if getattr(self, "_beat", None):
+            self._beat.cancel()
         for t in self.loops.values():
             t.cancel()
         if self.loops:
@@ -643,7 +690,7 @@ class Desk:
             self._ensure_workers(job)
             if not job.get("understanding") and not stop.is_set():
                 await self._orient(job)
-            last_plan = 0.0
+            last_plan = last_backup = 0.0
             errors = 0
             while not stop.is_set() and time.time() < job["ends_at"]:
                 tasks = self.tasks(jid)
@@ -674,6 +721,9 @@ class Desk:
                     if errors >= 20:
                         raise
                 self.save(job, tasks)
+                if time.time() - last_backup > BACKUP_S:
+                    last_backup = time.time()
+                    self.backup(job)
                 try:
                     await asyncio.wait_for(stop.wait(), TICK_S)
                 except asyncio.TimeoutError:
@@ -685,6 +735,7 @@ class Desk:
             log.exception("desk job %s", jid)
             job.update(status="failed", phase="failed", error=f"{type(ex).__name__}: {ex}"[:300])
             self.save(job)
+            self.backup(job, final=True)
 
     async def _wait_models(self, job: dict, stop: asyncio.Event) -> None:
         while not stop.is_set():
@@ -1100,9 +1151,12 @@ class Desk:
         job["stats"] = self._stats(jid, tasks)
         job.update(status="stopped" if job.get("stop") == "now" else "finished", phase="finished", ended=now())
         self.save(job, tasks)
+        self.backup(job, final=True)
+        sync = self.hub.drive.sync
+        where = f" Copied to the Hugging Face dataset {sync.state.get('repo') or 'sabha-drive'} under desk/{jid}/." if sync.token() else ""
         try:
             await asyncio.to_thread(self.hub.notifier.send, "desk", f"Desk job finished: {job['title']}",
-                                    f"{job['stats'].get('verified', 0)} verified findings, {job['stats'].get('artifacts', 0)} files built.")
+                                    f"{job['stats'].get('verified', 0)} verified findings, {job['stats'].get('artifacts', 0)} files built.{where}")
         except Exception:
             pass
 

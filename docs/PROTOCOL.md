@@ -782,6 +782,13 @@ findings (with check), report, rewards}`; `POST .../stop {how: finish|now}`, `PO
 `GET .../file?path=`, `GET .../export` (zip: report, findings with proof, tasks, built files; `?token=` works),
 `DELETE`. Events: `desk.job`, `desk.finding` (ephemeral).
 
+Copies that outlive the box: when the drive has a Hugging Face token, a running job is copied to the drive's dataset
+every 10 minutes and once more when it ends, under `desk/<job id>/` (`report.md`, `findings.jsonl`, `checks.json`,
+`tasks.json`, `rewards.jsonl`, `job.json` without the signing key, and `out/` files up to 50 MB). One commit per copy,
+only files that changed. `box/status.json` (every 10 minutes) holds the time, the hub's address WITHOUT the token, and
+the last 10 jobs with their stats: a Kaggle session ends at 12 h and takes `/kaggle/working` with it, so this is where
+a run's results and its link are found afterwards.
+
 ## 25. Voice (`sabha/voice.py`, `sabha/voice_server.py`, `web/js/voice.js`)
 
 A separate server in its own venv (`/opt/voice`, set up by `scripts/voice_setup.sh`, about 4 minutes) on

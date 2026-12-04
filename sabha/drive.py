@@ -20,6 +20,7 @@ or a phone. Needs a Hugging Face token with write access (HF_TOKEN secret or the
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -42,6 +43,7 @@ MAX_FILE = 4 * 2**30  # 4 GB per file
 PAGE_CHARS = 3000  # text files and Word documents are cut into "pages" of about this size
 KAGGLE_INPUT = Path("/kaggle/input")
 HF_DIR = "files"  # folder inside the dataset repo
+MIRROR_MAX_BYTES = 50 * 2**20  # mirror(): a bigger output file stays on the box
 
 
 def clean_name(name: str) -> str:
@@ -588,6 +590,7 @@ class HFSync:
         self.state = {"linked": False, "repo": "", "error": "", "pushing": [], "last": 0.0}
         self.lock = threading.Lock()
         self._api = None
+        self.sent: dict[str, str] = {}  # mirror(): repo path -> signature of what was last copied there
 
     def token(self) -> str:
         s = self.drive.settings
@@ -660,6 +663,41 @@ class HFSync:
             finally:
                 self.state["pushing"].remove(name)
         self.drive._changed(e)
+
+    def mirror_later(self, items: dict, message: str) -> None:
+        """Copy box state (a desk job's report, findings and files; the box's status) to the dataset in ONE commit,
+        sending only what changed since the last copy. items: path in the repo -> a local Path, or bytes."""
+        if self.token():
+            self._run(self.mirror, items, message)
+
+    def mirror(self, items: dict, message: str) -> int:
+        from huggingface_hub import CommitOperationAdd
+        with self.lock:
+            if not self.state["linked"]:
+                self.link()
+            ops, sigs = [], {}
+            for dest, src in items.items():
+                if isinstance(src, (bytes, bytearray)):
+                    sig = hashlib.sha1(src).hexdigest()
+                else:
+                    try:
+                        st = Path(src).stat()
+                    except OSError:
+                        continue  # not written yet (a job with no report so far)
+                    if st.st_size > MIRROR_MAX_BYTES:
+                        continue
+                    sig = f"{st.st_size}:{st.st_mtime_ns}"
+                if self.sent.get(dest) != sig:
+                    ops.append(CommitOperationAdd(path_in_repo=dest, path_or_fileobj=bytes(src) if isinstance(src, (bytes, bytearray)) else str(src)))
+                    sigs[dest] = sig
+            if not ops:
+                return 0
+            self.api().create_commit(repo_id=self.state["repo"], repo_type="dataset", operations=ops,
+                                     commit_message=message[:200])
+            self.sent.update(sigs)
+            self.state["last"] = _now()
+            self.state["error"] = ""
+            return len(ops)
 
     def delete_later(self, name: str) -> None:
         def go():
