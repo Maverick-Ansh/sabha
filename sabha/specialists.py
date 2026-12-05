@@ -427,6 +427,7 @@ class Job:
         self.bay_gpu = bay_gpu if bay_gpu is not None else os.environ.get("SABHA_BAY_GPU", "1")
         self.on_step = on_step
         self.max_candidates, self.trial_n, self.run_timeout_s = max_candidates, trial_n, run_timeout_s
+        self.tried: list[dict] = []  # candidates turned down after they ran (the bake-off picks among them)
         self.state = {"id": self.id, "title": task.get("title") or task.get("brief", "")[:60], "brief": task.get("brief", ""),
                       "status": "starting", "steps": [], "created": _now(), "timing": {}, "attempts": []}
         self._t: dict[str, float] = {}
@@ -891,7 +892,10 @@ RESULT: {len(rows)} inputs, {summ.get('errors')} errors{(' (first: ' + str(summ.
 {show}
 
 Decide: "ok" (keep it), "fix" (same model, change the spec or the maps: the prompt, language codes, generation
-length, label or type mapping), or "switch" (this model cannot do it; hire the next candidate).
+length, label or type mapping), or "switch" (hire the next candidate).
+Every model makes some mistakes, and you have no answer key: a few answers you would have given differently are
+normal, so keep it ("ok"). Say "switch" only when it plainly cannot do this task: errors, empty or nonsense answers,
+the wrong kind of output, the same answer for everything, or most answers clearly wrong.
 Reply with JSON: {{"verdict": "ok|fix|switch", "why": "one or two sentences", "spec_changes": {{}}, "label_map": {{}}, "type_map": {{}}}}"""
             try:
                 v = self.brain.json(SYSTEM, user, 900, step="trial-review")
@@ -904,6 +908,8 @@ Reply with JSON: {{"verdict": "ok|fix|switch", "why": "one or two sentences", "s
             self.save()
             if verdict == "switch":
                 self.step(f"switching away from {cand['hf']}: {v.get('why', '')}", "trial")
+                if rows and summ.get("errors", 0) < len(rows):  # it did run: a bake-off can still pick it
+                    self.tried.append({"cand": cand, "br": br, "rows": rows, "summ": summ, "whole": whole, "why": v.get("why", "")})
                 return None, [], {"ok": False, "error": "the orchestrator switched: " + str(v.get("why", ""))}
             if verdict == "fix" and attempt < 2:
                 ch = self._spec_changes(cand, v.get("spec_changes") or {})
@@ -1000,17 +1006,16 @@ Reply with JSON: {{"summary": "two sentences for the owner: what was done and ho
                 br, rows, summ = self.trial(cand, byid[cand["hf"]])
                 if br is None:
                     continue
-                self.step(f"{cand['hf']} did the job: reviewing", "reviewing")
-                rv = self.review(cand, br, rows, summ)
-                with open(self.dir / "outputs.jsonl", "w", encoding="utf-8") as f:
-                    for r in rows:
-                        f.write(json.dumps({"id": r["id"], "answer": rv["finals"].get(r["id"]), "raw": r.get("raw"), "err": r.get("err")},
-                                           ensure_ascii=False, default=str) + "\n")
-                self.state.update(hired=cand, spec=br["spec"], maps=br["maps"], run=summ, review=rv["review"], empty=rv["empty"])
-                self.state["timing"]["total"] = round(time.time() - t0, 1)
-                self.write_report()
-                self.step(f"done: {rv['review'].get('summary', '')[:240]}", "done")
-                return self.state
+                return self._finish(cand, br, rows, summ, t0)
+            if self.tried:  # every candidate was turned down, but some ran: the best of them still does the job
+                t = self.bakeoff()
+                cand, br, rows, summ = t["cand"], t["br"], t["rows"], t["summ"]
+                if not t["whole"]:
+                    self.tick("run")
+                    summ, rows = self.bay(br["spec"], self.items, cand["hf"].replace("/", "__") + ".run")
+                    self.tock("run")
+                if rows:
+                    return self._finish(cand, br, rows, summ, t0)
             self.state["timing"]["total"] = round(time.time() - t0, 1)
             self.write_report()
             self.step("no candidate could do the job (see attempts)", "failed")
@@ -1019,6 +1024,53 @@ Reply with JSON: {{"summary": "two sentences for the owner: what was done and ho
             self.state["timing"]["total"] = round(time.time() - t0, 1)
             self.step(f"failed: {type(e).__name__}: {e}", "failed")
         return self.state
+
+    def _finish(self, cand: dict, br: dict, rows: list[dict], summ: dict, t0: float) -> dict:
+        self.step(f"{cand['hf']} did the job: reviewing", "reviewing")
+        rv = self.review(cand, br, rows, summ)
+        with open(self.dir / "outputs.jsonl", "w", encoding="utf-8") as f:
+            for r in rows:
+                f.write(json.dumps({"id": r["id"], "answer": rv["finals"].get(r["id"]), "raw": r.get("raw"), "err": r.get("err")},
+                                   ensure_ascii=False, default=str) + "\n")
+        self.state.update(hired=cand, spec=br["spec"], maps=br["maps"], run=summ, review=rv["review"], empty=rv["empty"])
+        self.state["timing"]["total"] = round(time.time() - t0, 1)
+        self.write_report()
+        self.step(f"done: {rv['review'].get('summary', '')[:240]}", "done")
+        return self.state
+
+    def bakeoff(self) -> dict:
+        """All candidates were turned down. Show their answers side by side on the same inputs; the orchestrator picks."""
+        if len(self.tried) == 1:
+            self.step(f"every candidate was turned down; {self.tried[0]['cand']['hf']} is the only one that ran, so it does the job", "trial")
+            return self.tried[0]
+        out, lines = self.task["output"], []
+        for i, x in enumerate(self.items[:6]):
+            lines.append(f"INPUT {i + 1}: {self._show(x)}")
+            for j, t in enumerate(self.tried):
+                row = next((r for r in t["rows"] if r["id"] == x["id"]), None)
+                ans = finalize(row.get("raw"), out, t["br"]["maps"]) if row else None
+                lines.append(f"  {chr(65 + j)} ({t['cand']['hf']}): {json.dumps(ans, ensure_ascii=False)[:220]}")
+        objections = "\n".join(f"  {chr(65 + j)} {t['cand']['hf']}: {t['why'][:200]}" for j, t in enumerate(self.tried))
+        user = f"""You turned down every candidate, but the work still has to be done and no model is perfect. Pick the best
+of the ones you tried by comparing their answers side by side on the same inputs.
+TASK: {self.task.get('brief')}
+MUST COME BACK: {contract_text(out)}
+
+{chr(10).join(lines)}
+
+Your objections when you turned them down:
+{objections}
+
+Reply with JSON: {{"best": "owner/name", "why": "one or two sentences"}}"""
+        try:
+            v = self.brain.json(SYSTEM, user, 400, step="bakeoff")
+        except RuntimeError:
+            v = {}
+        pick = next((t for t in self.tried if t["cand"]["hf"] == str(v.get("best") or "").strip()), self.tried[0])
+        pick["cand"] = {**pick["cand"], "why": f"bake-off winner: {v.get('why', '') or 'the first that ran'} (first chosen because: {pick['cand'].get('why', '')})"}
+        self.state["bakeoff"] = {"tried": [t["cand"]["hf"] for t in self.tried], "best": pick["cand"]["hf"], "why": v.get("why", "")}
+        self.step(f"bake-off between {', '.join(t['cand']['hf'] for t in self.tried)}: {pick['cand']['hf']} wins ({str(v.get('why', ''))[:160]})", "trial")
+        return pick
 
     def finals(self) -> dict:
         out = {}
@@ -1046,6 +1098,10 @@ Reply with JSON: {{"summary": "two sentences for the owner: what was done and ho
                f"- first round phrases: {', '.join(se.get('queries') or [])}",
                f"- second round (its own idea: {se.get('round2_why', '')}): {', '.join(se.get('queries_round2') or [])}",
                "- shortlist: " + " > ".join(x["hf"] for x in s.get("shortlist") or []), ""]
+        if s.get("bakeoff"):
+            bo = s["bakeoff"]
+            md += [f"Every candidate was turned down in its trial; a side-by-side bake-off of {', '.join(bo['tried'])} picked "
+                   f"{bo['best']}: {bo['why']}", ""]
         if s.get("passed_over"):
             md += ["Passed over:", ""] + [f"- {x.get('hf')}: {x.get('why')}" for x in s["passed_over"][:6] if isinstance(x, dict)] + [""]
         md += ["## Attempts", ""]
