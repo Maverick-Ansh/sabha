@@ -467,6 +467,7 @@ class Job:
         self.on_step = on_step
         self.max_candidates, self.trial_n, self.run_timeout_s = max_candidates, trial_n, run_timeout_s
         self.tried: list[dict] = []  # candidates turned down after they ran (the bake-off picks among them)
+        self.ex_by_hf: dict[str, dict] = {}  # each candidate's last check on the examples with known answers
         self.state = {"id": self.id, "title": task.get("title") or task.get("brief", "")[:60], "brief": task.get("brief", ""),
                       "status": "starting", "steps": [], "created": _now(), "timing": {}, "attempts": []}
         self._t: dict[str, float] = {}
@@ -949,6 +950,8 @@ Reply with JSON:
             empty = sum(1 for f in finals if f in (None, "", []))
             ex = self.example_check(ex_rows, br["maps"])
             rec["examples"] = {k: v for k, v in (ex or {}).items() if k != "detail"} or None
+            if ex:
+                self.ex_by_hf[cand["hf"]] = ex
             self.step(f"{cand['hf']} ran {len(rows)} inputs: load {summ.get('load_s')} s, {summ.get('per_item_s')} s per input, "
                       f"peak {summ.get('peak_mb')} MB, {summ.get('errors')} errors, {empty} answers it could not map"
                       + (f"; on the {ex['n']} examples with known answers: {ex['score_text']}" if ex else ""), "trial")
@@ -1052,7 +1055,7 @@ Reply with JSON: {{"verdict": "fix|switch", "why": "one sentence", "spec_changes
         user = f"""You are back. Your specialist finished the job; review its work for the owner.
 TASK: {self.task.get('brief')}
 SPECIALIST: {cand['hf']} ({cand['engine']}), hired because: {cand.get('why', '')}
-RUN: {len(rows)} inputs, {summ.get('per_item_s')} s per input, load {summ.get('load_s')} s, peak GPU {summ.get('peak_mb')} MB,
+{('ON THE EXAMPLES WITH KNOWN ANSWERS: ' + self.ex_by_hf[cand['hf']]['score_text'] + chr(10) + self.ex_by_hf[cand['hf']]['detail'][:1500] + chr(10) + 'Ground your review in this: claim only what the examples and answers show.' + chr(10)) if cand['hf'] in self.ex_by_hf else 'There were no examples with known answers: say plainly that you cannot be sure the answers are right.' + chr(10)}RUN: {len(rows)} inputs, {summ.get('per_item_s')} s per input, load {summ.get('load_s')} s, peak GPU {summ.get('peak_mb')} MB,
 {summ.get('errors')} errors, {empty} empty answers.
 SOME ANSWERS:
 {sample}
