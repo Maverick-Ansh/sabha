@@ -2,7 +2,8 @@
 
   GET  /api/specialists            the jobs (newest first) and the roster of specialists hired before
   POST /api/specialists            start one: {brief, texts?: [..] | "one per line", files?: [drive paths],
-                                   column?: for a csv/xlsx file, output?: {kind, labels?, types?, note?}, title?}
+                                   column?: for a csv/xlsx file, output?: {kind, labels?, types?, note?}, title?,
+                                   examples?: [{input, answer}] | "input => answer" lines (every trial is scored on them)}
   GET  /api/specialists/{id}       one job: its state and steps, the brief it wrote, the report, the first answers
 
 The work itself is sabha/specialists.py (the orchestrator) and sabha/bay.py (the specialist on the bay GPU). One
@@ -113,8 +114,15 @@ class Specialists:
         jid = new_id("sp")
         d = self.home / jid
         d.mkdir(parents=True, exist_ok=True)
+        examples = []
+        raw_ex = body.get("examples") or []
+        if isinstance(raw_ex, str):  # "input => answer", one per line
+            raw_ex = [dict(zip(("input", "answer"), (y.strip() for y in ln.split("=>", 1)))) for ln in raw_ex.splitlines() if "=>" in ln]
+        for i, e in enumerate(raw_ex[:8]):
+            if isinstance(e, dict) and str(e.get("input") or "").strip() and e.get("answer") not in (None, ""):
+                examples.append({"id": f"e{i + 1}", "text": str(e["input"]), "truth": e["answer"]})
         req = {"id": jid, "title": str(body.get("title") or brief[:70]), "brief": brief, "modality": modality, "output": out,
-               "items": items, "created": time.time()}
+               "items": items, "examples": examples, "created": time.time()}
         (d / "request.json").write_text(json.dumps(req, ensure_ascii=False), "utf-8")
         (d / "job.json").write_text(json.dumps({"id": jid, "title": req["title"], "brief": brief, "status": "queued", "steps": [],
                                                 "created": req["created"], "n": len(items)}, ensure_ascii=False), "utf-8")

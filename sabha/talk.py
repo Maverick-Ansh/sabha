@@ -84,7 +84,9 @@ TOOLS = [
             "inputs": {"type": "array", "items": {"type": "string"}, "description": "the texts to work on, one per item"},
             "files": {"type": "array", "items": {"type": "string"}, "description": "or: drive paths (a folder of audio or images, a csv)"},
             "output_kind": {"type": "string", "description": "optional: label, entities, number, code or text"},
-            "labels": {"type": "array", "items": {"type": "string"}, "description": "for label: the allowed labels; for entities: the types"}},
+            "labels": {"type": "array", "items": {"type": "string"}, "description": "for label: the allowed labels; for entities: the types"},
+            "examples": {"type": "array", "items": {"type": "object", "properties": {"input": {"type": "string"}, "answer": {"type": "string"}}},
+                         "description": "inputs with their correct answers, if the owner gave any: every trial is scored on them"}},
             "required": ["task"]}}},
     {"type": "function", "function": {
         "name": "check_specialist",
@@ -682,7 +684,8 @@ class TalkManager:
             return "Specialists are not available on this box.", {"tool": name, "label": "specialists", "result": "failed"}
         if name == "hire_specialist":
             body = {"brief": str(args.get("task") or ""), "texts": [str(x) for x in args.get("inputs") or []],
-                    "files": [str(x) for x in args.get("files") or []]}
+                    "files": [str(x) for x in args.get("files") or []],
+                    "examples": [x for x in args.get("examples") or [] if isinstance(x, dict)]}
             k = str(args.get("output_kind") or "")
             if k in ("label", "entities", "number", "code", "text"):
                 body["output"] = {"kind": k}

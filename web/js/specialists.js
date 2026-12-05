@@ -16,6 +16,7 @@ const KINDS = [['', 'Let Sabha decide'], ['label', 'One label each'], ['entities
 export function createSpecialists() {
   const brief = h('textarea.input.sp-brief', { rows: 2, placeholder: 'What should be done? e.g. "Transcribe these voice notes", "Tag each review as positive, negative or mixed", "Translate these lines into Hindi"' });
   const texts = h('textarea.input.sp-texts', { rows: 4, placeholder: 'Inputs, one per line (or give drive files below)' });
+  const examples = h('textarea.input.sp-texts', { rows: 2, placeholder: 'Examples with the right answer (optional, they make the choice much better), one per line:  input => answer' });
   const files = h('input.input', { placeholder: 'Drive files or a folder (optional), e.g. calls/ or reviews.csv', spellcheck: 'false' });
   const column = h('input.input.sp-col', { placeholder: 'column', spellcheck: 'false', title: 'For a csv or xlsx file: the column to work on' });
   const kind = h('select.input.sp-kind', null, KINDS.map(([v, l]) => h('option', { value: v }, l)));
@@ -25,7 +26,7 @@ export function createSpecialists() {
   const list = h('div.sp-list');
   const el = h('section.nm-sec.sp', null,
     h('div.nm-sec-h', null, h('h2', null, 'Specialists'), h('span.nm-by', null, 'Sabha finds the best model for a task on Hugging Face, checks it, runs it, and comes back')),
-    h('div.card.sp-form', null, brief, texts, h('div.sp-row', null, files, column, kind, labels, h('span.spacer'), hireBtn)),
+    h('div.card.sp-form', null, brief, texts, examples, h('div.sp-row', null, files, column, kind, labels, h('span.spacer'), hireBtn)),
     list);
   const open = new Set();
   const details = new Map(); // id -> last detail payload
@@ -35,6 +36,7 @@ export function createSpecialists() {
     const b = brief.value.trim();
     if (!b) { brief.focus(); return; }
     const body = { brief: b, texts: texts.value };
+    if (examples.value.trim()) body.examples = examples.value;
     const fs = files.value.split(',').map((s) => s.trim()).filter(Boolean);
     if (fs.length) body.files = fs;
     if (column.value.trim()) body.column = column.value.trim();
@@ -48,7 +50,7 @@ export function createSpecialists() {
     try {
       const r = await post('/api/specialists', body);
       toast('Looking for a specialist', { tone: 'mint', sub: `${r.n} inputs${r.position ? ` · ${r.position} job(s) ahead` : ''}` });
-      brief.value = ''; texts.value = ''; files.value = ''; open.add(r.id); last = ''; refresh();
+      brief.value = ''; texts.value = ''; files.value = ''; examples.value = ''; open.add(r.id); last = ''; refresh();
     } catch (e) { toast('Not started', { tone: 'coral', sub: e.message }); }
     hireBtn.disabled = false;
   }

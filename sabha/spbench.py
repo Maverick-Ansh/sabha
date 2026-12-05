@@ -41,8 +41,11 @@ def _parquet(repo: str, path: str):
     return pd.read_parquet(_hf_file(repo, path))
 
 
-def _pick(n_total: int, n: int, seed: int = 7) -> list[int]:
-    return sorted(random.Random(seed).sample(range(n_total), min(n, n_total)))
+SEED = [7]  # the test inputs use seed 7; the worked examples another seed (and never a test input)
+
+
+def _pick(n_total: int, n: int, seed: int | None = None) -> list[int]:
+    return sorted(random.Random(SEED[0] if seed is None else seed).sample(range(n_total), min(n, n_total)))
 
 
 # ---------------------------------------------------------------- graders
@@ -232,7 +235,8 @@ def load_math(n, d):
 
 def load_code(n, d):
     df = _parquet("openai/openai_humaneval", "openai_humaneval/test-00000-of-00001.parquet")
-    return [{"id": f"he{i}", "text": str(df.iloc[i]["prompt"]), "truth": "", "test": str(df.iloc[i]["test"]),
+    return [{"id": f"he{i}", "text": str(df.iloc[i]["prompt"]), "truth": str(df.iloc[i]["prompt"]) + str(df.iloc[i]["canonical_solution"]),
+             "test": str(df.iloc[i]["test"]),
              "entry": str(df.iloc[i]["entry_point"])} for i in _pick(len(df), n)]
 
 
@@ -317,7 +321,27 @@ N_DEFAULT = {"code": 20, "summarize": 20, "asr": 25}
 # ---------------------------------------------------------------- the generalist
 
 
-def generalist_prompt(t: dict, x: dict) -> tuple[str, int]:
+def few_shot(t: dict, examples: list[dict]) -> str:
+    """The same worked examples the specialist pipeline sees, as a few-shot block for the generalist."""
+    if not examples:
+        return ""
+    k = t["output"]["kind"]
+    n, cut = (5, 600) if k in ("label", "entities", "number") else (2, 1500)
+    rows = []
+    for x in examples[:n]:
+        ans = x["truth"] if isinstance(x["truth"], str) else json.dumps(x["truth"], ensure_ascii=False)
+        if k == "number":
+            ans = f"#### {x['truth']}"
+        rows.append(f"EXAMPLE INPUT:\n{str(x.get('text', ''))[:cut]}\nCORRECT ANSWER:\n{ans[:cut]}")
+    return "Worked examples with the correct answers:\n\n" + "\n\n".join(rows) + "\n\nNow the real one.\n\n"
+
+
+def generalist_prompt(t: dict, x: dict, examples: list[dict] | None = None) -> tuple[str, int]:
+    p, mx = _generalist_prompt(t, x)
+    return few_shot(t, examples or []) + p, mx
+
+
+def _generalist_prompt(t: dict, x: dict) -> tuple[str, int]:
     out, k = t["output"], t["output"]["kind"]
     if k == "label":
         return (f"{t['brief']}\n\nINPUT:\n{x['text']}\n\nReply with exactly one label from: {', '.join(out['labels'])}. No other words.", 20)
@@ -331,13 +355,13 @@ def generalist_prompt(t: dict, x: dict) -> tuple[str, int]:
     return (f"{t['brief']}\n\n{x['text']}\n\nReply with {out.get('note', 'the answer')}, nothing else.", 500)
 
 
-def run_generalist(t: dict, items: list[dict], brain: Brain) -> dict:
+def run_generalist(t: dict, items: list[dict], brain: Brain, examples: list[dict] | None = None) -> dict:
     if t["modality"] != "text":
         return {"can": False, "why": f"the deep model is served text-only: it cannot take {t['modality']} input"}
     t0 = time.time()
 
     def one(x):
-        prompt, mx = generalist_prompt(t, x)
+        prompt, mx = generalist_prompt(t, x, examples)
         try:
             return brain.chat([{"role": "user", "content": prompt}], max_tokens=mx, temperature=0.0, step="generalist")
         except RuntimeError as e:
@@ -386,6 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--home", default=os.path.join(os.environ.get("SABHA_DATA") or "/kaggle/working/sabha_data", "specialists"))
     ap.add_argument("--out", default="")
     ap.add_argument("--no-generalist", action="store_true")
+    ap.add_argument("--examples", type=int, default=5, help="worked examples with correct answers given to BOTH sides (0 = none)")
     a = ap.parse_args(argv)
     home = Path(a.home)
     out = Path(a.out) if a.out else home / "bench" / time.strftime("%Y%m%d_%H%M%S")
@@ -398,9 +423,16 @@ def main(argv: list[str] | None = None) -> int:
         if t["id"] in done:
             continue
         print(f"\n=== {t['id']}: {t['title']}", flush=True)
+        SEED[0] = 7
         items = t["load"](N_DEFAULT.get(t["id"], a.n) if a.n == 30 else a.n, home / "bench_data" / t["id"])
+        examples = []
+        if a.examples:
+            SEED[0] = 1234
+            test_ids = {x["id"] for x in items}
+            examples = [x for x in t["load"](a.examples + 8, home / "bench_data" / t["id"]) if x["id"] not in test_ids][:a.examples]
+            SEED[0] = 7
         task = {"id": f"{t['id']}_{time.strftime('%m%d_%H%M%S')}", "title": t["title"], "brief": t["brief"], "modality": t["modality"],
-                "output": dict(t["output"]), "items": items}
+                "output": dict(t["output"]), "items": items, "examples": examples}
         job = Job(task, home, a.brain, a.model, bay_gpu=a.gpu,
                   on_step=lambda j, text, data: print(f"  [{time.strftime('%H:%M:%S')}] {j.state['status']}: {text[:300]}", flush=True))
         st = job.run()
@@ -408,7 +440,7 @@ def main(argv: list[str] | None = None) -> int:
         sp_preds = [finals.get(x["id"]) for x in items]
         sp_score = t["grade"](sp_preds, items) if st.get("hired") else None
         print(f"  specialist {st.get('hired', {}).get('hf')} -> {sp_score}", flush=True)
-        ge = {"can": False, "why": "skipped"} if a.no_generalist else run_generalist(t, items, brain)
+        ge = {"can": False, "why": "skipped"} if a.no_generalist else run_generalist(t, items, brain, examples)
         ge_score = t["grade"](ge["preds"], items) if ge.get("can") else None
         print(f"  generalist -> {ge_score} ({ge.get('per_item_s')} s/input)", flush=True)
         tm = st.get("timing") or {}
@@ -422,7 +454,8 @@ def main(argv: list[str] | None = None) -> int:
                "specialist_score": sp_score, "spec_per_item_s": run.get("per_item_s"), "spec_load_s": run.get("load_s"),
                "spec_peak_mb": run.get("peak_mb"), "overhead_s": overhead, "timing": tm, "review": st.get("review"),
                "generalist": {k: v for k, v in ge.items() if k not in ("preds", "raws")}, "generalist_score": ge_score,
-               "status": st.get("status"), "error": st.get("error")}
+               "status": st.get("status"), "error": st.get("error"), "examples": len(examples),
+               "bakeoff": st.get("bakeoff"), "trial_examples": [x.get("examples") for x in st.get("attempts") or []]}
         if ge.get("can"):
             with open(out / f"{t['id']}.generalist.jsonl", "w", encoding="utf-8") as f:
                 for x, p, r in zip(items, ge["preds"], ge["raws"]):

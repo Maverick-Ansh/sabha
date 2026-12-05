@@ -841,11 +841,14 @@ to it too -> run -> review -> report. Output contract `{kind: label|entities|num
 turns model answers into task answers (`finalize`). Files in `<data>/specialists/<id>/`: request.json, job.json,
 exchanges.jsonl, profile.json, candidates.json, cards.json, brief.md, spec.json, inputs.jsonl, outputs.jsonl,
 report.md. `<data>/specialists/roster.json` keeps every hired specialist (spec, maps, score) and the choose step sees
-the ones hired for the same output kind. The bay GPU is `SABHA_BAY_GPU` (default 1).
+the ones hired for the same output kind. The bay GPU is `SABHA_BAY_GPU` (default 1). Examples with known answers (up
+to 8) run with every trial as ids `ex:<id>`: the reviewer sees the specialist's answers next to the correct ones and an
+agreement score (`agreement`: label/number exact, entities F1, text character 3-gram F1, code unscored); when every
+candidate is turned down, the best agreement wins the bake-off.
 
 `GET /api/specialists` = `{jobs: [{id, title, status, created, updated, n, hired, engine, summary, last}], running,
 queue, roster}`. `POST /api/specialists {brief, texts?: list or one per line, files?: [drive paths, a folder takes
-its audio/images/text files, csv/xlsx/parquet/jsonl take column], column?, output?, title?, modality?}` = `{id,
+its audio/images/text files, csv/xlsx/parquet/jsonl take column], column?, output?, title?, modality?, examples?: [{input, answer}] or "input => answer" lines}` = `{id,
 status: queued, n, position}` (one job at a time). `GET /api/specialists/{id}` = `{job, brief_md, report_md,
 answers: first 200 [{id, answer, raw, err, input}]}`. Status: queued, starting, searching, reading, choosing,
 briefing, trial, reviewing, done, failed. Event `specialist` `{id, status, title, text, hired}` (ephemeral).

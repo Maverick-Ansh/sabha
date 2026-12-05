@@ -377,6 +377,45 @@ def to_text(raw) -> str:
     return s.strip().strip('"').strip()
 
 
+def _grams(s: str, n: int = 3) -> dict:
+    s = " ".join(str(s or "").split())
+    out: dict = {}
+    for i in range(max(0, len(s) - n + 1)):
+        out[s[i:i + n]] = out.get(s[i:i + n], 0) + 1
+    return out
+
+
+def agreement(output: dict, got, truth) -> float | None:
+    """0..1: how close an answer is to the known one (label/number exact, entities F1, text character 3-gram F1)."""
+    k = output.get("kind")
+    if k == "code" or truth in (None, ""):
+        return None
+    if k == "label":
+        return 1.0 if got is not None and _norm(got) == _norm(truth) else 0.0
+    if k == "number":
+        try:
+            return 1.0 if abs(float(got) - float(truth)) < 1e-6 else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+    if k == "entities":
+        gold = [(_norm(e.get("text")), e.get("type")) for e in truth or [] if isinstance(e, dict)]
+        pred = [(_norm(e.get("text")), e.get("type")) for e in got or [] if isinstance(e, dict)]
+        g, tp = list(gold), 0
+        for e in pred:
+            if e in g:
+                tp += 1
+                g.remove(e)
+        if not gold and not pred:
+            return 1.0
+        return 2 * tp / max(1, len(gold) + len(pred))
+    a, b = _grams(got), _grams(truth)
+    if not a or not b:
+        return 0.0
+    m = sum(min(v, b.get(key, 0)) for key, v in a.items())
+    pr, rc = m / sum(a.values()), m / sum(b.values())
+    return 2 * pr * rc / max(1e-9, pr + rc)
+
+
 def finalize(raw, output: dict, maps: dict):
     k = output.get("kind")
     if raw is None:
@@ -432,6 +471,8 @@ class Job:
                       "status": "starting", "steps": [], "created": _now(), "timing": {}, "attempts": []}
         self._t: dict[str, float] = {}
         self.items = list(task.get("items") or [])
+        # a few inputs with their correct answers, as the owner would show a new hire: every trial is scored on them
+        self.examples = [x for x in (task.get("examples") or []) if isinstance(x, dict) and x.get("truth") not in (None, "")][:8]
         with open(self.dir / "inputs.jsonl", "w", encoding="utf-8") as f:
             for x in self.items:
                 f.write(json.dumps({k: v for k, v in x.items() if k != "truth"}, ensure_ascii=False) + "\n")
@@ -478,6 +519,32 @@ class Job:
                 out.append(f"IMAGE FILE: {Path(x['image']).name}")
         return "\n".join(f"  {i + 1}. {s}" for i, s in enumerate(out)) or "  (none)"
 
+    def _examples_text(self, n: int = 5, cut: int = 400) -> str:
+        if not self.examples:
+            return ""
+        rows = [f"  INPUT: {self._show(x)[:cut]}\n  CORRECT ANSWER: {json.dumps(x['truth'], ensure_ascii=False)[:cut]}" for x in self.examples[:n]]
+        return "EXAMPLES WITH THE CORRECT ANSWERS (from the owner):\n" + "\n".join(rows) + "\n"
+
+    def example_check(self, ex_rows: list[dict], maps: dict) -> dict | None:
+        """How the specialist did on the examples with known answers (its answers next to the correct ones)."""
+        if not self.examples or not ex_rows:
+            return None
+        out, byid = self.task["output"], {"ex:" + str(x["id"]): x for x in self.examples}
+        scores, lines = [], []
+        for r in ex_rows:
+            x = byid.get(str(r["id"]))
+            if not x:
+                continue
+            got = finalize(r.get("raw"), out, maps)
+            sc = agreement(out, got, x.get("truth"))
+            if sc is not None:
+                scores.append(sc)
+            lines.append(f"INPUT: {self._show(x)[:300]}\n  CORRECT: {json.dumps(x.get('truth'), ensure_ascii=False)[:260]}\n"
+                         f"  MODEL: {json.dumps(got, ensure_ascii=False)[:260]}" + (f"  (agreement {sc:.2f})" if sc is not None else ""))
+        mean = sum(scores) / len(scores) if scores else None
+        return {"n": len(lines), "score": round(mean, 3) if mean is not None else None,
+                "score_text": f"{mean:.0%} agreement" if mean is not None else "not scored (read them)", "detail": "\n".join(lines[:6])}
+
     # ------------------------------------------------------------ 1 profile
 
     def profile(self) -> dict:
@@ -489,7 +556,7 @@ class Job:
 INPUTS: {len(self.items)} {self.task.get('modality', 'text')} inputs. The first ones:
 {self._samples()}
 WHAT MUST COME BACK: {contract_text(out) if out else 'decide it'}
-
+{self._examples_text(2, 300)}
 Kinds of specialist the box can run (engine: what it is):
 {engines}
 Hugging Face task tags: {tags}
@@ -712,7 +779,7 @@ MUST COME BACK: {contract_text(out)}
 INPUTS ({len(self.items)}), first ones:
 {self._samples()}
 What good looks like: {self.state.get('profile', {}).get('good_looks_like', '')}
-{roster}
+{self._examples_text(3, 250)}{roster}
 CANDIDATES (from {self.state.get('search', {}).get('models_seen', '?')} models seen; these fit the T4 and the task):
 
 {chr(10).join(short(c) for c in cards)}
@@ -772,11 +839,13 @@ TASK: {self.task.get('brief')}
 MUST COME BACK: {contract_text(out)}
 INPUTS ({len(self.items)}), first ones:
 {self._samples()}
-WHY YOU HIRED IT: {cand.get('why', '')}
+{self._examples_text(5, 500)}WHY YOU HIRED IT: {cand.get('why', '')}
 FACTS FROM ITS CARD AND CONFIG: {json.dumps(facts, ensure_ascii=False)[:2500]}
 
 The box runs it as engine "{eng}" ({ENGINE_NOTES[eng]}). The spec fields for this engine: {self.SPEC_HELP[eng]}
 After the model answers, the box pulls out the {out.get('kind')} automatically{' (a number: the last number, or after ####)' if out.get('kind') == 'number' else ''}{' (code: the first ```python block)' if out.get('kind') == 'code' else ''}.
+For math, code or anything that needs reasoning, let a chat specialist work step by step and end with its answer: the
+box pulls the answer out, so never ask for the bare answer alone. Label maps must cover every label the model can give.
 Reply with JSON:
 {{"plan": "3 to 6 short steps the specialist follows, and why this setup",
   "context": "what the specialist must know about the inputs and the goal",
@@ -858,7 +927,10 @@ Reply with JSON:
         for attempt in range(3):
             items = self.items if whole else self.items[:self.trial_n]
             self.tick("trial")
-            summ, rows = self.bay(br["spec"], items, f"{cand['hf'].replace('/', '__')}.{attempt}")
+            ex_in = [{**x, "id": "ex:" + str(x["id"])} for x in self.examples]
+            summ, rows = self.bay(br["spec"], ex_in + items, f"{cand['hf'].replace('/', '__')}.{attempt}")
+            ex_rows = [r for r in rows if str(r.get("id", "")).startswith("ex:")]
+            rows = [r for r in rows if not str(r.get("id", "")).startswith("ex:")]
             self.tock("trial")
             rec = {"hf": cand["hf"], "attempt": attempt, "spec": br["spec"], "maps": br["maps"], "summary": summ}
             self.state["attempts"].append(rec)
@@ -875,8 +947,11 @@ Reply with JSON:
                 continue
             finals = [finalize(r.get("raw"), self.task["output"], br["maps"]) for r in rows]
             empty = sum(1 for f in finals if f in (None, "", []))
+            ex = self.example_check(ex_rows, br["maps"])
+            rec["examples"] = {k: v for k, v in (ex or {}).items() if k != "detail"} or None
             self.step(f"{cand['hf']} ran {len(rows)} inputs: load {summ.get('load_s')} s, {summ.get('per_item_s')} s per input, "
-                      f"peak {summ.get('peak_mb')} MB, {summ.get('errors')} errors, {empty} answers it could not map", "trial")
+                      f"peak {summ.get('peak_mb')} MB, {summ.get('errors')} errors, {empty} answers it could not map"
+                      + (f"; on the {ex['n']} examples with known answers: {ex['score_text']}" if ex else ""), "trial")
             show = "\n\n".join(f"INPUT {i + 1}: {self._show(x)}\nMODEL GAVE: {json.dumps(r.get('raw'), ensure_ascii=False)[:500]}\n"
                                f"AFTER MAPPING: {json.dumps(f, ensure_ascii=False)[:300]}"
                                for i, (x, r, f) in enumerate(zip(items[:4], rows[:4], finals[:4])))
@@ -890,7 +965,7 @@ MAPS: {json.dumps(br['maps'], ensure_ascii=False)}
 RESULT: {len(rows)} inputs, {summ.get('errors')} errors{(' (first: ' + str(summ.get('first_error'))[:200] + ')') if summ.get('first_error') else ''}, {empty} answers could not be mapped to what must come back.
 
 {show}
-
+{('ON THE ' + str(ex['n']) + ' EXAMPLES WITH KNOWN ANSWERS: ' + ex['score_text'] + chr(10) + ex['detail'] + chr(10) + 'Trust this more than your own reading of the answers above: it is checked against the correct answers.' + chr(10)) if ex else ''}
 Decide: "ok" (keep it), "fix" (same model, change the spec or the maps: the prompt, language codes, generation
 length, label or type mapping), or "switch" (hire the next candidate).
 Every model makes some mistakes, and you have no answer key: a few answers you would have given differently are
@@ -909,7 +984,8 @@ Reply with JSON: {{"verdict": "ok|fix|switch", "why": "one or two sentences", "s
             if verdict == "switch":
                 self.step(f"switching away from {cand['hf']}: {v.get('why', '')}", "trial")
                 if rows and summ.get("errors", 0) < len(rows):  # it did run: a bake-off can still pick it
-                    self.tried.append({"cand": cand, "br": br, "rows": rows, "summ": summ, "whole": whole, "why": v.get("why", "")})
+                    self.tried.append({"cand": cand, "br": br, "rows": rows, "summ": summ, "whole": whole, "why": v.get("why", ""),
+                                       "ex": (ex or {}).get("score")})
                 return None, [], {"ok": False, "error": "the orchestrator switched: " + str(v.get("why", ""))}
             if verdict == "fix" and attempt < 2:
                 ch = self._spec_changes(cand, v.get("spec_changes") or {})
@@ -1043,6 +1119,14 @@ Reply with JSON: {{"summary": "two sentences for the owner: what was done and ho
         if len(self.tried) == 1:
             self.step(f"every candidate was turned down; {self.tried[0]['cand']['hf']} is the only one that ran, so it does the job", "trial")
             return self.tried[0]
+        scored = [t for t in self.tried if t.get("ex") is not None]
+        if scored and len(scored) == len(self.tried):  # known answers decide, not taste
+            pick = max(scored, key=lambda t: t["ex"])
+            why = "best on the examples with known answers: " + ", ".join(f"{t['cand']['hf']} {t['ex']:.0%}" for t in scored)
+            pick["cand"] = {**pick["cand"], "why": f"bake-off winner ({why}); first chosen because: {pick['cand'].get('why', '')}"}
+            self.state["bakeoff"] = {"tried": [t["cand"]["hf"] for t in self.tried], "best": pick["cand"]["hf"], "why": why}
+            self.step(f"bake-off: {pick['cand']['hf']} wins ({why})", "trial")
+            return pick
         out, lines = self.task["output"], []
         for i, x in enumerate(self.items[:6]):
             lines.append(f"INPUT {i + 1}: {self._show(x)}")
