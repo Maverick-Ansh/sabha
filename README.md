@@ -60,6 +60,20 @@ Good to know:
   end to end on our side: try it with a short run first.
 - **Light or dark:** the sun / moon button in the top bar (it follows your system until you choose).
 
+## Team / Multi-Kaggle Fleet (3-line worker cell)
+
+Have a team with multiple Kaggle or Colab accounts? Pool all your GPUs into **one** Sabha hub — **Talk, Council, Work (`dsh`), Desk, Nirmana Flows, Specialists, and Research** all automatically load-balance and fail over across every connected box via the hub's unified fleet router (`/api/fleet/v1`).
+
+1. Open **Nirmana > Other boxes > Start a new box** on the main hub. It generates a **3-line cell** with a **scoped worker join token** (`#join=sjw_...`, never your master `SABHA_TOKEN` — teammates can contribute GPUs without admin access to your hub, and you can rotate the key anytime):
+   ```python
+   import os, urllib.request
+   os.environ.update(SABHA_MODE="worker", SABHA_JOIN="https://....trycloudflare.com/#join=sjw_...")
+   exec(urllib.request.urlopen("https://raw.githubusercontent.com/Maverick-Ansh/sabha/main/scripts/join.py").read())
+   ```
+2. Teammates paste that 1 cell into their own Kaggle notebook (**GPU T4 x2**, **Internet ON**) and hit Run. Worker mode skips Node 24, `dsh`, and Drive/Desk setup for faster boot and auto-joins the hub.
+3. **Never lose your hub at 12 hours (Headless Coordinator):** run the hub on any laptop or tiny CPU server (`python -m sabha --coordinator --tunnel cloudflared`) and attach/rotate Kaggle GPU workers freely.
+4. **Fast-boot cache (optional):** run `bash scripts/build_cache.sh` once on Kaggle, upload the archive as a Kaggle Dataset named `sabha-cache`, and attach it to team notebooks to cut vLLM setup from ~5 min down to ~15 s.
+
 ## Continuous research: how the agents keep going for hours
 
 A long run is cut into **waves** (20 to 60 minutes each, chosen from the run length, or set by you). Inside a wave

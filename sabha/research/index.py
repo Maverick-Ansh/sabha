@@ -89,11 +89,11 @@ def build(device: str = "cuda:0", once: bool = False) -> None:
 
 
 class Index:
-    """In-memory float32 matrix of every complete shard, deduplicated by arXiv id."""
+    """In-memory float16 matrix of every complete shard (50% RAM vs float32 on 29 GB Kaggle VMs), deduplicated by arXiv id."""
 
     def __init__(self, device: str = "cpu"):
         self.device = device
-        self.vecs = np.zeros((0, 384), np.float32)
+        self.vecs = np.zeros((0, 384), np.float16)
         self.meta: list[dict] = []
         self.pos: dict[str, int] = {}
         self.titles: dict[str, str] = {}
@@ -125,7 +125,7 @@ class Index:
                 if r["id"] not in seen:
                     seen.add(r["id"])
                     keep.append(i)
-            add_v.append(v[keep].astype(np.float32))
+            add_v.append(v[keep].astype(np.float16))
             add_m.extend(rows[i] for i in keep)
             self.loaded.add(key)
         if add_m:
@@ -154,7 +154,11 @@ class Index:
             vecs, meta = self.vecs, self.meta
         if not meta:
             return []
-        s = vecs @ self._qvec(text)
+        q = self._qvec(text)
+        n = len(vecs)
+        s = np.empty(n, dtype=np.float32)
+        for a in range(0, n, 50000):
+            s[a:a + 50000] = vecs[a:a + 50000].astype(np.float32) @ q
         top = np.argpartition(-s, min(k * 3, len(s) - 1))[:k * 3]
         out = []
         for i in top[np.argsort(-s[top])]:
@@ -168,7 +172,7 @@ class Index:
 
     def cos(self, text: str, aid: str) -> float:
         i = self.pos.get(aid)
-        return float(self.vecs[i] @ self._qvec(text)) if i is not None else 0.0
+        return float(self.vecs[i].astype(np.float32) @ self._qvec(text)) if i is not None else 0.0
 
     def get(self, aid: str) -> dict | None:
         i = self.pos.get(re.sub(r"v\d+$", "", aid))
