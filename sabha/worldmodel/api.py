@@ -137,6 +137,12 @@ class WorldModel:
                 raise ApiError(404, f"world model bundle not found: {target}")
 
             def _do_load():
+                try:
+                    from ..box import frozen_root_env
+                    for k, v in frozen_root_env().items():
+                        os.environ.setdefault(k, v)
+                except Exception:
+                    pass
                 from .engine import ADITIEngine
                 from .tap import MultiBandHostLLMTap
 

@@ -35,6 +35,7 @@ from xml.etree import ElementTree as ET
 from .util import ApiError
 
 log = logging.getLogger("sabha.drive")
+_HF_IMPORT_LOCK = threading.Lock()
 
 TABLE_EXT = {".csv", ".tsv", ".xlsx", ".xlsm", ".xls", ".xlsb", ".ods", ".parquet", ".json", ".jsonl", ".ndjson"}
 DOC_EXT = {".pdf", ".docx", ".pptx", ".md", ".txt", ".html", ".htm", ".rtf"}
@@ -608,8 +609,10 @@ class HFSync:
         if not self.token():
             return None
         if self._api is None:
-            from huggingface_hub import HfApi
-            self._api = HfApi(token=self.token())
+            with _HF_IMPORT_LOCK:
+                if self._api is None:
+                    from huggingface_hub import HfApi
+                    self._api = HfApi(token=self.token())
         return self._api
 
     def status(self) -> dict:
