@@ -946,11 +946,14 @@ Reply with JSON:
         rows = []
         if op.exists():
             rows = [json.loads(ln) for ln in open(op, encoding="utf-8") if ln.strip()]
-        if disk_free(hf_cache_dir()) < TIGHT_DISK and spec.get("model"):  # small disk: one model on it at a time
-            freed = evict(spec["model"])
-            if freed:
-                summ["evicted_gb"] = round(freed / 1e9, 2)
         return summ, rows
+
+    def _drop(self, repo: str) -> None:
+        """Done with a model (turned down, or its job finished): on a small disk, delete its download so the next fits."""
+        if disk_free(hf_cache_dir()) < TIGHT_DISK:
+            freed = evict(repo)
+            if freed:
+                self.state.setdefault("evicted", []).append({"hf": repo, "gb": round(freed / 1e9, 2)})
 
     def _show(self, x: dict) -> str:
         if x.get("text") is not None:
@@ -1124,6 +1127,7 @@ Reply with JSON: {{"summary": "two sentences for the owner: what was done and ho
             for cand in shortlist:
                 br, rows, summ = self.trial(cand, byid[cand["hf"]])
                 if br is None:
+                    self._drop(cand["hf"])
                     continue
                 return self._finish(cand, br, rows, summ, t0)
             if self.tried:  # every candidate was turned down, but some ran: the best of them still does the job
@@ -1154,6 +1158,7 @@ Reply with JSON: {{"summary": "two sentences for the owner: what was done and ho
         self.state.update(hired=cand, spec=br["spec"], maps=br["maps"], run=summ, review=rv["review"], empty=rv["empty"])
         self.state["timing"]["total"] = round(time.time() - t0, 1)
         self.write_report()
+        self._drop(cand["hf"])
         self.step(f"done: {rv['review'].get('summary', '')[:240]}", "done")
         return self.state
 
