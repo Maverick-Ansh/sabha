@@ -863,16 +863,21 @@ def supervise() -> int:
 
 
 def stop() -> None:
-    for name, marker in (("supervisor", SUP_MARK), ("hub", HUB_MARK)):
+    for name, marker in (("supervisor", SUP_MARK), ("hub", HUB_MARK), ("voice", "sabha/voice_server.py")):
         pid = find(marker)
         if pid:
             kill_group(pid)
             say(f"stopped the {name}")
-    for role in ("deep", "reader", "s1"):
+    roles = {"deep", "reader", "s1"} | {f"m{i}" for i in range(3, 10)}
+    for s in (read_json(LAYOUT, {}) or {}).get("servers") or []:
+        if isinstance(s, dict) and s.get("role"):
+            roles.add(str(s["role"]))
+    for role in sorted(roles):
         pid = find(f"serve.sh {role} ")
         if pid:
             kill_group(pid, 2)
         subprocess.run(["bash", os.path.join(APP, "sabha", "research", "serve.sh"), "stop", role], check=False)
+        subprocess.run(["bash", os.path.join(APP, "scripts", "llamacpp_serve.sh"), "stop", role], check=False)
     say("stopped the model servers. A research run, if any, is stopped from the app (or it ends on its own).")
 
 

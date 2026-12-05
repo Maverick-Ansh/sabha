@@ -221,7 +221,7 @@ class Runner:
             git("config", "user.email", "sabha@box")
             git("config", "user.name", "Sabha box")
             git("remote", "add", "origin", url)
-            write(os.path.join(self.repo, ".gitignore"), "scratch/\n*.tmp\nstate/live.json\n")
+            write(os.path.join(self.repo, ".gitignore"), "scratch/\n*.tmp\nstate/live.json\nstate/calls.jsonl\nstate/trace.jsonl\n")
             rc, _ = git("fetch", "-q", "origin", "main")
             if rc == 0:  # the repo already has results: build on them
                 git("checkout", "-q", "-B", "main")
@@ -298,6 +298,7 @@ class Runner:
             # and reads that many papers at once: about one per 3 slots of model capacity, 6 to 16
             env["SABHA_HUB_URL"] = f"http://127.0.0.1:{hub.cfg.port}"
             env["SABHA_TOKEN"] = hub.cfg.token or env.get("SABHA_TOKEN", "")
+            env["SABHA_BOXES_FILE"] = str(self.data / "boxes.json")
             cap = sum(int(m.get("concurrency") or 0) or (4 if m.get("served_name") == "deep" else 6)
                       for m in hub.store.models.values() if m.get("status") == "ready" and m.get("base_url")
                       and m.get("served_name") in ("deep", "reader"))

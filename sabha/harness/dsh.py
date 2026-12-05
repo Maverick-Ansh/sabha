@@ -206,13 +206,20 @@ class DshHarness(Harness):
         home.mkdir(parents=True, exist_ok=True)
 
         env = dict(os.environ)
-        env.pop("SABHA_TOKEN", None)  # the owner's token opens everything; agents get SABHA_AGENT_TOKEN (models only)
+        # Scrub hub/owner secrets from the agent shell (dsh runs with danger-full-access).
+        # Keep only search keys (websearch needs them), SABHA_AGENT_TOKEN (/api/provision), and SABHA_LLM_KEY.
         key_env = model.get("api_key_env") or ""
+        llm_key = (os.environ.get(key_env, "") if key_env else "") or "none"
+        for k in list(env):
+            if k in ("SABHA_TOKEN", "HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "SABHA_GIT_TOKEN", "GITHUB_TOKEN",
+                     "TELEGRAM_BOT_TOKEN", "TWILIO_SID", "TWILIO_TOKEN", "SMTP_PASSWORD", "CALLMEBOT_KEY",
+                     "NGROK_AUTHTOKEN", "NTFY_TOPIC", "SABHA_JOIN") or k.startswith("SABHA_BOX_KEY_"):
+                env.pop(k, None)
         env["PATH"] = str(install_tools(Path(ctx.data_dir))) + os.pathsep + env.get("PATH", "")
         env.update({
             "DSH_HOME": str(home),
             "DSH_PERMISSION_MODE": "danger-full-access",
-            "SABHA_LLM_KEY": (os.environ.get(key_env, "") if key_env else "") or "none",
+            "SABHA_LLM_KEY": llm_key,
             "SABHA_DRIVE": str(Path(ctx.data_dir) / "drive"),
             "SABHA_MISSION": str(mission_id),
             "SABHA_AGENT_NAME": str(ctx.agent.get("name") or "agent"),

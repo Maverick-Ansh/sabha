@@ -101,9 +101,10 @@ def abs_meta(aid: str) -> dict:
 
 def _refs_from(text: str, own: str) -> list[str]:
     ids = []
+    max_yy = (time.gmtime().tm_year % 100) + 1
     for m in ARXIV_ID.finditer(text):
         i = m.group(1)
-        if i != own and i not in ids and 7 <= int(i[:2]) <= 26:
+        if i != own and i not in ids and 7 <= int(i[:2]) <= max_yy:
             ids.append(i)
     return ids[:120]
 
@@ -215,7 +216,7 @@ def github_repo(url: str) -> dict:
     if not m:
         return {"exists": False}
     o, r = m.group(1), re.sub(r"\.git$|[.)\],;:]+$", "", m.group(2))
-    tok = open("/root/.gh_token").read().strip() if os.path.exists("/root/.gh_token") else ""
+    tok = os.environ.get("SABHA_GIT_TOKEN") or os.environ.get("GITHUB_TOKEN") or (open("/root/.gh_token").read().strip() if os.path.exists("/root/.gh_token") else "")
     hdr = {"Accept": "application/vnd.github+json", **({"Authorization": f"Bearer {tok}"} if tok else {})}
     try:
         raw, _, _ = _get(f"https://api.github.com/repos/{o}/{r}", "github", 0.5, timeout=20, tries=2, headers=hdr)
@@ -242,7 +243,7 @@ def _owner_is_author(g: dict, authors: list[str]) -> bool:
     if any(t in login for t in toks):
         return True
     try:
-        tok = open("/root/.gh_token").read().strip() if os.path.exists("/root/.gh_token") else ""
+        tok = os.environ.get("SABHA_GIT_TOKEN") or os.environ.get("GITHUB_TOKEN") or (open("/root/.gh_token").read().strip() if os.path.exists("/root/.gh_token") else "")
         raw, _, _ = _get(f"https://api.github.com/users/{g.get('owner')}", "github", 0.5, timeout=20, tries=1,
                          headers={"Accept": "application/vnd.github+json", **({"Authorization": f"Bearer {tok}"} if tok else {})})
         name = re.findall(r"[a-z]+", unicodedata.normalize("NFKD", json.loads(raw).get("name") or "").lower())

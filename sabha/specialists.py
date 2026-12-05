@@ -189,15 +189,38 @@ class Brain:
             body = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature,
                     "chat_template_kwargs": {"enable_thinking": False}}
         t0 = time.time()
+        remote = not self.url.startswith(("http://127.0.0.1", "http://localhost"))
+        if remote:
+            body = {**body, "stream": True, "stream_options": {"include_usage": True}}
         req = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers={
             "Content-Type": "application/json", "Authorization": "Bearer " + self.key})
         err, text, usage = "", "", {}
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(req, timeout=600) as r:
-                    data = json.loads(r.read())
-                text = (data["choices"][0]["message"].get("content") or "").strip()
-                usage = data.get("usage") or {}
+                    ctype = r.headers.get("Content-Type", "")
+                    if remote and "text/event-stream" in ctype:
+                        parts = []
+                        for raw in r:
+                            line = raw.decode("utf-8", "replace").strip()
+                            if not line.startswith("data:"):
+                                continue
+                            payload = line[5:].strip()
+                            if payload == "[DONE]":
+                                break
+                            try:
+                                ev = json.loads(payload)
+                            except ValueError:
+                                continue
+                            if ev.get("usage"):
+                                usage = ev["usage"]
+                            for ch in ev.get("choices") or []:
+                                parts.append((ch.get("delta") or {}).get("content") or "")
+                        text = "".join(parts).strip()
+                    else:
+                        data = json.loads(r.read())
+                        text = (data["choices"][0]["message"].get("content") or "").strip()
+                        usage = data.get("usage") or {}
                 err = ""
                 break
             except Exception as e:  # noqa: BLE001

@@ -68,14 +68,33 @@ class Endpoint:
 
 _pool: dict[str, list[Endpoint]] = {}
 _pool_at = 0.0
-_by_url: dict[str, Endpoint] = {}  # kept across refreshes: a running call keeps its slot count
+_by_key: dict[tuple[str, str], Endpoint] = {}  # keyed by (role, url): an aliased port serves multiple roles cleanly
+
+
+def _box_tokens() -> dict[str, str]:
+    """Read linked-box tokens from <data>/boxes.json so a teammate joining mid-run (with their own token) works
+    without restarting the research daemon."""
+    p = os.environ.get("SABHA_BOXES_FILE") or (os.path.join(os.environ.get("SABHA_DATA", ""), "boxes.json") if os.environ.get("SABHA_DATA") else "")
+    if not p or not os.path.isfile(p):
+        return {}
+    try:
+        boxes = json.loads(open(p, encoding="utf-8").read()).get("boxes") or {}
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for bid, b in boxes.items():
+        if isinstance(b, dict) and b.get("token"):
+            env_name = "SABHA_BOX_KEY_" + re.sub(r"[^A-Za-z0-9]", "_", str(bid)).upper()
+            out[env_name] = str(b["token"])
+    return out
 
 
 def _local_pool() -> dict[str, list[Endpoint]]:
     out = {}
     for r, (name, port, conc, ctx) in ROLES.items():
-        ep = _by_url.get(f"http://127.0.0.1:{port}/v1") or Endpoint(r, f"http://127.0.0.1:{port}/v1", name, conc, ctx, label=f"local {r}")
-        _by_url[ep.url] = ep
+        url = f"http://127.0.0.1:{port}/v1"
+        ep = _by_key.get((r, url)) or Endpoint(r, url, name, conc, ctx, label=f"local {r}")
+        _by_key[(r, url)] = ep
         out[r] = [ep] if up(r) else []
     return out
 
@@ -87,6 +106,7 @@ def _hub_pool() -> dict[str, list[Endpoint]] | None:
         models = json.loads(urllib.request.urlopen(req, timeout=6).read()).get("models") or []
     except Exception:
         return None
+    box_toks: dict[str, str] | None = None
     out: dict[str, list[Endpoint]] = {r: [] for r in ROLES}
     for m in models:
         r, url = (m.get("served_name") or "").lower(), (m.get("base_url") or "").rstrip("/")
@@ -96,12 +116,17 @@ def _hub_pool() -> dict[str, list[Endpoint]] | None:
         cw = int(m.get("context_window") or 0)
         ctx = min(ctx0, max(cw - 1024, 4096)) if cw else ctx0
         conc = int(m.get("concurrency") or 0) or conc0
-        key = os.environ.get(m.get("api_key_env") or "", "") if m.get("api_key_env") else ""
-        if not key and "/api/relay/" in url:  # a box linked after this run started: its key variable is not here; the fleet token is
+        env_var = m.get("api_key_env") or ""
+        key = os.environ.get(env_var, "") if env_var else ""
+        if not key and env_var.startswith("SABHA_BOX_KEY_"):
+            if box_toks is None:
+                box_toks = _box_tokens()
+            key = box_toks.get(env_var, "")
+        if not key and "/api/relay/" in url:  # fallback when the linked box shares this hub's token
             key = os.environ.get("SABHA_TOKEN", "")
-        ep = _by_url.get(url)
+        ep = _by_key.get((r, url))
         if ep is None:
-            ep = _by_url[url] = Endpoint(r, url, m.get("served_name") or r, conc, ctx, key, m.get("name") or url)
+            ep = _by_key[(r, url)] = Endpoint(r, url, m.get("served_name") or r, conc, ctx, key, m.get("name") or url)
         else:
             ep.conc, ep.ctx, ep.key, ep.label = max(conc, 1), ctx, key, m.get("name") or url
         out[r].append(ep)
@@ -191,7 +216,7 @@ def pool_status() -> list[dict]:
     with _lock:
         return [{"role": ep.role, "label": ep.label, "remote": ep.remote, "conc": ep.conc, "inflight": ep.inflight,
                  "ok": ep.ok(), "calls": ep.calls, "fail": ep.fail, "tok": ep.tok,
-                 "tps": round(ep.tok / ep.sec, 1) if ep.sec else 0.0} for ep in _by_url.values()]
+                 "tps": round(ep.tok / ep.sec, 1) if ep.sec else 0.0} for ep in _by_key.values()]
 
 
 def _post(ep: Endpoint, body: dict, timeout: float) -> dict:

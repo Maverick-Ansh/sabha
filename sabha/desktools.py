@@ -45,13 +45,31 @@ def catalog() -> dict:
         return {"tables": [], "docs": []}
 
 
+WRITE_SQL = re.compile(r"\b(COPY|EXPORT|ATTACH|DETACH|INSTALL|LOAD|PRAGMA|CREATE|DROP|INSERT|UPDATE|DELETE|ALTER|TRUNCATE|CALL|SET)\b", re.I)
+
+
+def _duck_mem() -> str:
+    """Cap per-process DuckDB RAM so 4 parallel Desk workers never OOM-kill vLLM on a 29 GB Kaggle VM."""
+    if os.environ.get("SABHA_DUCKDB_MEM"):
+        return os.environ["SABHA_DUCKDB_MEM"]
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for ln in f:
+                if ln.startswith("MemTotal:"):
+                    gb = int(ln.split()[1]) / (1024 * 1024)
+                    return "2GB" if gb <= 36 else "4GB"
+    except OSError:
+        pass
+    return "2GB"
+
+
 def connect(cat: dict | None = None):
     import duckdb
     cat = cat or catalog()
     con = duckdb.connect()
     con.execute("SET threads=2")
     try:
-        con.execute("SET memory_limit='6GB'")
+        con.execute(f"SET memory_limit='{_duck_mem()}'")
     except Exception:
         pass
     for t in cat.get("tables", []):
@@ -60,7 +78,10 @@ def connect(cat: dict | None = None):
 
 
 def run_sql(query: str, limit: int = 40, timeout: float = SQL_TIMEOUT_S, cat: dict | None = None) -> dict:
-    """Run one query. Returns {columns, rows (at most limit), total, seconds} or {error, hint}."""
+    """Run one read-only query. Returns {columns, rows (at most limit), total, seconds} or {error, hint}."""
+    stripped = re.sub(r"--[^\n]*|/\*.*?\*/|'[^']*'", " ", query or "", flags=re.S).strip()
+    if WRITE_SQL.search(stripped):
+        return {"error": "only read-only SELECT / WITH / DESCRIBE / SUMMARIZE queries are allowed"}
     con = connect(cat)
     timer = threading.Timer(timeout, con.interrupt)
     timer.start()

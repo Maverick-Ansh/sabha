@@ -223,7 +223,8 @@ def add_routes(router, hub_of, body_of) -> None:
         return web.json_response(sp(request).listing())
 
     async def start(request):
-        return web.json_response(sp(request).start(await body_of(request)), status=201)
+        body = await body_of(request)
+        return web.json_response(await asyncio.to_thread(sp(request).start, body), status=201)
 
     async def one(request):
         return web.json_response(sp(request).get(request.match_info["id"]))

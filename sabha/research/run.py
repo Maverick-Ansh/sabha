@@ -396,6 +396,7 @@ class Daemon:
             if rc != 0:
                 self.err("git merge: " + (out[-200:].replace(tok, "***") if tok else out[-200:]))
                 sh("git merge --abort", cwd)
+                return False
             rc, out = sh("git push -q origin HEAD:main", cwd, timeout=180)
             if rc == 0:
                 self.last_push_ok = time.time()
@@ -722,8 +723,9 @@ class Daemon:
 
 
 def _ts(s) -> float:
+    import calendar
     try:
-        return time.mktime(time.strptime(s, "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
+        return float(calendar.timegm(time.strptime(s, "%Y-%m-%dT%H:%M:%SZ")))
     except (TypeError, ValueError):
         return 0.0
 

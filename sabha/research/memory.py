@@ -135,11 +135,12 @@ class Mission:
         return sum(1 for r in self.reg.values() if r.get("state") == state and (track is None or r.get("track") == track))
 
     def requeue_stale(self, minutes: float = 30) -> int:
+        import calendar
         n, cut = 0, time.time() - minutes * 60
         for r in list(self.reg.values()):
             if r.get("state") == "reading":
                 try:
-                    t = time.mktime(time.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ")) - time.timezone
+                    t = float(calendar.timegm(time.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ")))
                 except (KeyError, ValueError):
                     t = 0
                 if t < cut:

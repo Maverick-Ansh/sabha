@@ -74,6 +74,7 @@ class Engine:
         self.device = ""
         self.error = ""
         self.lock = threading.Lock()
+        self._infer_lock = threading.Lock()
         self.loaded_s = 0.0
 
     def ensure(self) -> None:
@@ -111,9 +112,10 @@ class Kokoro(Engine):
     def synth(self, text: str, voice: str = "af_heart", speed: float = 1.0, **_) -> np.ndarray:
         self.ensure()
         voice = voice if any(v[0] == voice for v in KOKORO_VOICES) else "af_heart"
-        pipe = self._pipe(voice[0])
-        parts = [np.asarray(r.audio.cpu() if hasattr(r.audio, "cpu") else r.audio, dtype=np.float32)
-                 for r in pipe(text, voice=voice, speed=float(speed)) if r.audio is not None]
+        with self._infer_lock:
+            pipe = self._pipe(voice[0])
+            parts = [np.asarray(r.audio.cpu() if hasattr(r.audio, "cpu") else r.audio, dtype=np.float32)
+                     for r in pipe(text, voice=voice, speed=float(speed)) if r.audio is not None]
         return np.concatenate(parts) if parts else np.zeros(1, dtype=np.float32)
 
 
@@ -140,7 +142,8 @@ class Chatterbox(Engine):
                 kw["audio_prompt_path"] = str(p)
         if self.kind == "standard":
             kw.update(exaggeration=float(exaggeration), cfg_weight=float(cfg))
-        wav = self.model.generate(text, **kw)
+        with self._infer_lock:
+            wav = self.model.generate(text, **kw)
         return np.asarray(wav.squeeze().cpu().numpy() if hasattr(wav, "cpu") else wav, dtype=np.float32)
 
 
@@ -160,7 +163,8 @@ class Whisper(Engine):
         kw = {"generate_kwargs": {"task": "transcribe", **({"language": lang} if lang else {})}}
         if len(audio) > 30 * 16000:
             kw["chunk_length_s"] = 30
-        out = self.model({"raw": audio, "sampling_rate": 16000}, **kw)
+        with self._infer_lock:
+            out = self.model({"raw": audio, "sampling_rate": 16000}, **kw)
         return (out.get("text") or "").strip()
 
 
