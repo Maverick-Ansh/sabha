@@ -211,8 +211,37 @@ def get_token() -> str:
     return tok
 
 
+def _writable(d: str) -> bool:
+    try:
+        os.makedirs(d, exist_ok=True)
+        f = os.path.join(d, f".w{os.getpid()}")
+        open(f, "w").close()
+        os.remove(f)
+        return True
+    except OSError:
+        return False
+
+
+def frozen_root_env() -> dict:
+    """Kaggle freezes the root overlay read-only once a session writes too much (about 86 GB seen): /tmp and
+    ~/.cache refuse every write, /kaggle/working still takes them. Then caches and temp files move there."""
+    home_cache = os.path.join(os.path.expanduser("~"), ".cache")
+    if _writable(home_cache) and _writable(os.environ.get("TMPDIR") or "/tmp"):
+        return {}
+    w = os.path.dirname(DATA.rstrip("/")) if DATA else "/kaggle/working"
+    env = {"TMPDIR": f"{w}/tmp", "HF_HOME": f"{w}/hf", "XDG_CACHE_HOME": f"{w}/cache", "TRITON_CACHE_DIR": f"{w}/cache/triton",
+           "MPLCONFIGDIR": f"{w}/cache/mpl", "VLLM_CACHE_ROOT": f"{w}/cache/vllm", "TORCHINDUCTOR_CACHE_DIR": f"{w}/cache/inductor"}
+    for d in env.values():
+        os.makedirs(d, exist_ok=True)
+    return env
+
+
 def box_env() -> dict:
     env = dict(os.environ)
+    frozen = frozen_root_env()
+    if frozen:
+        say("the root disk is read-only (Kaggle's scratch quota): caches and temp files go to " + frozen["TMPDIR"].rsplit("/", 1)[0])
+        env.update(frozen)
     env["PATH"] = "/usr/local/bin:" + env.get("PATH", "")  # Node 24, dsh and the vllm link live there
     env.update(SABHA_TOKEN=get_token(), PYTHONUNBUFFERED="1", SABHA_LOGS=LOGS)
     hf = (read_json(SETTINGS, {}) or {}).get("hf_token") or ""
