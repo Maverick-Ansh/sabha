@@ -178,9 +178,16 @@ class Brain:
         self.model, self.key, self.log_path = model, api_key, log_path
         self.calls, self.seconds, self.tokens = 0, 0.0, 0
 
-    def chat(self, messages: list[dict], max_tokens: int = 1500, temperature: float = 0.2, step: str = "") -> str:
-        body = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature,
-                "chat_template_kwargs": {"enable_thinking": False}}
+    def chat(self, messages: list[dict], max_tokens: int = 1500, temperature: float | None = None, step: str = "") -> str:
+        # Qwen's recommended non-thinking sampling (temperature 0.7, top_p 0.8, top_k 20, a presence penalty): near-greedy
+        # decoding sent the 4-bit 9B into "X is not the right choice, we need X" loops until max_tokens (seen live).
+        # temperature=0.0 asks for plain greedy decoding (the generalist bench answers).
+        if temperature is None:
+            body = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "temperature": 0.7, "top_p": 0.8,
+                    "top_k": 20, "presence_penalty": 1.0, "chat_template_kwargs": {"enable_thinking": False}}
+        else:
+            body = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature,
+                    "chat_template_kwargs": {"enable_thinking": False}}
         t0 = time.time()
         req = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers={
             "Content-Type": "application/json", "Authorization": "Bearer " + self.key})
@@ -196,7 +203,7 @@ class Brain:
             except Exception as e:  # noqa: BLE001
                 err = f"{type(e).__name__}: {e}"
                 time.sleep(3 + 5 * attempt)
-        text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+        text = cut_loop(re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip())
         dt = time.time() - t0
         self.calls += 1
         self.seconds += dt
@@ -215,12 +222,42 @@ class Brain:
         val = parse_json(text)
         if isinstance(val, dict):
             return val
-        msgs += [{"role": "assistant", "content": text},
-                 {"role": "user", "content": "That was not one valid JSON object. Reply again with the JSON object only, no prose, no code fence."}]
-        val = parse_json(self.chat(msgs, max_tokens, step=step + ":retry"))
-        if not isinstance(val, dict):
-            raise RuntimeError(f"the orchestrator's {step} answer was not JSON: {text[:300]}")
-        return val
+        # a fresh try (the broken answer is not fed back: a loop in it pulls the retry into the same loop), kept short
+        msgs = [{"role": "system", "content": system},
+                {"role": "user", "content": user + "\n\nReply with the JSON object only: no prose, no code fence, every text "
+                                                   "field one or two short sentences."}]
+        text2 = self.chat(msgs, max_tokens, step=step + ":retry")
+        val = parse_json(text2)
+        if isinstance(val, dict):
+            return val
+        val = salvage_json(text2) or salvage_json(text)  # the fields that came through whole
+        if val:
+            return val
+        raise RuntimeError(f"the orchestrator's {step} answer was not JSON: {text[:300]}")
+
+
+def cut_loop(text: str, unit: int = 30, times: int = 4) -> str:
+    """Cut an answer where it starts repeating itself: a 30-character piece seen 4 times means the model is looping."""
+    if len(text) < unit * times * 2:
+        return text
+    for i in range(0, len(text) - unit, 10):
+        piece = text[i:i + unit]
+        if text.count(piece) >= times:
+            j = text.find(piece, text.find(piece, text.find(piece) + 1) + 1)  # keep up to the third copy
+            return text[:j].rstrip() + " [looped; cut]"
+    return text
+
+
+def salvage_json(text: str) -> dict:
+    """From a broken or cut-off JSON answer, the "key": "string" and "key": [strings] pairs that came through whole."""
+    out: dict = {}
+    for k, v in re.findall(r'"(\w+)"\s*:\s*"((?:[^"\\]|\\.)*)"', text or ""):
+        out.setdefault(k, v.replace('\\"', '"'))
+    for k, v in re.findall(r'"(\w+)"\s*:\s*\[([^\]]*)\]', text or ""):
+        items = re.findall(r'"((?:[^"\\]|\\.)*)"', v)
+        if items:
+            out.setdefault(k, items)
+    return out
 
 
 def parse_json(text: str):
@@ -299,10 +336,13 @@ def to_entities(raw, types: list[str], type_map: dict) -> list[dict]:
     for e in raw or []:
         if not isinstance(e, dict):
             continue
+        txt = " ".join(str(e.get("text") or "").replace(" ##", "").split())
+        if txt.startswith("##") and out:  # a word piece the tagger split off: it belongs to the entity before it
+            out[-1]["text"] += txt[2:]
+            continue
         t = re.sub(r"^[BIES]-", "", str(e.get("type") or ""))
         t = tm.get(_norm(t), t)
         t = next((x for x in types if _norm(x) == _norm(t)), None)
-        txt = " ".join(str(e.get("text") or "").replace(" ##", "").split())
         if t and txt:
             out.append({"text": txt, "type": t})
     return out
@@ -707,7 +747,7 @@ Reply with JSON:
     SPEC_HELP = {
         "classify": '{"max_length": 512}',
         "zeroshot": '{"labels": ["label names phrased so an NLI model understands them"], "hypothesis_template": "This text is {}."}',
-        "tokens": '{"aggregation": "simple"}',
+        "tokens": '{"aggregation": "first"}',
         "seq2seq": '{"prefix": "a task prefix if the card uses one (T5: \\"summarize: \\"), else empty", "src_lang": "the tokenizer\'s source language code if it is multilingual (e.g. NLLB eng_Latn), else empty", "tgt_lang": "the target language code if multilingual, else empty", "max_new_tokens": 256, "gen": {"num_beams": 4}}',
         "chat": '{"system": "the system prompt", "template": "the user message, with {input} where the input goes", "max_new_tokens": 512}',
         "asr": '{"call_kwargs": {"language": "en"}}',
@@ -853,8 +893,13 @@ RESULT: {len(rows)} inputs, {summ.get('errors')} errors{(' (first: ' + str(summ.
 Decide: "ok" (keep it), "fix" (same model, change the spec or the maps: the prompt, language codes, generation
 length, label or type mapping), or "switch" (this model cannot do it; hire the next candidate).
 Reply with JSON: {{"verdict": "ok|fix|switch", "why": "one or two sentences", "spec_changes": {{}}, "label_map": {{}}, "type_map": {{}}}}"""
-            v = self.brain.json(SYSTEM, user, 900, step="trial-review")
+            try:
+                v = self.brain.json(SYSTEM, user, 900, step="trial-review")
+            except RuntimeError as e:  # an unreadable review must not end the job: keep the model, say so
+                v = {"verdict": "ok", "why": f"(the trial review could not be read, so the model was kept: {str(e)[:120]})"}
             verdict = str(v.get("verdict") or "ok").lower()
+            if verdict not in ("ok", "fix", "switch"):
+                verdict = "ok"
             rec["verdict"], rec["why"] = verdict, v.get("why", "")
             self.save()
             if verdict == "switch":

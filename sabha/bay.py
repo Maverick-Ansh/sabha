@@ -136,8 +136,12 @@ def load_zeroshot(spec: dict):
 
 def load_tokens(spec: dict):
     from transformers import pipeline
-    pipe = pipeline("token-classification", model=spec["model"], aggregation_strategy=spec.get("aggregation") or "simple",
-                    device=0 if _device() != "cpu" else -1)
+    # "first": a word takes the tag of its first piece, so "Botes" never comes back as "Bo" + "##tes" (seen with "simple")
+    dev = 0 if _device() != "cpu" else -1
+    try:
+        pipe = pipeline("token-classification", model=spec["model"], aggregation_strategy=spec.get("aggregation") or "first", device=dev)
+    except ValueError:  # "first" needs a fast tokenizer with offsets
+        pipe = pipeline("token-classification", model=spec["model"], aggregation_strategy="simple", device=dev)
     labels = sorted({str(v) for v in (pipe.model.config.id2label or {}).values()})
 
     def run(batch):
