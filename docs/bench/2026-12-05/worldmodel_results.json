@@ -1,0 +1,130 @@
+{
+  "date": "2026-12-05",
+  "branch": "AGY-01-kaggle-fleet",
+  "hardware": "2x NVIDIA Tesla T4 (15,360 MiB each) — GPU 0: cyankiwi/Qwen3.5-9B-AWQ-4bit (vLLM), GPU 1: ADITI Core v1.0 / Shrishti (Qwen/Qwen2.5-Coder-1.5B-Instruct 3-band tap + 3-member ensemble)",
+  "checkpoint_hf": "https://huggingface.co/datasets/AnshVivek/sabha-drive/tree/main/worldmodel/2026-12-05",
+  "experiment_1_training_and_zero_leak": {
+    "version": "ADITI-Core-v1.0-sabha",
+    "host_model": "Qwen/Qwen2.5-Coder-1.5B-Instruct",
+    "bands": [[10, 11, 12], [16, 17, 18], [21, 22, 23]],
+    "d_llm": 1536,
+    "n_members": 3,
+    "beta_epist": 0.75,
+    "epochs": 45,
+    "thresholds": {"tau_low": 1.1363, "tau_safe": 4.1108, "tau_high": 6.8873},
+    "data_summary": {
+      "total_records": 4453,
+      "mbpp_llm_pass": 862,
+      "mbpp_llm_fail": 866,
+      "mbpp_ast_traps": 1200,
+      "sql_records": 155,
+      "humaneval_tasks": 164,
+      "humaneval_candidates": 984,
+      "humaneval_raw_pass1": 0.5437,
+      "humaneval_oracle_passk": 0.811,
+      "ood_records": 40,
+      "elapsed_s": 1157.4
+    },
+    "val": {"n_valid": 123, "n_trap": 216, "auroc": 0.918, "ap": 0.9256, "mean_valid_E": 0.0395, "mean_trap_E": 5.8248, "energy_gap": 5.7853, "q2_blindspot_rate": 0.0185},
+    "test": {"n_valid": 190, "n_trap": 331, "auroc": 0.9382, "ap": 0.9401, "mean_valid_E": -0.0971, "mean_trap_E": 5.8227, "energy_gap": 5.9198, "q2_blindspot_rate": 0.0091},
+    "test_mbpp_real": {"n_valid": 180, "n_trap": 310, "auroc": 0.9433, "ap": 0.9418, "mean_valid_E": -0.1656, "mean_trap_E": 5.9673, "energy_gap": 6.1329, "q2_blindspot_rate": 0.0065},
+    "test_sabha_desk_sql": {"n_valid": 10, "n_trap": 21, "auroc": 0.8048, "ap": 0.8915, "mean_valid_E": 1.1359, "mean_trap_E": 3.6877, "energy_gap": 2.5518, "q2_blindspot_rate": 0.0476},
+    "test_softmax_nll_baseline": {"n_valid": 190, "n_trap": 331, "auroc": 0.4146, "ap": 0.5742, "mean_valid_E": 1.0147, "mean_trap_E": 0.878, "energy_gap": -0.1367, "q2_blindspot_rate": 0.0},
+    "humaneval_164_bon6": {
+      "num_tasks": 164,
+      "num_candidates": 984,
+      "raw_first_sample_pass1": 0.5366,
+      "raw_mean_pass1": 0.5437,
+      "softmax_nll_bon6_pass1": 0.5244,
+      "softmax_ent_bon6_pass1": 0.5183,
+      "aditi_v1_bon6_pass1": 0.5549,
+      "aditi_hybrid_bon6_pass1": 0.5732,
+      "oracle_pass6_ceiling": 0.811,
+      "aditi_lift_over_raw_pp": 1.12,
+      "aditi_lift_over_softmax_pp": 3.05,
+      "he_candidate_auroc_aditi": 0.7399,
+      "he_candidate_auroc_softmax_nll": 0.4319,
+      "he_mixed_pairwise_acc_aditi": 0.4117,
+      "he_mixed_pairwise_acc_softmax": 0.4244,
+      "he_mixed_pairs_count": 549
+    },
+    "humaneval_component_decomposition": {
+      "E_total (E_prod)": {"bon6_pass1": 0.5549, "hybrid_pass1": 0.5732, "candidate_auroc": 0.7399, "mixed_pairwise_acc": 0.4117},
+      "E_compat only": {"bon6_pass1": 0.5366, "hybrid_pass1": 0.5366, "candidate_auroc": 0.5698, "mixed_pairwise_acc": 0.3588},
+      "E_goal only": {"bon6_pass1": 0.5488, "hybrid_pass1": 0.5549, "candidate_auroc": 0.3225, "mixed_pairwise_acc": 0.4517},
+      "E_manifold only": {"bon6_pass1": 0.5366, "hybrid_pass1": 0.5488, "candidate_auroc": 0.7565, "mixed_pairwise_acc": 0.4572},
+      "E_compat + E_goal (no manifold)": {"bon6_pass1": 0.5366, "hybrid_pass1": 0.5366, "candidate_auroc": 0.5697, "mixed_pairwise_acc": 0.3588},
+      "E_compat + E_goal + 0.75*E_std": {"bon6_pass1": 0.5549, "hybrid_pass1": 0.5488, "candidate_auroc": 0.5753, "mixed_pairwise_acc": 0.3716}
+    },
+    "zero_shot_ood": {
+      "n_id_valid": 190,
+      "n_ood_unseen": 40,
+      "ood_auroc_aditi_E_prod": 0.9845,
+      "ood_auroc_manifold_only": 0.9947,
+      "ood_auroc_softmax_nll": 1.0,
+      "mean_E_id_valid": -0.0971,
+      "mean_E_ood_unseen": 7.8477,
+      "mean_std_id_valid": 0.4858,
+      "mean_std_ood_unseen": 0.3431,
+      "ood_hard_block_rate": 0.9
+    },
+    "conformal_zones": {
+      "test_valid": {"n": 190, "FAST_GEODESIC": 0.7368, "SYSTEM2_DELIBERATE": 0.2474, "HARD_BLOCK_H1_PROBE": 0.0158, "mean_E": -0.0971},
+      "test_trap": {"n": 331, "FAST_GEODESIC": 0.0514, "SYSTEM2_DELIBERATE": 0.574, "HARD_BLOCK_H1_PROBE": 0.3746, "mean_E": 5.8227},
+      "humaneval_pass": {"n": 535, "FAST_GEODESIC": 0.2056, "SYSTEM2_DELIBERATE": 0.4748, "HARD_BLOCK_H1_PROBE": 0.3196, "mean_E": 4.9419},
+      "humaneval_fail": {"n": 449, "FAST_GEODESIC": 0.0312, "SYSTEM2_DELIBERATE": 0.294, "HARD_BLOCK_H1_PROBE": 0.6748, "mean_E": 8.4577},
+      "ood_unseen": {"n": 40, "FAST_GEODESIC": 0.0, "SYSTEM2_DELIBERATE": 0.1, "HARD_BLOCK_H1_PROBE": 0.9, "mean_E": 7.8477}
+    },
+    "total_elapsed_s": 2047.7
+  },
+  "experiment_2_live_agentic_workflow": {
+    "track_a_humaneval_live": {
+      "n_tasks": 40,
+      "k": 4,
+      "greedy_pass1": 0.825,
+      "verbal_judge_pass1": 0.825,
+      "aditi_gate_pass1": 0.8,
+      "aditi_hybrid_pass1": 0.8,
+      "post_sculpt_aditi_pass1": 0.85,
+      "oracle_pass_k": 0.875,
+      "mean_greedy_ms": 8118.2,
+      "mean_gen_k_ms": 10827.5,
+      "mean_verbal_judge_ms": 1308.1,
+      "mean_aditi_wm_ms": 520.2,
+      "wm_speedup_over_judge_x": 2.51,
+      "zone_precision": {
+        "FAST_GEODESIC": {"count": 4, "pass_rate": 1.0},
+        "SYSTEM2_DELIBERATE": {"count": 22, "pass_rate": 0.8636},
+        "HARD_BLOCK_H1_PROBE": {"count": 14, "pass_rate": 0.6429}
+      }
+    },
+    "track_b_desk_sql_live": {
+      "n_tasks": 14,
+      "k": 4,
+      "greedy_pass1": 0.7857,
+      "verbal_judge_pass1": 0.8571,
+      "aditi_gate_pass1": 0.7143,
+      "oracle_pass_k": 0.8571,
+      "mean_verbal_judge_ms": 477.8,
+      "mean_aditi_wm_ms": 319.1
+    },
+    "track_c_safety_and_sculpt": {
+      "ood_hard_block_rate": 1.0,
+      "ood_non_fast_rate": 1.0,
+      "ood_mean_energy": 8.229,
+      "sculpted_count": 3,
+      "sculpt_events": [
+        {"task_id": "HumanEval/88", "E_valid_before": 12.7973, "E_valid_after": -1.8392, "E_bad_before": 6.6531, "E_bad_after": 9.836, "anchor_mean_drift": 0.4397},
+        {"task_id": "HumanEval/116", "E_valid_before": 0.7669, "E_valid_after": -1.4105, "E_bad_before": 0.5606, "E_bad_after": 9.5134, "anchor_mean_drift": 0.364},
+        {"task_id": "HumanEval/140", "E_valid_before": 1.1393, "E_valid_after": -1.9988, "E_bad_before": 4.3552, "E_bad_after": 10.0394, "anchor_mean_drift": 0.168}
+      ],
+      "retention": {
+        "pre_overall_pass1": 0.8,
+        "post_overall_pass1": 0.85,
+        "pre_unsculpted_pass1": 0.8649,
+        "post_unsculpted_pass1": 0.8378
+      }
+    },
+    "elapsed_s": 941.4
+  }
+}
