@@ -672,17 +672,25 @@ def run_setup(boot: Boot, want_vllm: bool) -> bool:
 
 
 def cache_gb(hf: str) -> float:
-    root = os.path.join(os.environ.get("HF_HOME") or os.path.expanduser("~/.cache/huggingface"), "hub",
-                        "models--" + hf.replace("/", "--"), "blobs")
+    hf_home = os.environ.get("HF_HOME") or frozen_root_env().get("HF_HOME") or os.path.expanduser("~/.cache/huggingface")
+    model_dir = os.path.join(hf_home, "hub", "models--" + hf.replace("/", "--"))
+    seen = set()
     total = 0
-    try:
-        for name in os.listdir(root):
-            try:
-                total += os.path.getsize(os.path.join(root, name))
-            except OSError:
-                pass
-    except OSError:
-        pass
+    for sub in ("blobs", "snapshots"):
+        root = os.path.join(model_dir, sub)
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _dirs, files in os.walk(root):
+            for name in files:
+                p = os.path.join(dirpath, name)
+                try:
+                    real = os.path.realpath(p)
+                    if real in seen:
+                        continue
+                    seen.add(real)
+                    total += os.path.getsize(real)
+                except OSError:
+                    pass
     return total / 2**30
 
 
