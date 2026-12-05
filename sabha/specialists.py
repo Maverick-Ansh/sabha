@@ -1060,6 +1060,8 @@ Reply with JSON: {{"verdict": "ok|fix|switch", "why": "one or two sentences", "s
             if verdict == "fix" and attempt < 2:
                 ch = self._spec_changes(cand, v.get("spec_changes") or {})
                 br["spec"].update(ch)
+                for k in [k for k, v in ch.items() if v is None]:  # null = take this field out
+                    br["spec"].pop(k, None)
                 if v.get("label_map"):
                     br["maps"]["label_map"] = {**br["maps"]["label_map"], **v["label_map"]}
                 if v.get("type_map"):

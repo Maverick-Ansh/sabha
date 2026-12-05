@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -163,15 +164,21 @@ FLORES = {"en": "eng_Latn", "hi": "hin_Deva", "bn": "ben_Beng", "ta": "tam_Taml"
           "zh": "zho_Hans", "ja": "jpn_Jpan", "ko": "kor_Hang", "ar": "arb_Arab", "tr": "tur_Latn", "nl": "nld_Latn"}
 
 
+def _lang_codes(tok) -> set:
+    known = set()
+    for attr in ("lang_code_to_id", "fairseq_lang_to_ids", "lang_token_to_id"):
+        known |= set((getattr(tok, attr, None) or {}).keys())
+    known |= {t for t in (getattr(tok, "additional_special_tokens", None) or []) if isinstance(t, str)
+              and re.fullmatch(r"(__)?[a-z]{2,3}(_[A-Za-z]{2,4})?(__)?", t)}
+    return known
+
+
 def lang_code(tok, code: str) -> str:
     """The tokenizer's own spelling of a language code: 'hi' -> 'hi_IN' (mBART-50), 'hin_Deva' (NLLB), '__hi__' or 'hi' (M2M100).
     The orchestrator writes plain ISO codes; each multilingual model family spells them its own way (seen: mBART got 'en')."""
     if not code:
         return code
-    known = set()
-    for attr in ("lang_code_to_id", "fairseq_lang_to_ids", "lang_token_to_id"):
-        known |= set((getattr(tok, attr, None) or {}).keys())
-    known |= {t for t in (getattr(tok, "additional_special_tokens", None) or []) if isinstance(t, str)}
+    known = _lang_codes(tok)
     base = code.split("_")[0].split("-")[0].strip("_").lower()
     if hasattr(tok, "get_lang_token"):  # M2M100: takes "hi" and wraps it as "__hi__" itself
         return base
@@ -198,6 +205,8 @@ def load_seq2seq(spec: dict):
         run, info = load_chat({**spec, "engine": "chat", "system": task, "template": "{input}"})
         return run, {**info, "note": "decoder-only model: run as chat"}
     tok = AutoTokenizer.from_pretrained(spec["model"])
+    if not _lang_codes(tok):  # a one-language model (BART, T5, Pegasus): language codes mean nothing to it (seen: eng_Latn
+        spec = {k: v for k, v in spec.items() if k not in ("src_lang", "tgt_lang")}  # sent to distilbart for summaries)
     if spec.get("src_lang"):
         spec = {**spec, "src_lang": lang_code(tok, spec["src_lang"])}
         try:
