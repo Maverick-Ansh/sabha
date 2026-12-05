@@ -173,25 +173,33 @@ def _lang_codes(tok) -> set:
     return known
 
 
-def lang_code(tok, code: str) -> str:
-    """The tokenizer's own spelling of a language code: 'hi' -> 'hi_IN' (mBART-50), 'hin_Deva' (NLLB), '__hi__' or 'hi' (M2M100).
-    The orchestrator writes plain ISO codes; each multilingual model family spells them its own way (seen: mBART got 'en')."""
+def _tok_id(tok, t: str):
+    """The id of a whole token, or None when the tokenizer does not have it as one token."""
+    try:
+        i = tok.convert_tokens_to_ids(t)
+    except Exception:  # noqa: BLE001
+        return None
+    return None if i is None or i == tok.unk_token_id else i
+
+
+def lang_code(tok, code: str) -> str | None:
+    """The tokenizer's own spelling of a language code: 'hi' -> 'hi_IN' (mBART-50), 'hin_Deva' (NLLB), 'hi' (M2M100).
+    None when this tokenizer has no such language token (a one-language model). The orchestrator writes plain ISO codes;
+    each multilingual family spells them its own way (seen: mBART got 'en'). The codes are probed in the vocabulary itself:
+    this transformers keeps NLLB's codes there, not in the attributes, and a guard that only read the attributes stripped
+    NLLB's target language, so it wrote Punjabi, Tamil and Sotho for Hindi."""
     if not code:
-        return code
-    known = _lang_codes(tok)
+        return None
     base = code.split("_")[0].split("-")[0].strip("_").lower()
     if hasattr(tok, "get_lang_token"):  # M2M100: takes "hi" and wraps it as "__hi__" itself
-        return base
-    if not known or code in known:
-        return code
-    for cand in (FLORES.get(base), f"__{base}__", base):
-        if cand and cand in known:
+        return base if _tok_id(tok, tok.get_lang_token(base)) is not None else None
+    for cand in (code, FLORES.get(base), f"{base}_XX"):
+        if cand and _tok_id(tok, cand) is not None:
             return cand
-    for k in sorted(known):  # en -> en_XX, hi -> hi_IN
-        kk = k.strip("_")
-        if kk.lower().startswith(base + "_") or kk.lower() == base:
+    for k in sorted(_lang_codes(tok)):  # hi -> hi_IN
+        if k.strip("_").lower().startswith(base + "_") and _tok_id(tok, k) is not None:
             return k
-    return code
+    return None
 
 
 def load_seq2seq(spec: dict):
@@ -205,10 +213,10 @@ def load_seq2seq(spec: dict):
         run, info = load_chat({**spec, "engine": "chat", "system": task, "template": "{input}"})
         return run, {**info, "note": "decoder-only model: run as chat"}
     tok = AutoTokenizer.from_pretrained(spec["model"])
-    if not _lang_codes(tok):  # a one-language model (BART, T5, Pegasus): language codes mean nothing to it (seen: eng_Latn
-        spec = {k: v for k, v in spec.items() if k not in ("src_lang", "tgt_lang")}  # sent to distilbart for summaries)
+    # each code the tokenizer does not have as a token is dropped: a one-language model (BART, T5, Pegasus) ignores
+    # them (seen: eng_Latn sent to distilbart for summaries)
+    spec = {**spec, "src_lang": lang_code(tok, spec.get("src_lang")), "tgt_lang": lang_code(tok, spec.get("tgt_lang"))}
     if spec.get("src_lang"):
-        spec = {**spec, "src_lang": lang_code(tok, spec["src_lang"])}
         try:
             tok = AutoTokenizer.from_pretrained(spec["model"], src_lang=spec["src_lang"])
         except (TypeError, ValueError, KeyError):
@@ -218,8 +226,6 @@ def load_seq2seq(spec: dict):
                 tok.src_lang = spec["src_lang"]
             except (KeyError, ValueError):
                 pass
-    if spec.get("tgt_lang"):
-        spec = {**spec, "tgt_lang": lang_code(tok, spec["tgt_lang"])}
     model = AutoModelForSeq2SeqLM.from_pretrained(spec["model"])
     model = model.to(dtype=_dtype(spec, _params(model)), device=_device()).eval()
     gen = {"max_new_tokens": int(spec.get("max_new_tokens") or 256), "num_beams": 4}
