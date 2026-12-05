@@ -104,7 +104,9 @@ export function createTopbar({ onMode, onCrew, onPalette }) {
     clock.title = `Cloud session: ${fmtDur(limit - left)} used of ${fmtDur(limit)}`;
   }
 
-  function renderGpus(tel) {
+  let lastTel = null, fleetInfo = null;
+  function renderGpus(tel = lastTel) {
+    lastTel = tel;
     clear(gpus);
     const list = (tel && tel.gpus) || [];
     for (const g of list.slice(0, 4)) {
@@ -115,7 +117,18 @@ export function createTopbar({ onMode, onCrew, onPalette }) {
         h('span.gpu-util', null, `${util}%`),
         h('span.gpu-mem', null, h('span', { style: { width: Math.round(memFrac * 100) + '%' } }))));
     }
-    if (!list.length && tel) gpus.appendChild(h('div.gpu-chip.none', { title: 'No GPU reported by the box' }, h('span.gpu-name', null, 'cpu'), h('span.gpu-util', null, `${Math.round(tel.cpu_pct || 0)}%`)));
+    if (fleetInfo && fleetInfo.gpus_remote > 0) {
+      const busy = fleetInfo.total_inflight > 0;
+      gpus.appendChild(h('div', {
+        class: 'gpu-chip' + (busy ? ' busy' : ''),
+        title: `Team fleet: ${fleetInfo.gpus_total} GPUs across ${fleetInfo.boxes_up} boxes (${fleetInfo.total_inflight}/${fleetInfo.total_conc} slots active)`,
+      }, h('span.gpu-name', null, `+${fleetInfo.gpus_remote} fleet`), h('span.gpu-util', null, `${fleetInfo.total_inflight}/${fleetInfo.total_conc}`)));
+    } else if (!list.length && tel) {
+      gpus.appendChild(h('div.gpu-chip.none', { title: 'No local GPU (coordinator or CPU box)' }, h('span.gpu-name', null, 'cpu'), h('span.gpu-util', null, `${Math.round(tel.cpu_pct || 0)}%`)));
+    }
+  }
+  async function refreshFleet() {
+    try { fleetInfo = await get('/api/fleet/status'); renderGpus(); } catch { /* older hub or unauth */ }
   }
 
   function renderMute() {
@@ -132,10 +145,12 @@ export function createTopbar({ onMode, onCrew, onPalette }) {
   }
 
   subscribe('telemetry', (tel) => { renderGpus(tel); renderClock(); });
-  subscribe('reset', (st) => { demo.hidden = !(st.app && st.app.demo); renderClock(); });
+  subscribe('box', () => refreshFleet());
+  subscribe('reset', (st) => { demo.hidden = !(st.app && st.app.demo); renderClock(); refreshFleet(); });
   subscribe('conn', renderConn);
   subscribe('mute', renderMute);
   setInterval(renderClock, 15000);
+  setInterval(() => { if (!document.hidden) refreshFleet(); }, 15000);
   addEventListener('resize', () => setMode(getState().ui.mode));
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => setMode(getState().ui.mode));
   renderMute(); renderConn(getState().conn); renderClock();

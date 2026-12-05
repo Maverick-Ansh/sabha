@@ -169,12 +169,21 @@ export function createDesk() {
 
   // ---------- jobs
   const right = h('div.dk-right');
+  const compSlot = h('div.dk-comp-slot');
+  const jobsHead = h('div.dk-sec-h.dk-jobs-h', null, h('h2', null, 'Jobs'));
+  const jobsSlot = h('div.dk-jobs');
+  let draftGoal = '', draftHours = 1, draftWorkers = 3, lastReadyKey = '';
+  let draftNote = '', lastJobSig = '';
 
   function composer() {
     const ready = (data && data.drive.files || []).filter((f) => f.status === 'ready');
     const picked = new Set(ready.map((f) => f.name));
-    let hours = 1, workers = 3;
-    const goal = h('textarea.textarea.dk-goal', { rows: 3, placeholder: 'What should the agents get out of these files?  e.g. "Find where we lose money or break the expense policy, and what to fix first."  Leave it empty and they decide what matters.' });
+    const goal = h('textarea.textarea.dk-goal', {
+      rows: 3,
+      placeholder: 'What should the agents get out of these files?  e.g. "Find where we lose money or break the expense policy, and what to fix first."  Leave it empty and they decide what matters.',
+      oninput: () => { draftGoal = goal.value; },
+    });
+    goal.value = draftGoal;
     const chips = h('div.dk-chips', null, ready.map((f) => {
       const b = h('button.dk-chip', { 'aria-pressed': 'true', title: f.name, onclick: () => {
         if (picked.has(f.name)) picked.delete(f.name); else picked.add(f.name);
@@ -193,7 +202,8 @@ export function createDesk() {
       if (!picked.size) { toast('Pick at least one file', { tone: 'sun' }); return; }
       start.disabled = true;
       try {
-        const j = await post('/api/desk/jobs', { goal: goal.value.trim(), files: [...picked], hours, workers });
+        const j = await post('/api/desk/jobs', { goal: goal.value.trim(), files: [...picked], hours: draftHours, workers: draftWorkers });
+        draftGoal = '';
         toast('The desk is at work', { tone: 'mint', sub: j.title });
         openJob(j.id);
       } catch (e) { toast('Could not start', { tone: 'coral', sub: e.message }); }
@@ -205,8 +215,8 @@ export function createDesk() {
       goal,
       ready.length ? h('div.dk-field', null, h('label', null, 'Files'), chips) : null,
       h('div.dk-field.row', null,
-        h('div', null, h('label', null, 'How long'), seg(LENGTHS, hours, (v) => { hours = v; })),
-        h('div', null, h('label', null, 'Agents'), seg([[1, '1'], [2, '2'], [3, '3'], [4, '4']], workers, (v) => { workers = v; }))),
+        h('div', null, h('label', null, 'How long'), seg(LENGTHS, draftHours, (v) => { draftHours = v; })),
+        h('div', null, h('label', null, 'Agents'), seg([[1, '1'], [2, '2'], [3, '3'], [4, '4']], draftWorkers, (v) => { draftWorkers = v; }))),
       h('div.dk-new-foot', null, h('span.dk-hint', null, 'They plan tasks, run SQL and Python, build files under out/, and the hub re-checks every number.'), start));
   }
 
@@ -226,30 +236,45 @@ export function createDesk() {
   function paintRight() {
     if (openId) { paintJob(); return; }
     const jobs = (data && data.jobs) || [];
-    replace(right, composer(), jobs.length ? h('div.dk-sec-h.dk-jobs-h', null, h('h2', null, 'Jobs')) : null, h('div.dk-jobs', null, jobs.map(jobCard)));
+    const readyKey = ((data && data.drive && data.drive.files) || []).filter((f) => f.status === 'ready').map((f) => f.name).join('|');
+    if (right.firstChild !== compSlot) replace(right, compSlot, jobsHead, jobsSlot);
+    if (!compSlot.firstChild || (readyKey !== lastReadyKey && !compSlot.contains(document.activeElement))) {
+      lastReadyKey = readyKey;
+      replace(compSlot, composer());
+    }
+    jobsHead.hidden = !jobs.length;
+    replace(jobsSlot, jobs.map(jobCard));
   }
 
   // ---------- one job
   const jobEl = h('div.dk-jobview');
 
-  function paintJob() {
+  function paintJob(force = false) {
     if (!detail || detail.job.id !== openId) { replace(right, h('div.dk-empty', null, 'Loading…')); return; }
+    const sig = JSON.stringify([pane, filter, detail.job.status, detail.job.phase, detail.job.wave, detail.job.next, detail.job.error,
+      detail.job.stats, (detail.report || '').length, (detail.findings || []).length, (detail.tasks || []).length, (detail.artifacts || []).length]);
+    const activeInNote = jobEl.contains(document.activeElement) && document.activeElement && document.activeElement.classList.contains('dk-note');
+    if (!force && sig === lastJobSig && right.firstChild === jobEl) return;
+    if (!force && activeInNote) return;  // never wipe what the owner is actively typing
+    lastJobSig = sig;
     const j = detail.job, s = j.stats || {};
     const live = j.status === 'running' || j.status === 'finishing';
     const left = live && j.ends_at ? Math.max(0, j.ends_at - serverNow()) : 0;
     const note = h('input.input.dk-note', { placeholder: live ? 'Tell the agents something, or ask a question: it becomes their next task' : 'Ask a follow-up: the job resumes for 30 minutes to answer it',
+      oninput: () => { draftNote = note.value; },
       onkeydown: async (e) => {
         if (e.key !== 'Enter' || !note.value.trim()) return;
-        const text = note.value.trim(); note.value = '';
+        const text = note.value.trim(); note.value = ''; draftNote = '';
         try { await post(`/api/desk/jobs/${enc(j.id)}/note`, { text }); toast('Sent to the desk', { tone: 'mint' }); load(); } catch (er) { toast('Not sent', { tone: 'coral', sub: er.message }); }
       } });
+    note.value = draftNote;
     const actions = live ? [
       j.status === 'running' ? h('button.btn.sm', { onclick: () => stop('finish'), title: 'Start no new tasks; let running ones finish, then write the final report' }, icon('check', 13), 'Finish') : null,
       h('button.btn.sm.danger', { onclick: () => stop('now') }, icon('stop', 12), 'Stop now'),
     ] : [h('button.btn.sm', { onclick: async () => { try { await post(`/api/desk/jobs/${enc(j.id)}/resume`, { hours: 1 }); load(); } catch (e) { toast('Could not resume', { tone: 'coral', sub: e.message }); } } }, icon('play', 12), 'Work 1 h more')];
     const mean = detail.rewards && detail.rewards.mean != null ? Math.round(detail.rewards.mean * 100) : null;
     const tabs = [['report', 'Report'], ['findings', `Findings ${s.findings || 0}`], ['tasks', `Tasks ${s.tasks || 0}`], ['files', `Files ${s.artifacts || 0}`]];
-    const seg = h('div.seg.dk-tabs', null, tabs.map(([k, label]) => h('button', { 'aria-pressed': String(k === pane), onclick: () => { pane = k; paintJob(); } }, label)));
+    const seg = h('div.seg.dk-tabs', null, tabs.map(([k, label]) => h('button', { 'aria-pressed': String(k === pane), onclick: () => { pane = k; paintJob(true); } }, label)));
     const body = h('div.dk-pane');
     if (pane === 'report') paintReport(body);
     else if (pane === 'findings') paintFindings(body);
@@ -404,7 +429,7 @@ export function createDesk() {
 
   // ---------- data
   function openJob(id) {
-    openId = id; detail = null; pane = 'report'; filter = 'all';
+    openId = id; detail = null; pane = 'report'; filter = 'all'; lastJobSig = ''; draftNote = '';
     const want = id ? `#/desk/${id}` : '#/desk';
     if (location.hash !== want) history.replaceState(null, '', want);
     paintRight();

@@ -73,37 +73,38 @@ export function createNirmana() {
     } catch (e) { toast('Could not link the box', { sub: e.message, tone: 'coral', timeout: 9000 }); }
     linkBtn.disabled = false; setText(linkBtn, 'Link this box');
   }
-  function joinCell(kind) {
+  let cellKind = 'kaggle', cellStyle = 'short', cellLabel = '', inviteData = null;
+  async function showCell(kind = cellKind, style = cellStyle) {
+    cellKind = kind; cellStyle = style;
     const me = (location.origin || '').replace(/\/$/, '');
-    const tokn = getToken() || '';
-    const dir = kind === 'colab' ? '/content' : '/kaggle/working';
-    const where = kind === 'colab' ? 'Colab (Runtime > A100 or T4 GPU)' : 'Kaggle (GPU T4 x2, Internet on)';
-    return [
-      `# Sabha: a new box that joins ${me.replace(/^https?:\/\//, '')} by itself. Paste into a ${where} code cell and run.`,
-      'import importlib, os, subprocess, sys',
-      `os.environ["SABHA_TOKEN"] = "${tokn}"`,
-      `os.environ["SABHA_JOIN"] = "${me}/#token=${tokn}"`,
-      'os.environ["SABHA_COLAB_SECRETS"] = "0"',
-      `APP = "${dir}/sabha"`,
-      'if os.path.isdir(APP + "/.git"):',
-      '    subprocess.run(["git", "-C", APP, "pull", "-q", "--ff-only"])',
-      'else:',
-      '    subprocess.run(["git", "clone", "-q", "--depth", "1", "https://github.com/Maverick-Ansh/sabha.git", APP])',
-      'sys.path.insert(0, APP)',
-      'import sabha.box as box',
-      'box = importlib.reload(box)',
-      'box.up()', ''].join('\n');
-  }
-  function showCell(kind) {
-    const code = joinCell(kind);
+    try {
+      const qs = new URLSearchParams({ origin: me, kind, ...(cellLabel ? { label: cellLabel } : {}) });
+      inviteData = await get('/api/boxes/invite?' + qs.toString());
+    } catch (e) {
+      toast('Could not build join cell', { sub: e.message, tone: 'coral' });
+      return;
+    }
+    const code = style === 'short' ? inviteData.one_liner : inviteData.cell;
+    const labelIn = h('input.input.sm', {
+      placeholder: 'Optional teammate box label (e.g. Rohan-T4x2)',
+      value: cellLabel,
+      onchange: () => { cellLabel = labelIn.value.trim(); showCell(cellKind, cellStyle); },
+    });
     fill(cellEl,
       h('div.nm-cell-top', null,
-        h('div.seg', null, ['kaggle', 'colab'].map((k) => h('button', { 'aria-pressed': String(k === kind), onclick: () => showCell(k) }, k === 'kaggle' ? 'Kaggle' : 'Colab'))),
+        h('div.seg', null, ['kaggle', 'colab'].map((k) => h('button', { 'aria-pressed': String(k === kind), onclick: () => showCell(k, style) }, k === 'kaggle' ? 'Kaggle' : 'Colab'))),
+        h('div.seg', null, [['short', '3-line (fast)'], ['full', 'Full cell']].map(([s, t]) => h('button', { 'aria-pressed': String(s === style), onclick: () => showCell(kind, s) }, t))),
         h('button.btn.brand.sm', { onclick: async () => {
-          try { await navigator.clipboard.writeText(code); toast('Cell copied', { sub: 'Paste it in the new box and run it. It shows up here by itself in a minute or two.', tone: 'mint' }); }
+          try { await navigator.clipboard.writeText(code); toast('Worker cell copied', { sub: 'Paste into any Kaggle/Colab notebook and run. Uses a scoped join key (no admin access).', tone: 'mint' }); }
           catch { toast('Select the text and copy it', { tone: 'sun' }); }
-        } }, icon('layers', 14), 'Copy cell')),
-      h('p.micro', null, "The new box uses this box's key and reports to it: no link to paste back. If its link changes later, it reports the new one. Keep its cell running."),
+        } }, icon('layers', 14), 'Copy cell'),
+        h('button.btn.ghost.sm', { title: 'Revoke old join cells and issue a fresh scoped join key', onclick: async () => {
+          if (!confirm('Rotate the worker join key? Existing boxes stay linked; old pasted cells will stop working.')) return;
+          try { await post('/api/boxes/invite/rotate?origin=' + encodeURIComponent(me)); toast('Join key rotated', { tone: 'mint' }); showCell(kind, style); }
+          catch (e) { toast('Could not rotate', { sub: e.message, tone: 'coral' }); }
+        } }, 'Rotate key')),
+      labelIn,
+      h('p.micro', null, `Scoped worker token (branch: ${inviteData.branch}): teammate GPUs join in slim worker mode (~faster boot, skips Node/dsh) without ever seeing your master token.`),
       h('pre.mono.nm-cellcode', null, code));
     cellEl.hidden = false;
   }
@@ -206,6 +207,10 @@ export function createNirmana() {
           h('span.nm-v-name', null, b.label || `Box ${bi + 2}${gpuTxt ? ' · ' + gpuTxt : ''}`),
           h('span.nm-rstate', null, h('span.nm-dot'), state),
           h('span.nm-v-chip.mono', null, b.ok ? `${total.toFixed(0)} GB` : b.error || 'unreachable'),
+          b.id ? h('button.btn.ghost.sm', { title: 'git pull latest code on this remote box and restart its hub', onclick: async () => {
+            try { const r = await post(`/api/boxes/${b.id}/update`, { hub: true }); toast(`Updated ${b.label || b.host}`, { sub: `${r.before || ''} -> ${r.after || ''}`, tone: 'mint' }); }
+            catch (e) { toast('Update failed', { sub: e.message, tone: 'coral' }); }
+          } }, 'Update') : null,
           b.id ? h('button.btn.sm', { title: 'Unlink this box and remove its models here (the box keeps running)', onclick: async () => {
             if (!confirm(`Unlink ${b.label || b.host}? Its models are removed here; the box itself keeps running.`)) return;
             try { await del('/api/boxes/' + b.id); refresh(); } catch (e) { toast('Not removed', { sub: e.message, tone: 'coral' }); }
