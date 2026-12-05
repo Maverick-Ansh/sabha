@@ -172,11 +172,11 @@ def lang_code(tok, code: str) -> str:
     for attr in ("lang_code_to_id", "fairseq_lang_to_ids", "lang_token_to_id"):
         known |= set((getattr(tok, attr, None) or {}).keys())
     known |= {t for t in (getattr(tok, "additional_special_tokens", None) or []) if isinstance(t, str)}
-    if not known or code in known:
-        return code
     base = code.split("_")[0].split("-")[0].strip("_").lower()
     if hasattr(tok, "get_lang_token"):  # M2M100: takes "hi" and wraps it as "__hi__" itself
         return base
+    if not known or code in known:
+        return code
     for cand in (FLORES.get(base), f"__{base}__", base):
         if cand and cand in known:
             return cand
