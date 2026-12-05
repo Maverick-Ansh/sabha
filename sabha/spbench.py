@@ -411,6 +411,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default="")
     ap.add_argument("--no-generalist", action="store_true")
     ap.add_argument("--examples", type=int, default=5, help="worked examples with correct answers given to BOTH sides (0 = none)")
+    ap.add_argument("--generalist-only", action="store_true",
+                    help="score only the served model (--brain/--model) on the same inputs, examples and graders: no hiring")
     a = ap.parse_args(argv)
     home = Path(a.home)
     out = Path(a.out) if a.out else home / "bench" / time.strftime("%Y%m%d_%H%M%S")
@@ -431,6 +433,18 @@ def main(argv: list[str] | None = None) -> int:
             test_ids = {x["id"] for x in items}
             examples = [x for x in t["load"](a.examples + 8, home / "bench_data" / t["id"]) if x["id"] not in test_ids][:a.examples]
             SEED[0] = 7
+        if a.generalist_only:
+            ge = run_generalist(t, items, brain, examples)
+            ge_score = t["grade"](ge["preds"], items) if ge.get("can") else None
+            print(f"  {a.model} -> {ge_score} ({ge.get('per_item_s')} s/input)", flush=True)
+            results.append({"task": t["id"], "title": t["title"], "n": len(items), "model": a.model, "examples": len(examples),
+                            "generalist": {k: v for k, v in ge.items() if k not in ("preds", "raws")}, "generalist_score": ge_score})
+            if ge.get("can"):
+                with open(out / f"{t['id']}.generalist.jsonl", "w", encoding="utf-8") as f:
+                    for x, p_, r in zip(items, ge["preds"], ge["raws"]):
+                        f.write(json.dumps({"id": x["id"], "answer": p_, "raw": r}, ensure_ascii=False, default=str) + "\n")
+            write_results(out, results)
+            continue
         task = {"id": f"{t['id']}_{time.strftime('%m%d_%H%M%S')}", "title": t["title"], "brief": t["brief"], "modality": t["modality"],
                 "output": dict(t["output"]), "items": items, "examples": examples}
         job = Job(task, home, a.brain, a.model, bay_gpu=a.gpu,
