@@ -232,8 +232,12 @@ def load_chat(spec: dict):
         with torch.no_grad():
             outs = model.generate(**enc, max_new_tokens=max_new, do_sample=False, pad_token_id=tok.pad_token_id)
         new = outs[:, enc["input_ids"].shape[1]:]
+        if new.shape[1] >= max_new:  # rows still going at the cap were cut off (no end token, no padding after it)
+            info["truncated"] += int((new[:, -1] != tok.pad_token_id).sum().item())
         return [t.strip() for t in tok.batch_decode(new, skip_special_tokens=True)]
-    return run, {"params": _params(model), "chat_template": has_tpl, "quant": "4bit" if q is not None else "fp16"}
+    info = {"params": _params(model), "chat_template": has_tpl, "quant": "4bit" if q is not None else "fp16",
+            "max_new_tokens": max_new, "truncated": 0}
+    return run, info
 
 
 def load_asr(spec: dict):

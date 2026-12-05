@@ -965,7 +965,7 @@ MUST COME BACK: {contract_text(self.task['output'])}
 MODEL: {cand['hf']} (engine {cand['engine']}); what the box knows about it: {json.dumps(info, ensure_ascii=False, default=str)[:600]}
 SPEC: {json.dumps(br['spec'], ensure_ascii=False)}
 MAPS: {json.dumps(br['maps'], ensure_ascii=False)}
-RESULT: {len(rows)} inputs, {summ.get('errors')} errors{(' (first: ' + str(summ.get('first_error'))[:200] + ')') if summ.get('first_error') else ''}, {empty} answers could not be mapped to what must come back.
+RESULT: {len(rows)} inputs, {summ.get('errors')} errors{(' (first: ' + str(summ.get('first_error'))[:200] + ')') if summ.get('first_error') else ''}, {empty} answers could not be mapped to what must come back.{(' ' + str(summ['info']['truncated']) + ' answers were CUT OFF at max_new_tokens=' + str(summ['info'].get('max_new_tokens')) + ': raise it (a "fix"), do not switch for that.') if (summ.get('info') or {}).get('truncated') else ''}
 
 {show}
 {('ON THE ' + str(ex['n']) + ' EXAMPLES WITH KNOWN ANSWERS: ' + ex['score_text'] + chr(10) + ex['detail'] + chr(10) + 'Trust this more than your own reading of the answers above: it is checked against the correct answers.' + chr(10)) if ex else ''}
