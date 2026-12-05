@@ -1045,10 +1045,14 @@ Reply with JSON: {{"verdict": "ok|fix|switch", "why": "one or two sentences", "s
             if verdict not in ("ok", "fix", "switch"):
                 verdict = "ok"
             cut = int((summ.get("info") or {}).get("truncated") or 0)
-            if cut and verdict in ("switch", "ok") and attempt < 2:  # cut-off answers are a length cap, not a bad model (the 9B
+            # once per candidate: if the answers still run to the cap after one raise, the model is looping, not cut short
+            # (seen: tiny_starcoder, a base model, rambled to 512, then 1024, then 2048)
+            raised = any(a.get("hf") == cand["hf"] and a.get("forced_raise") for a in self.state["attempts"][:-1])
+            if cut and verdict in ("switch", "ok") and attempt < 2 and not raised:
+                rec["forced_raise"] = True  # cut-off answers are a length cap, not a bad model (the 9B
                 cap = int((summ.get("info") or {}).get("max_new_tokens") or br["spec"].get("max_new_tokens") or 512)  # switched for it anyway)
                 v = {**v, "verdict": "fix", "spec_changes": {**(v.get("spec_changes") or {}), "max_new_tokens": min(4096, cap * 2)},
-                     "why": f"{cut} of {len(rows)} answers were cut off at {cap} tokens: raising the cap to {min(4096, cap * 2)} "
+                     "why": f"{cut} of {len(rows) + len(ex_rows)} answers were cut off at {cap} tokens: raising the cap to {min(4096, cap * 2)} "
                             f"before judging the model. (Review said: {str(v.get('why', ''))[:160]})"}
                 verdict = "fix"
             rec["verdict"], rec["why"] = verdict, v.get("why", "")
