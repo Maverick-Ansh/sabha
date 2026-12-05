@@ -193,13 +193,16 @@ def lang_code(tok, code: str) -> str | None:
     base = code.split("_")[0].split("-")[0].strip("_").lower()
     if hasattr(tok, "get_lang_token"):  # M2M100: takes "hi" and wraps it as "__hi__" itself
         return base if _tok_id(tok, tok.get_lang_token(base)) is not None else None
-    for cand in (code, FLORES.get(base), f"{base}_XX"):
+    bare = re.fullmatch(r"[a-z]{2,3}", code) is not None  # "hi" is also an ordinary word piece in NLLB's vocabulary:
+    cands = ([] if bare else [code]) + [FLORES.get(base), f"{base}_XX"]  # a bare code tries the language-token spellings first
+    for cand in cands:
         if cand and _tok_id(tok, cand) is not None:
             return cand
-    for k in sorted(_lang_codes(tok)):  # hi -> hi_IN
+    known = _lang_codes(tok)
+    for k in sorted(known):  # hi -> hi_IN
         if k.strip("_").lower().startswith(base + "_") and _tok_id(tok, k) is not None:
             return k
-    return None
+    return code if code in known else None
 
 
 def load_seq2seq(spec: dict):
