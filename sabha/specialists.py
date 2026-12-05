@@ -378,7 +378,9 @@ def to_text(raw) -> str:
 
 
 def _grams(s: str, n: int = 3) -> dict:
-    s = " ".join(str(s or "").split())
+    # case and punctuation are style, not content: LibriSpeech answers are ALL CAPS, Whisper writes "In fact, he is",
+    # and a case-sensitive match scored Whisper 0% so the bake-off hired a far worse model
+    s = " ".join(re.sub(r"[^\w\s]", " ", str(s or "").lower()).split())
     out: dict = {}
     for i in range(max(0, len(s) - n + 1)):
         out[s[i:i + n]] = out.get(s[i:i + n], 0) + 1
