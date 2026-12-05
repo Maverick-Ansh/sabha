@@ -583,6 +583,13 @@ def public(e: dict) -> dict:
 # ---------------------------------------------------------------- cloud copy
 
 
+def _hf_symbols():
+    """Import huggingface_hub lazily under a single lock (huggingface_hub 1.x __getattr__ is not thread-safe)."""
+    with _HF_IMPORT_LOCK:
+        from huggingface_hub import CommitOperationAdd, HfApi, hf_hub_download
+        return HfApi, CommitOperationAdd, hf_hub_download
+
+
 class HFSync:
     """Mirror drive files to a private Hugging Face dataset. All calls run in background threads."""
 
@@ -609,10 +616,8 @@ class HFSync:
         if not self.token():
             return None
         if self._api is None:
-            with _HF_IMPORT_LOCK:
-                if self._api is None:
-                    from huggingface_hub import HfApi
-                    self._api = HfApi(token=self.token())
+            HfApi, _, _ = _hf_symbols()
+            self._api = HfApi(token=self.token())
         return self._api
 
     def status(self) -> dict:
@@ -674,7 +679,7 @@ class HFSync:
             self._run(self.mirror, items, message)
 
     def mirror(self, items: dict, message: str) -> int:
-        from huggingface_hub import CommitOperationAdd
+        _, CommitOperationAdd, _ = _hf_symbols()
         with self.lock:
             if not self.state["linked"]:
                 self.link()
@@ -717,7 +722,7 @@ class HFSync:
 
     def pull(self) -> dict:
         """Download every cloud file this box lacks (a new box, or files dropped on the HF website)."""
-        from huggingface_hub import hf_hub_download
+        _, _, hf_hub_download = _hf_symbols()
         with self.lock:
             if not self.state["linked"]:
                 self.link()
