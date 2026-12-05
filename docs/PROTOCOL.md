@@ -877,3 +877,18 @@ Boot modes (`SABHA_MODE` / CLI flags):
 - `worker` (`--worker`, auto-enabled when `SABHA_JOIN` is set): slim GPU-only node; `scripts/box_setup.sh --worker` skips Node 24, `dsh`, and Drive/Desk packages; serves `/api/relay` + remote orchestration and auto-announces to the team hub.
 - `coordinator` (`--coordinator`, `SABHA_MODELS=0`): headless control plane needing zero local GPUs; auto-seeds the default 4-agent crew once the first worker box joins.
 - Minimal 3-line bootstrap (`scripts/join.py`) and optional Kaggle Dataset fast-boot cache (`scripts/build_cache.sh`, `/kaggle/input/sabha-cache` or `SABHA_CACHE_DIR`).
+
+## 29. Epistemic World Model — ADITI Core v1.0 / Shrishti (`sabha/worldmodel/`)
+
+First-class scalar energy-based world model ingrained into Sabha: 3-band residual stream tap (`~40% / ~60% / ~78%` layers of a frozen Host LLM) -> SimNorm Logit-Space Causal JEPA Predictor -> 3-member Spectral-Normalized Energy Ensemble -> Zero-Shot OOD Epistemic Manifold Barrier (PCA-Mahalanobis + DAE) -> Conformal 3-Zone Safety Router (`FAST_GEODESIC`, `SYSTEM2_DELIBERATE`, `HARD_BLOCK_H1_PROBE`) + Titans-style Online Blindspot Sculpting with Functional Anchor Distillation.
+
+| Method & path | Auth | Returns / Behavior |
+|---|---|---|
+| `GET /api/worldmodel` | master or `agent_token` | `{loaded, bundle_path, device, host_model, bands, thresholds, sculpt_events, benchmark_card, available_bundles, recent}` |
+| `POST /api/worldmodel/load` | master token | `{path?, device?, host_model?, attach_tap?}` — loads `aditi_v1_prod_bundle.pt` + 3-band host tap onto the requested or freest GPU without blocking the event loop. |
+| `POST /api/worldmodel/unload` | master token | Unloads world model & host tap and frees VRAM. |
+| `POST /api/worldmodel/deliberate` | master or `agent_token` | `{goal, state?, candidates:[...], labels?}` -> ranks candidates by `E_prod = E_mean + beta * E_epistemic_std` and returns conformal `routing_zone`, `allowed_horizon` (`12`/`3`/`1`), `selected_idx`, per-candidate energy telemetry, and `latency_ms`. |
+| `POST /api/worldmodel/sculpt` | master token | `{goal, state?, valid_action, bad_action, steps?, lr?, save?}` — Titans-style online fast-weight blindspot sculpting with L2 parameter anchor + Functional Anchor Distillation (`anchor_mean_drift`). |
+| `POST /api/worldmodel/workflow` | master or `agent_token` | `{goal, state?, k=4, role="deep", task_type="code"\|"sql"\|"plan", temperature=0.7}` — samples `k` candidates in parallel via Sabha's `/api/fleet/v1` router (e.g. `Qwen3.5-9B` on GPU 0) and gates/ranks them via the loaded world model (e.g. GPU 1). |
+
+Training & zero-leak evaluation CLI: `python -m sabha.worldmodel.train --out <data>/worldmodel --device cuda:1`. Events: `worldmodel.loaded`, `worldmodel.unloaded`, `worldmodel.decision`, `worldmodel.sculpted`.
