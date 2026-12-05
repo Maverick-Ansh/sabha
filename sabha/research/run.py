@@ -695,13 +695,24 @@ class Daemon:
                 A.render_digest(m, tid)
             self.status()
             self.sync("mission start")
+            spawned_workers = self.slots
             threads = [threading.Thread(target=self.housekeeping, daemon=True),
                        threading.Thread(target=self.maintenance, daemon=True)]
-            threads += [threading.Thread(target=self.worker, args=(k,), daemon=True) for k in range(self.slots)]
+            threads += [threading.Thread(target=self.worker, args=(k,), daemon=True) for k in range(spawned_workers)]
             for th in threads:
                 th.start()
+            last_scale = time.time()
             while not self.stop and time.time() < self.until - self.M["end"]:
                 time.sleep(20)
+                if time.time() - last_scale >= 60:
+                    last_scale = time.time()
+                    want = min(max(llm.pool_capacity() // 3, self.slots), 24)
+                    while spawned_workers < want:
+                        th = threading.Thread(target=self.worker, args=(spawned_workers,), daemon=True)
+                        th.start()
+                        threads.append(th)
+                        print(f"[run] fleet grew: spawned paper worker w{spawned_workers} (slots now {spawned_workers + 1})", flush=True)
+                        spawned_workers += 1
             if self.final_thread is not None and self.final_thread.is_alive():
                 self.final_thread.join(timeout=1500)  # the answer is the point of the run: let it finish
             self.stop = True

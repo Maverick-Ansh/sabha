@@ -529,6 +529,30 @@ def evict(repo: str) -> float:
     return size
 
 
+def _pick_bay_gpu() -> str:
+    """Pick the GPU with the most free VRAM (instead of blindly hardcoding GPU 1, which may host vLLM reader)."""
+    env_gpu = os.environ.get("SABHA_BAY_GPU")
+    if env_gpu is not None and env_gpu != "":
+        return env_gpu
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=index,memory.free", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10,
+        ).stdout
+        best = None
+        for ln in out.splitlines():
+            parts = [x.strip() for x in ln.split(",")]
+            if len(parts) >= 2 and parts[0].isdigit():
+                idx, free_mb = parts[0], float(parts[1])
+                if best is None or free_mb > best[0]:
+                    best = (free_mb, idx)
+        if best is not None:
+            return best[1]
+    except Exception:  # noqa: BLE001
+        pass
+    return "1"
+
+
 class Job:
     def __init__(self, task: dict, home: Path, brain_url: str, brain_model: str = "deep", bay_gpu: str | None = None,
                  on_step=None, max_candidates: int = 3, trial_n: int = 3, run_timeout_s: int = 3600, brain_key: str = "sabha"):
@@ -538,7 +562,7 @@ class Job:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.brain = Brain(brain_url, brain_model, self.dir / "exchanges.jsonl", api_key=brain_key or "sabha")
         self.hf = HFHub()
-        self.bay_gpu = bay_gpu if bay_gpu is not None else os.environ.get("SABHA_BAY_GPU", "1")
+        self.bay_gpu = bay_gpu if bay_gpu is not None else _pick_bay_gpu()
         self.on_step = on_step
         self.max_candidates, self.trial_n, self.run_timeout_s = max_candidates, trial_n, run_timeout_s
         self.tried: list[dict] = []  # candidates turned down after they ran (the bake-off picks among them)

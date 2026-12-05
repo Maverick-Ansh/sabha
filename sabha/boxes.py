@@ -377,6 +377,28 @@ class Boxes:
         self._save()
         return {k: b.get(k) for k in ("id", "label", "base", "status", "also", "models")}
 
+    async def proxy(self, bid: str, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+        """Forward a Nirmana/update action from the hub to a linked box using its stored token."""
+        b = self.boxes.get(bid)
+        if b is None:
+            raise ApiError(404, "no such box")
+        hdr = {"Authorization": f"Bearer {b.get('token') or self.hub.cfg.token}", "Content-Type": "application/json"}
+        try:
+            async with self.hub.http.request(
+                method, b["base"] + path, json=body if body is not None else None,
+                headers=hdr, timeout=aiohttp.ClientTimeout(total=30),
+            ) as r:
+                try:
+                    data = await r.json()
+                except Exception:
+                    data = {"error": (await r.text())[:300]}
+                status = r.status
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            raise ApiError(502, f"box {b['label']} unreachable: {type(e).__name__}") from None
+        if 200 <= status < 300:
+            asyncio.ensure_future(self._poll(b))
+        return status, data
+
     def set_upstream(self, link: str) -> dict:
         base, tok = split_link(link)
         self.upstream = {"base": base, "token": tok or self.hub.cfg.token}
@@ -536,3 +558,32 @@ def add_routes(r, hub_of, body_of) -> None:
     async def configure(request):
         return web.json_response(await hub_of(request).boxes.configure(request.match_info["id"], await body_of(request)))
     r.add_patch("/api/boxes/{id}", configure)
+
+    async def remote_load(request):
+        st, d = await hub_of(request).boxes.proxy(request.match_info["id"], "POST", "/api/nirmana/load", await body_of(request))
+        return web.json_response(d, status=st)
+
+    async def remote_ctx(request):
+        role = request.match_info["role"]
+        st, d = await hub_of(request).boxes.proxy(request.match_info["id"], "POST", f"/api/nirmana/models/{role}/ctx", await body_of(request))
+        return web.json_response(d, status=st)
+
+    async def remote_remove_model(request):
+        role = request.match_info["role"]
+        st, d = await hub_of(request).boxes.proxy(request.match_info["id"], "DELETE", f"/api/nirmana/models/{role}")
+        return web.json_response(d, status=st)
+
+    async def remote_log(request):
+        role = request.match_info["role"]
+        st, d = await hub_of(request).boxes.proxy(request.match_info["id"], "GET", f"/api/nirmana/models/{role}/log")
+        return web.json_response(d, status=st)
+
+    async def remote_update(request):
+        st, d = await hub_of(request).boxes.proxy(request.match_info["id"], "POST", "/api/box/update", await body_of(request))
+        return web.json_response(d, status=st)
+
+    r.add_post("/api/boxes/{id}/load", remote_load)
+    r.add_post("/api/boxes/{id}/models/{role}/ctx", remote_ctx)
+    r.add_delete("/api/boxes/{id}/models/{role}", remote_remove_model)
+    r.add_get("/api/boxes/{id}/models/{role}/log", remote_log)
+    r.add_post("/api/boxes/{id}/update", remote_update)

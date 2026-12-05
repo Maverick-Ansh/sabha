@@ -211,6 +211,19 @@ def bench(ep: Endpoint, why: str) -> None:
     trace.emit("error", f"{ep.label}: benched {int(BENCH_S)} s ({why[:120]})")
 
 
+def pool_capacity() -> int:
+    """Total concurrent slots across all healthy deep + reader endpoints (used for dynamic worker scaling)."""
+    p = pool()
+    seen = set()
+    total = 0
+    for r in ("deep", "reader"):
+        for ep in p.get(r) or []:
+            if ep.ok() and ep.url not in seen:
+                seen.add(ep.url)
+                total += ep.conc
+    return total
+
+
 def pool_status() -> list[dict]:
     """Every endpoint with its load and totals (STATUS, the app)."""
     with _lock:

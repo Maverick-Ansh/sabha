@@ -154,6 +154,7 @@ class Hub:
             self.feed.start()
             self.desk.start()
             self.provision.start()
+            self.specialists.recover()
             self.specialists.loop = asyncio.get_running_loop()  # Talk tools start jobs from worker threads
             if self.voice.installed():
                 asyncio.get_running_loop().create_task(self.voice.ensure())
@@ -341,7 +342,7 @@ def _token_ok(request: web.Request, hub: Hub) -> bool:
     return scoped and hmac.compare_digest(supplied.encode(), agent_token(cfg.token).encode())
 
 
-_LINK_PATHS = re.compile(r"^/api/(drive/file/[^/]+|desk/jobs/[^/]+/(export|file)|voice/listen/[^/]+/audio)$")
+_LINK_PATHS = re.compile(r"^/api/(drive/file/[^/]+|desk/jobs/[^/]+/(export|file)|voice/listen/[^/]+/audio|specialists/[^/]+/export)$")
 
 
 @web.middleware

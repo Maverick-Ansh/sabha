@@ -190,6 +190,41 @@ class Specialists:
         jobs.sort(key=lambda j: -float(j.get("created") or 0))
         return {"jobs": jobs[:100], "running": self.running, "queue": list(self.queue), "roster": roster_load(self.home)[-30:]}
 
+    def recover(self) -> None:
+        """Mark jobs interrupted by a hub restart so they never stay stuck in 'queued'/'trial' forever."""
+        active_states = {"queued", "starting", "searching", "reading", "choosing", "briefing", "trial", "reviewing"}
+        for p in self.home.glob("*/job.json"):
+            try:
+                st = json.loads(p.read_text("utf-8"))
+            except (OSError, ValueError):
+                continue
+            if st.get("status") in active_states:
+                st["status"] = "failed"
+                st.setdefault("steps", []).append({"t": time.time(), "text": "interrupted by hub restart"})
+                st["updated"] = time.time()
+                p.write_text(json.dumps(st, ensure_ascii=False, indent=1), "utf-8")
+
+    def delete(self, jid: str) -> dict:
+        import shutil
+        d = self.home / jid
+        if not (d / "job.json").exists() or "/" in jid or ".." in jid:
+            raise ApiError(404, "no such specialist job")
+        if self.running == jid:
+            raise ApiError(409, "this specialist job is currently running")
+        if jid in self.queue:
+            self.queue.remove(jid)
+        shutil.rmtree(d, ignore_errors=True)
+        return {"ok": True, "id": jid}
+
+    def export_jsonl(self, jid: str) -> tuple[str, bytes]:
+        d = self.home / jid
+        if not (d / "job.json").exists() or "/" in jid or ".." in jid:
+            raise ApiError(404, "no such specialist job")
+        p = d / "outputs.jsonl"
+        if not p.exists():
+            raise ApiError(404, "no outputs yet for this specialist job")
+        return f"specialist_{jid}.jsonl", p.read_bytes()
+
     def get(self, jid: str) -> dict:
         d = self.home / jid
         if not (d / "job.json").exists() or "/" in jid or ".." in jid:
@@ -230,6 +265,16 @@ def add_routes(router, hub_of, body_of) -> None:
     async def one(request):
         return web.json_response(sp(request).get(request.match_info["id"]))
 
+    async def remove(request):
+        return web.json_response(sp(request).delete(request.match_info["id"]))
+
+    async def export(request):
+        name, blob = await asyncio.to_thread(sp(request).export_jsonl, request.match_info["id"])
+        return web.Response(body=blob, content_type="application/x-ndjson",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
     router.add_get("/api/specialists", listing)
     router.add_post("/api/specialists", start)
     router.add_get("/api/specialists/{id}", one)
+    router.add_delete("/api/specialists/{id}", remove)
+    router.add_get("/api/specialists/{id}/export", export)
