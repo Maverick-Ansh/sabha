@@ -149,6 +149,7 @@ class Hub:
         self.boxes.start()
         self.desk.start()
         self.provision.start()
+        self.specialists.loop = asyncio.get_running_loop()  # Talk tools start jobs from worker threads
         if self.voice.installed():
             asyncio.get_running_loop().create_task(self.voice.ensure())
         if not self.cfg.demo:

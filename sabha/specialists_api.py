@@ -120,10 +120,18 @@ class Specialists:
                                                 "created": req["created"], "n": len(items)}, ensure_ascii=False), "utf-8")
         self.queue.append(jid)
         self._emit({"id": jid, "status": "queued", "title": req["title"]})
-        if self.runner is None or self.runner.done():
+        try:
             self.loop = asyncio.get_running_loop()
-            self.runner = self.loop.create_task(self._run_queue())
+            self._kick()
+        except RuntimeError:  # called from a worker thread (a Talk tool): start the runner on the hub's loop
+            if self.loop is None:
+                raise ApiError(503, "the hub is still starting: try again in a moment") from None
+            self.loop.call_soon_threadsafe(self._kick)
         return {"id": jid, "status": "queued", "n": len(items), "position": len(self.queue) - (0 if self.running else 1)}
+
+    def _kick(self) -> None:
+        if self.runner is None or self.runner.done():
+            self.runner = asyncio.get_running_loop().create_task(self._run_queue())
 
     def _emit(self, data: dict) -> None:
         try:

@@ -49,6 +49,7 @@ How to talk:
 - You can use the box's whole memory: research runs (briefs, paper cards, track reports, syntheses), councils (paper discussions and verdicts), Work missions and their reports, earlier chats, and the owner's research taste. Whenever a question touches anything done before, call search_memory first (try other words if it misses), read_memory for the details, then answer and name what you used by its id in brackets, like [card:001-x/2301.08243].
 - For facts from the outside world, call web_search and read_page, and name your sources.
 - Never invent papers, numbers or findings. If memory and the web have nothing, say so plainly.
+- When the owner hands you real work over many inputs (label or tag texts, pull names out, transcribe audio, read images or handwriting, translate, summarize, solve a batch of problems), do not do it yourself: call hire_specialist. Sabha then searches Hugging Face for the model trained for exactly that, checks it and runs it. Tell the owner it is under way (they can follow it on the Nirmana page, Specialists). When they ask how it went, call check_specialist and walk them through what was hired, why, how well it did and a few answers.
 - For long work (writing code or files, many steps, hours of reading), offer to turn it into a mission: the owner flips the composer to Mission, or starts a research run in the Research tab. Say what that mission would do.
 
 WHAT THE BOX REMEMBERS (ids in brackets):
@@ -74,6 +75,22 @@ TOOLS = [
         "name": "web_search",
         "description": "Search the web. Returns titles, links and snippets.",
         "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}},
+    {"type": "function", "function": {
+        "name": "hire_specialist",
+        "description": "Start a Specialists job: Sabha searches Hugging Face for the best model for this task, briefs it, tries it, "
+                       "runs it over all the inputs on the bay GPU and reviews the work. Runs in the background; returns the job id.",
+        "parameters": {"type": "object", "properties": {
+            "task": {"type": "string", "description": "what must be done, in the owner's words, with any labels or language named"},
+            "inputs": {"type": "array", "items": {"type": "string"}, "description": "the texts to work on, one per item"},
+            "files": {"type": "array", "items": {"type": "string"}, "description": "or: drive paths (a folder of audio or images, a csv)"},
+            "output_kind": {"type": "string", "description": "optional: label, entities, number, code or text"},
+            "labels": {"type": "array", "items": {"type": "string"}, "description": "for label: the allowed labels; for entities: the types"}},
+            "required": ["task"]}}},
+    {"type": "function", "function": {
+        "name": "check_specialist",
+        "description": "How a Specialists job is going or went: status, the model hired and why, the review, and some answers. "
+                       "Without an id: the latest jobs.",
+        "parameters": {"type": "object", "properties": {"id": {"type": "string"}}}}},
     {"type": "function", "function": {
         "name": "read_page",
         "description": "Read a web page or PDF by its link (an arXiv id works too). Optional find: a word to jump to.",
@@ -655,7 +672,52 @@ class TalkManager:
             return (f"{head}\n{text[start:start + 6000]}",
                     {"tool": name, "label": f"read {short(title or url, 70)}",
                      "result": (f"published {pub.group(1).split(' (')[0]} · " if pub else "") + f"{len(text) // 1000}k characters", "url": url})
+        if name in ("hire_specialist", "check_specialist"):
+            return self._specialist_tool(name, args)
         return f"There is no tool named {name}.", {"tool": name, "label": f"unknown tool {short(name, 40)}", "result": "failed"}
+
+    def _specialist_tool(self, name: str, args: dict) -> tuple[str, dict]:
+        sp = getattr(self.hub, "specialists", None)
+        if sp is None:
+            return "Specialists are not available on this box.", {"tool": name, "label": "specialists", "result": "failed"}
+        if name == "hire_specialist":
+            body = {"brief": str(args.get("task") or ""), "texts": [str(x) for x in args.get("inputs") or []],
+                    "files": [str(x) for x in args.get("files") or []]}
+            k = str(args.get("output_kind") or "")
+            if k in ("label", "entities", "number", "code", "text"):
+                body["output"] = {"kind": k}
+                if k == "label":
+                    body["output"]["labels"] = [str(x) for x in args.get("labels") or []]
+                if k == "entities":
+                    body["output"]["types"] = [str(x) for x in args.get("labels") or []]
+            step = {"tool": name, "label": f"hired a specialist for “{short(body['brief'], 60)}”"}
+            try:
+                r = sp.start(body)
+            except Exception as e:  # noqa: BLE001  (ApiError and the like: a message for the model)
+                return f"Could not start it: {getattr(e, 'message', None) or e}", {**step, "result": "failed"}
+            return (f"Started Specialists job {r['id']} on {r['n']} inputs"
+                    + (f" ({r['position']} job(s) ahead of it)" if r.get("position") else "")
+                    + ". It searches Hugging Face, picks and checks a model, runs it and reviews the work; a small job takes a few "
+                    "minutes. The owner can follow it on the Nirmana page (Specialists). Use check_specialist with this id later.",
+                    {**step, "result": f"job {r['id']}, {r['n']} inputs"})
+        jid = str(args.get("id") or "").strip()
+        if not jid:
+            jobs = sp.listing().get("jobs") or []
+            if not jobs:
+                return "No Specialists job yet.", {"tool": name, "label": "looked at the specialists", "result": "none"}
+            return ("\n".join(f"{j['id']}: {j['title']} [{j['status']}] hired {j.get('hired') or '-'}: {j.get('summary') or j.get('last') or ''}"
+                              for j in jobs[:8]),
+                    {"tool": name, "label": "looked at the specialists", "result": f"{len(jobs)} jobs"})
+        try:
+            d = sp.get(jid)
+        except Exception as e:  # noqa: BLE001
+            return f"No such job: {getattr(e, 'message', None) or e}", {"tool": name, "label": f"checked {jid}", "result": "not found"}
+        st = d["job"]
+        ans = "\n".join(f"- {short(str(a.get('input')), 160)} -> {short(json.dumps(a.get('answer'), ensure_ascii=False), 200)}"
+                        for a in (d.get("answers") or [])[:10])
+        text = (f"Job {jid} [{st.get('status')}]\n" + (d.get("report_md") or "\n".join(s_.get("text", "") for s_ in (st.get("steps") or [])[-8:]))[:5000]
+                + (f"\n\nSOME ANSWERS:\n{ans}" if ans else ""))
+        return text, {"tool": name, "label": f"checked the specialist job {jid}", "result": str(st.get("status"))}
 
     async def _mock_stream(self, thread: dict, agent: dict, model: dict, piece) -> None:
         user_msgs = [m for m in thread["messages"] if m["role"] == "user"]
