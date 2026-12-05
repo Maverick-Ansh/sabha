@@ -482,9 +482,26 @@ def evict(repo: str) -> float:
     d = hf_cache_dir() / ("models--" + repo.replace("/", "--"))
     if not d.exists():
         return 0.0
-    size = sum(f.stat().st_size for f in d.rglob("*") if f.is_file() and not f.is_symlink())
+    # snapshot files are links into the weights: models--x/blobs (older hubs) or one shared hub/blobs store
+    # (huggingface_hub 1.x). Deleting only the folder leaves the shared weights behind (13 GB seen).
+    files = set()
+    for f in d.rglob("*"):
+        try:
+            if f.is_symlink() and f.resolve().is_file():
+                files.add(f.resolve())
+            elif f.is_file():
+                files.add(f)
+        except OSError:
+            pass
+    size = 0.0
+    for f in files:
+        try:
+            size += f.stat().st_size
+            f.unlink()
+        except OSError:
+            pass
     shutil.rmtree(d, ignore_errors=True)
-    return float(size)
+    return size
 
 
 class Job:
