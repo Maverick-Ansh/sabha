@@ -856,3 +856,24 @@ briefing, trial, reviewing, done, failed. Event `specialist` `{id, status, title
 Bench: `python -m sabha.spbench --tasks all` runs ten graded tasks (NER, financial sentiment, prompt injection,
 emotion, GSM8K, HumanEval, English->Hindi, CNN/DM summaries, LibriSpeech, IAM handwriting) twice, as a Specialists
 job and as the deep model answering itself, and writes `<data>/specialists/bench/<stamp>/RESULTS.md`.
+
+## 28. Unified fleet router, scoped worker join tokens & coordinator mode (`sabha/router.py`, `sabha/boxes.py`, `scripts/join.py`)
+
+Every Sabha mode (Talk, Council, Work/`dsh`, Desk, Nirmana Flows, Specialists, Research, and external OpenAI clients)
+pools across local GPUs and all linked Kaggle/Colab teammate boxes through the hub's OpenAI-compatible router:
+
+| Method & path | Auth | Returns / Behavior |
+|---|---|---|
+| `GET /api/fleet/status` | master token | `{roles:{deep:{ready,total,conc,inflight,tps},...}, endpoints:[...], boxes_up, boxes_total, gpus_local, gpus_remote, gpus_total, total_conc, total_inflight}` |
+| `GET /api/fleet/v1/models` | master or `agent_token` | OpenAI model list (`deep`, `reader`, `s1`, `auto`, plus ready model ids) |
+| `POST /api/fleet/v1/chat/completions` | master or `agent_token` | Load-balances (biggest capacity -> least loaded -> local over remote), streams SSE upstream for remote boxes (preventing Cloudflare 100 s timeouts even for `stream:false`), and fails over automatically on 401/403/404/429/5xx/disconnect (60 s bench). |
+| `GET /api/boxes/invite[?origin=&kind=&label=]` | master token | `{join_token, hub_base, join_url, repo, branch, one_liner, cell}`. Uses a scoped worker join token (`sjw_...`) that ONLY authorizes `POST /api/boxes/announce` (401 on all admin routes) — never exposes the master `SABHA_TOKEN`. |
+| `POST /api/boxes/invite/rotate` | master token | Rotates `join_token` in `boxes.json` (existing linked boxes stay linked; old join cells stop working). |
+| `POST /api/boxes/{id}/load`, `POST .../models/{role}/ctx`, `DELETE .../models/{role}`, `GET .../models/{role}/log`, `POST .../update` | master token | Hub-side orchestration proxies forwarding Nirmana/update actions to a linked box using its stored token. |
+| `DELETE /api/specialists/{id}`, `GET /api/specialists/{id}/export[?token=]` | master token | Remove a finished/queued specialist job; download full `outputs.jsonl` (untruncated). |
+
+Boot modes (`SABHA_MODE` / CLI flags):
+- `hub` (default): full Sabha box with UI, agents, Drive, Desk, Research, and local GPU models.
+- `worker` (`--worker`, auto-enabled when `SABHA_JOIN` is set): slim GPU-only node; `scripts/box_setup.sh --worker` skips Node 24, `dsh`, and Drive/Desk packages; serves `/api/relay` + remote orchestration and auto-announces to the team hub.
+- `coordinator` (`--coordinator`, `SABHA_MODELS=0`): headless control plane needing zero local GPUs; auto-seeds the default 4-agent crew once the first worker box joins.
+- Minimal 3-line bootstrap (`scripts/join.py`) and optional Kaggle Dataset fast-boot cache (`scripts/build_cache.sh`, `/kaggle/input/sabha-cache` or `SABHA_CACHE_DIR`).

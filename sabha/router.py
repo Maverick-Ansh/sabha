@@ -372,7 +372,7 @@ class FleetRouter:
                     self._record_ok(mid, t0, tok)
                     return resp
 
-                if remote and "text/event-stream" in (up.headers.get("Content-Type") or ""):
+                if "text/event-stream" in (up.headers.get("Content-Type") or ""):
                     async with up:
                         obj = await _reassemble_sse(up, out_body["model"])
                     tok = int((obj.get("usage") or {}).get("completion_tokens") or 0)

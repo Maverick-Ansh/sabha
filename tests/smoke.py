@@ -564,7 +564,7 @@ async def main() -> int:
               and sent["messages"][0]["role"] == "system" and "You are Echo" in sent["messages"][0]["content"]
               and "Your own angle: You are Echo." in sent["messages"][0]["content"]
               and "WHAT THE BOX REMEMBERS" in sent["messages"][0]["content"]
-              and [t["function"]["name"] for t in sent.get("tools") or []] == ["search_memory", "read_memory", "web_search", "read_page"]
+              and {"search_memory", "read_memory", "web_search", "read_page", "hire_specialist", "check_specialist"} <= {t["function"]["name"] for t in sent.get("tools") or []}
               and sent["messages"][-1] == {"role": "user", "content": "hi"} and sent.get("model") == "fake-llm", str(sent)[:300])
         st, m = await api.call("POST", "/api/missions", {"prompt": "Say hello", "agent_id": echo["id"]})
         ev = await watch.wait_for(mission_is(m["id"], "done", "failed"), 20)
