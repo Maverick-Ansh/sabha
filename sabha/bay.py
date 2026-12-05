@@ -218,7 +218,18 @@ def load_seq2seq(spec: dict):
     tok = AutoTokenizer.from_pretrained(spec["model"])
     # each code the tokenizer does not have as a token is dropped: a one-language model (BART, T5, Pegasus) ignores
     # them (seen: eng_Latn sent to distilbart for summaries)
+    asked_tgt = str(spec.get("tgt_lang") or "")
     spec = {**spec, "src_lang": lang_code(tok, spec.get("src_lang")), "tgt_lang": lang_code(tok, spec.get("tgt_lang"))}
+    note = ""
+    if spec.get("tgt_lang") and spec.get("prefix"):  # NLLB/mBART/M2M take the language as a token: a text prefix is just
+        spec = {**spec, "prefix": ""}  # more text to translate (seen: "translate from eng_Latn to hin_Deva:" came out in Hindi)
+        note = "prefix dropped: the target language is a token"
+    if asked_tgt and not spec.get("tgt_lang"):  # MADLAD-400 marks the target with a "<2xx>" token at the start of the input
+        base = asked_tgt.split("_")[0].split("-")[0].lower()
+        base = {v.split("_")[0]: k for k, v in FLORES.items()}.get(base, base)  # hin -> hi
+        if _tok_id(tok, f"<2{base}>") is not None:
+            spec = {**spec, "prefix": f"<2{base}> "}
+            note = f"target marked with <2{base}>"
     if spec.get("src_lang"):
         try:
             tok = AutoTokenizer.from_pretrained(spec["model"], src_lang=spec["src_lang"])
@@ -248,7 +259,8 @@ def load_seq2seq(spec: dict):
         with torch.no_grad():
             outs = model.generate(**enc, **gen)
         return [t.strip() for t in tok.batch_decode(outs, skip_special_tokens=True)]
-    return run, {"params": _params(model), "gen": {k: v for k, v in gen.items()}, "src_lang": spec.get("src_lang"), "tgt_lang": spec.get("tgt_lang")}
+    return run, {"params": _params(model), "gen": {k: v for k, v in gen.items()}, "src_lang": spec.get("src_lang"), "tgt_lang": spec.get("tgt_lang"),
+                 "prefix": prefix, **({"note": note} if note else {})}
 
 
 def _bnb(spec: dict, params_hint: float):
