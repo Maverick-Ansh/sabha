@@ -454,6 +454,39 @@ SYSTEM = ("You are the orchestrator of Sabha. You never do the task yourself. Yo
           "NVIDIA T4 (15 GB, fp16, no bf16) with the code Hugging Face Transformers ships. Answer with one JSON object.")
 
 
+def hf_cache_dir() -> Path:
+    """Where transformers keeps downloads (HF_HUB_CACHE, else HF_HOME/hub, else ~/.cache/huggingface/hub)."""
+    if os.environ.get("HF_HUB_CACHE"):
+        return Path(os.environ["HF_HUB_CACHE"])
+    return Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface") / "hub"
+
+
+def disk_free(path: Path) -> float:
+    path = Path(path)
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    try:
+        st = os.statvfs(path)
+        return st.f_bavail * st.f_frsize
+    except (OSError, AttributeError):
+        import shutil
+        return shutil.disk_usage(path).free
+
+
+TIGHT_DISK = float(os.environ.get("SABHA_BAY_TIGHT_GB", "40")) * 1e9  # under this much free, the bay evicts after each trial
+
+
+def evict(repo: str) -> float:
+    """Delete one model's download from the cache; returns the bytes freed (the roster re-downloads it when hired again)."""
+    import shutil
+    d = hf_cache_dir() / ("models--" + repo.replace("/", "--"))
+    if not d.exists():
+        return 0.0
+    size = sum(f.stat().st_size for f in d.rglob("*") if f.is_file() and not f.is_symlink())
+    shutil.rmtree(d, ignore_errors=True)
+    return float(size)
+
+
 class Job:
     def __init__(self, task: dict, home: Path, brain_url: str, brain_model: str = "deep", bay_gpu: str | None = None,
                  on_step=None, max_candidates: int = 3, trial_n: int = 3, run_timeout_s: int = 3600):
@@ -467,6 +500,7 @@ class Job:
         self.on_step = on_step
         self.max_candidates, self.trial_n, self.run_timeout_s = max_candidates, trial_n, run_timeout_s
         self.tried: list[dict] = []  # candidates turned down after they ran (the bake-off picks among them)
+        self.disk_room = disk_free(hf_cache_dir()) - 3e9  # leave 3 GB for everything else
         self.ex_by_hf: dict[str, dict] = {}  # each candidate's last check on the examples with known answers
         self.state = {"id": self.id, "title": task.get("title") or task.get("brief", "")[:60], "brief": task.get("brief", ""),
                       "status": "starting", "steps": [], "created": _now(), "timing": {}, "attempts": []}
@@ -617,6 +651,8 @@ Reply with JSON:
         cap = MAX_PARAMS.get(eng, MAX_PARAMS_OTHER)
         if n and n > cap:
             return False, f"{_fmt_n(n)} parameters is more than a T4 holds for this kind ({_fmt_n(cap)})"
+        if n and n * 2 > self.disk_room:  # the download is about 2 bytes per parameter (fp16/bf16 weights)
+            return False, f"its download (about {n * 2 / 1e9:.0f} GB) does not fit the {self.disk_room / 1e9:.0f} GB of free disk"
         return True, eng
 
     def _merge(self, pool: dict, res: list[dict], how: str) -> int:
@@ -910,6 +946,10 @@ Reply with JSON:
         rows = []
         if op.exists():
             rows = [json.loads(ln) for ln in open(op, encoding="utf-8") if ln.strip()]
+        if disk_free(hf_cache_dir()) < TIGHT_DISK and spec.get("model"):  # small disk: one model on it at a time
+            freed = evict(spec["model"])
+            if freed:
+                summ["evicted_gb"] = round(freed / 1e9, 2)
         return summ, rows
 
     def _show(self, x: dict) -> str:

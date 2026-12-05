@@ -10,8 +10,9 @@
 #             Qwen4: a lookup per token, cheap on the CPU, and 10.7 GiB the GPUs need for the experts. Empty = none.
 # env: LCPP (llama-server path), SPLIT (tensor split, default 1,1), SLOTS, SABHA_LOGS
 # serve stop NAME: llamacpp_serve.sh stop NAME
+RUN=${LCPP_RUN:-${SABHA_LOGS:-/kaggle/working/sabha_data/logs}}  # pid files (not /tmp: it can go read-only on Kaggle)
 if [ "$1" = stop ]; then
-  P=$(cat "/tmp/lcpp_$2.pid" 2>/dev/null); [ -n "$P" ] && kill -9 -- -"$P" 2>/dev/null; rm -f "/tmp/lcpp_$2.pid"; exit 0
+  P=$(cat "$RUN/lcpp_$2.pid" 2>/dev/null); [ -n "$P" ] && kill -9 -- -"$P" 2>/dev/null; rm -f "$RUN/lcpp_$2.pid"; exit 0
 fi
 NAME=$1; PORT=$2; GGUF=$3; CTX=${4:-32768}; OT=${5:-}; shift 5 2>/dev/null || shift $#
 LCPP=${LCPP:-/kaggle/working/llama.cpp/build/bin/llama-server}
@@ -21,5 +22,5 @@ ARGS=(-m "$GGUF" --alias "$NAME" --host 127.0.0.1 --port "$PORT" -ngl 999 --spli
 [ -n "$OT" ] && ARGS+=(--override-tensor "$OT=CPU")
 echo "[lcpp $NAME $(date +%H:%M:%S)] $LCPP ${ARGS[*]} $*" >> "$LOG"
 setsid "$LCPP" "${ARGS[@]}" "$@" >> "$LOG" 2>&1 &
-echo $! > "/tmp/lcpp_$NAME.pid"
-echo "started $NAME pid $(cat /tmp/lcpp_$NAME.pid), log $LOG"
+mkdir -p "$RUN"; echo $! > "$RUN/lcpp_$NAME.pid"
+echo "started $NAME pid $(cat "$RUN/lcpp_$NAME.pid"), log $LOG"
