@@ -1,0 +1,70 @@
+{
+ "rows": [
+  {
+   "measure": "decode_1",
+   "label": "Decode, one stream",
+   "value": 29.8,
+   "unit": "tok/s"
+  },
+  {
+   "measure": "decode_4",
+   "label": "Decode, four streams together",
+   "value": 48.6,
+   "unit": "tok/s"
+  },
+  {
+   "measure": "decode_4_each",
+   "label": "Decode per stream, four at once",
+   "value": 13.5,
+   "unit": "tok/s"
+  },
+  {
+   "measure": "gpu0",
+   "label": "GPU 0 memory used",
+   "value": 12.2,
+   "unit": "GB of 15.4"
+  },
+  {
+   "measure": "gpu1",
+   "label": "GPU 1 memory used",
+   "value": 13.0,
+   "unit": "GB of 15.4"
+  },
+  {
+   "measure": "ple_cpu",
+   "label": "Per-layer embedding table kept in CPU RAM",
+   "value": 10.7,
+   "unit": "GB"
+  },
+  {
+   "measure": "gguf",
+   "label": "Model file, UD-Q4_K_XL",
+   "value": 36.2,
+   "unit": "GB"
+  },
+  {
+   "measure": "load",
+   "label": "Load time",
+   "value": 2.5,
+   "unit": "min"
+  },
+  {
+   "measure": "ctx",
+   "label": "Context per slot (4 slots)",
+   "value": 16384,
+   "unit": "tokens"
+  }
+ ],
+ "meta": [
+  {
+   "label": "make_data.py",
+   "value": "\"\"\"Build the dashboard's data files from ../results.json.\n\ntasks.json       one row per task: the specialist's best run WITH worked examples (v2 or v2b),\n                 the 9B generalist (v2, same 5 examples few-shot), Qwen4-35B-A3B (same examples).\nruns.json        one row per task per run (v1, v2, v2b), to see how each fix moved the result.\nqwen4serve.json  how Qwen4-35B-A3B was served on the two T4s (measured on the box, Cells 14 and 16).\n\"\"\"\nimport json\nimport os\nimport sys\nfrom decimal import ROUND_HALF_UP, Decimal\n\nHERE = os.path.dirname(os.path.abspath(__file__))\nSRC = os.path.join(HERE, \"..\", \"results.json\")\nFRACTION = {\"entity F1\", \"accuracy\", \"exact answer\", \"pass@1\"}\n\n\ndef half_up(v, places):\n    return float(Decimal(str(v)).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))\n\n\ndef score(v, metric):\n    if v is None:\n        return None\n    if metric in FRACTION:\n        return half_up(v, 3)\n    if metric in (\"WER\", \"CER\"):\n        return half_up(v, 2)\n    return half_up(v, 1)  # chrF, ROUGE-L\n\n\ndef secs(v):\n    return None if v is None else float(f\"{v:.3g}\")\n\n\ndef better(a, b, hb):\n    \"\"\"True when score a beats score b (None never wins).\"\"\"\n    if a is None:\n        return False\n    if b is None:\n        return True\n    return a > b if hb else a < b\n\n\ndef main():\n    runs = json.load(open(SRC, encoding=\"utf-8\"))[\"runs\"]\n    by = {name: {t[\"task\"]: t for t in r[\"tasks\"]} for name, r in runs.items() if name != \"qwen4\"}\n    q4 = {t[\"task\"]: t for t in runs[\"qwen4\"][\"tasks\"]}\n\n    tasks = []\n    for task, v2 in by[\"v2\"].items():\n        best, run = v2, \"v2\"\n        v2b = by[\"v2b\"].get(task)\n        if v2b and better(v2b[\"spec\"], v2[\"spec\"], v2[\"hb\"]):\n            best, run = v2b, \"v2b\"\n        m, q = v2[\"metric\"], q4.get(task, {})\n        tasks.append({\n            \"task\": task, \"title\": v2[\"title\"], \"metric\": m, \"higher_better\": v2[\"hb\"], \"n\": v2[\"n\"],\n            \"specialist\": score(best[\"spec\"], m), \"spec_run\": run, \"hired\": best[\"hired\"], \"engine\": best[\"engine\"],\n            \"gen9b\": score(v2[\"gen\"], m), \"qwen4\": score(q.get(\"q4\"), m),\n            \"spec_s\": secs(best[\"spec_s\"]), \"gen9b_s\": secs(v2.get(\"gen_s\")), \"qwen4_s\": secs(q.get(\"q4_s\")),\n        })\n\n    rows = []\n    for name in (\"v1\", \"v2\", \"v2b\"):\n        for task, t in by[name].items():\n            m = t[\"metric\"]\n            gen_s = t.get(\"gen_s\") if t.get(\"gen_s\") is not None else by[\"v2\"][task].get(\"gen_s\") if name == \"v2b\" else None\n            rows.append({\n                \"run\": name, \"task\": task, \"title\": t[\"title\"], \"hired\": t[\"hired\"],\n                \"specialist\": score(t[\"spec\"], m), \"gen9b\": score(t.get(\"gen\"), m), \"metric\": m,\n                \"spec_s\": secs(t[\"spec_s\"]), \"gen9b_s\": secs(gen_s), \"job_min\": round(t[\"total_s\"] / 60, 1),\n                \"searches\": t[\"searches\"], \"models_seen\": t[\"models_seen\"], \"models_fit\": t[\"models_fit\"],\n            })\n\n    # Measured on the Kaggle box: llama-server log (memory) and Cell 16 (speed), 2026-12-05.\n    serve = [\n        {\"measure\": \"decode_1\", \"label\": \"Decode, one stream\", \"value\": 29.8, \"unit\": \"tok/s\"},\n        {\"measure\": \"decode_4\", \"label\": \"Decode, four streams together\", \"value\": 48.6, \"unit\": \"tok/s\"},\n        {\"measure\": \"decode_4_each\", \"label\": \"Decode per stream, four at once\", \"value\": 13.5, \"unit\": \"tok/s\"},\n        {\"measure\": \"gpu0\", \"label\": \"GPU 0 memory used\", \"value\": 12.2, \"unit\": \"GB of 15.4\"},\n        {\"measure\": \"gpu1\", \"label\": \"GPU 1 memory used\", \"value\": 13.0, \"unit\": \"GB of 15.4\"},\n        {\"measure\": \"ple_cpu\", \"label\": \"Per-layer embedding table kept in CPU RAM\", \"value\": 10.7, \"unit\": \"GB\"},\n        {\"measure\": \"gguf\", \"label\": \"Model file, UD-Q4_K_XL\", \"value\": 36.2, \"unit\": \"GB\"},\n        {\"measure\": \"load\", \"label\": \"Load time\", \"value\": 2.5, \"unit\": \"min\"},\n        {\"measure\": \"ctx\", \"label\": \"Context per slot (4 slots)\", \"value\": 16384, \"unit\": \"tokens\"},\n    ]\n\n    code = open(os.path.abspath(__file__), encoding=\"utf-8\").read()\n    meta = [{\"label\": \"make_data.py\", \"value\": code, \"type\": \"code\", \"lang\": \"python\"},\n            {\"label\": \"Input\", \"value\": \"docs/bench/2026-12-05/results.json in the Sabha repo, branch feat/specialists\"}]\n    for name, data in ((\"tasks\", tasks), (\"runs\", rows), (\"qwen4serve\", serve)):\n        with open(os.path.join(HERE, f\"{name}.json\"), \"w\", encoding=\"utf-8\", newline=\"\\n\") as f:\n            json.dump({\"rows\": data, \"meta\": meta}, f, ensure_ascii=False, indent=1)\n        print(name, len(data), \"rows\")\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n",
+   "type": "code",
+   "lang": "python"
+  },
+  {
+   "label": "Input",
+   "value": "docs/bench/2026-12-05/results.json in the Sabha repo, branch feat/specialists"
+  }
+ ]
+}
