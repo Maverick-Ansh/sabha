@@ -825,3 +825,31 @@ by role), keep_idle_s}`, `GET /api/provision/find?q=&kind=&task=`, `GET/DELETE /
 = `{model, text, seconds, usage}`. `models run OWNER/NAME` runs a ready tool model in the agent's own process over
 `--text`, a `--sql` result or a `--file` column, and with `--out` writes every row with `model_label`/`model_score`,
 `model_output` or `embedding`. Event `provision` (ephemeral).
+
+## 27. Specialists: Sabha hires a model for a task (`sabha/specialists.py`, `sabha/bay.py`, `sabha/specialists_api.py`, Nirmana "Specialists")
+
+The deep model is the orchestrator and never does the task itself. A job: profile (task -> engines, Hugging Face
+task tags, 10-14 search phrases; HF search matches words inside model ids) -> search (~36 searches by words, tag and
+downloads/likes/trendingScore, then a second round the orchestrator plans from what came back) -> filter (library
+transformers, not gated, no custom code, no quantized copies, fits a T4 for its engine) and rank by downloads, likes,
+hits and recency -> read the top 16 cards and configs (meta, model-index results, score lines, labels, usage, chat
+template) -> choose 3 with evidence -> brief: the successor's plan, context and spec (engine fields, label_map /
+type_map onto the task's own labels) -> trial on the bay GPU (`python -m sabha.bay run`, engines classify, zeroshot,
+tokens, seq2seq, chat, asr, ocr, vlm; jobs of 60 inputs or fewer run whole in the trial) -> the orchestrator reads
+the answers and keeps, fixes (spec changes, maps, an engine that fits the tag) or switches; a load failure is shown
+to it too -> run -> review -> report. Output contract `{kind: label|entities|number|code|text, labels?, types?, note?}`
+turns model answers into task answers (`finalize`). Files in `<data>/specialists/<id>/`: request.json, job.json,
+exchanges.jsonl, profile.json, candidates.json, cards.json, brief.md, spec.json, inputs.jsonl, outputs.jsonl,
+report.md. `<data>/specialists/roster.json` keeps every hired specialist (spec, maps, score) and the choose step sees
+the ones hired for the same output kind. The bay GPU is `SABHA_BAY_GPU` (default 1).
+
+`GET /api/specialists` = `{jobs: [{id, title, status, created, updated, n, hired, engine, summary, last}], running,
+queue, roster}`. `POST /api/specialists {brief, texts?: list or one per line, files?: [drive paths, a folder takes
+its audio/images/text files, csv/xlsx/parquet/jsonl take column], column?, output?, title?, modality?}` = `{id,
+status: queued, n, position}` (one job at a time). `GET /api/specialists/{id}` = `{job, brief_md, report_md,
+answers: first 200 [{id, answer, raw, err, input}]}`. Status: queued, starting, searching, reading, choosing,
+briefing, trial, reviewing, done, failed. Event `specialist` `{id, status, title, text, hired}` (ephemeral).
+
+Bench: `python -m sabha.spbench --tasks all` runs ten graded tasks (NER, financial sentiment, prompt injection,
+emotion, GSM8K, HumanEval, English->Hindi, CNN/DM summaries, LibriSpeech, IAM handwriting) twice, as a Specialists
+job and as the deep model answering itself, and writes `<data>/specialists/bench/<stamp>/RESULTS.md`.

@@ -9,6 +9,7 @@ import { renderInto } from './md.js';
 import { toast } from './notify.js';
 import { nav } from './nav.js';
 import { createAgentModels } from './provision.js';
+import { createSpecialists } from './specialists.js';
 
 const HUES = ['lilac', 'sky', 'mint', 'sun', 'coral', 'rose'];
 const CTX_STEPS = [2048, 4096, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072];
@@ -107,6 +108,7 @@ export function createNirmana() {
     cellEl.hidden = false;
   }
   const agentModels = createAgentModels();  // models agents added, each tested (sabha/provision.py)
+  const specialists = createSpecialists();  // hire a specialist for a task (sabha/specialists.py)
   const remoteSec = h('section.nm-sec', null, h('div.nm-sec-h', null, h('h2', null, 'Other boxes'),
     h('div.nm-sec-actions', null,
       h('button.btn.sm', { onclick: () => { if (cellEl.hidden) showCell('kaggle'); else cellEl.hidden = true; } }, icon('plus', 14), 'Start a new box'),
@@ -125,6 +127,7 @@ export function createNirmana() {
     remoteSec,
     h('section.nm-sec', null, h('div.nm-sec-h', null, h('h2', null, 'Instruments'),
       h('button.btn.brand.sm', { onclick: () => openLoad() }, icon('plus', 14), 'Load a model')), gridEl),
+    specialists.el,
     agentModels.el);
   const cards = new Map(); // role -> card api
 
@@ -134,6 +137,7 @@ export function createNirmana() {
     paintGrid();
     flows.models(forge);
     agentModels.refresh();
+    specialists.refresh();
     if (!dflt) loadDefault(); else paintDefault();
   }
 

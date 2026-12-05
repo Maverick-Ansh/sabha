@@ -40,6 +40,7 @@ from .desk import Desk
 from .desk_api import add_routes as add_desk_routes
 from .voice import Voice, add_routes as add_voice_routes
 from .provision import Provisioner, agent_token, add_routes as add_provision_routes
+from .specialists_api import Specialists, add_routes as add_specialist_routes
 from . import exchanges
 from .research_feed import ResearchFeed
 from . import catalog
@@ -121,6 +122,7 @@ class Hub:
         self.desk = Desk(self)  # desk jobs: agents working on the drive's files for hours (sabha/desk.py)
         self.voice = Voice(self)  # speech in and out, and Listen: documents as spoken conversations (sabha/voice.py)
         self.provision = Provisioner(self)  # models agents add for a job, each tested before use (sabha/provision.py)
+        self.specialists = Specialists(self)  # hire a specialist model for a task (sabha/specialists.py)
         os.environ["SABHA_HUB"] = f"http://127.0.0.1:{cfg.port}"  # the `models` command (sabha/modeltools.py) calls the hub
         os.environ["SABHA_AGENT_TOKEN"] = agent_token(cfg.token)  # it opens /api/provision only
         try:  # dsh drops env names that look like secrets from its shell: the models command reads this copy too
@@ -1006,6 +1008,7 @@ def create_app(hub: Hub) -> web.Application:
     add_desk_routes(r, _hub, _body)
     add_voice_routes(r, _hub, _body)
     add_provision_routes(r, _hub, _body)
+    add_specialist_routes(r, _hub, _body)
     r.add_get("/api/exchanges/{scope}/{id}", get_exchanges)
     r.add_get("/api/exchanges/{scope}/{id}/{n}", get_exchange)
     r.add_get("/api/memory/search", memory_search)
