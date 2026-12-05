@@ -156,16 +156,61 @@ def load_tokens(spec: dict):
     return run, {"labels": labels, "params": _params(pipe.model)}
 
 
+# ISO 639-1 -> the FLORES-200 codes NLLB uses (the common ones; others pass through)
+FLORES = {"en": "eng_Latn", "hi": "hin_Deva", "bn": "ben_Beng", "ta": "tam_Taml", "te": "tel_Telu", "mr": "mar_Deva",
+          "gu": "guj_Gujr", "kn": "kan_Knda", "ml": "mal_Mlym", "pa": "pan_Guru", "ur": "urd_Arab", "ne": "npi_Deva",
+          "fr": "fra_Latn", "de": "deu_Latn", "es": "spa_Latn", "it": "ita_Latn", "pt": "por_Latn", "ru": "rus_Cyrl",
+          "zh": "zho_Hans", "ja": "jpn_Jpan", "ko": "kor_Hang", "ar": "arb_Arab", "tr": "tur_Latn", "nl": "nld_Latn"}
+
+
+def lang_code(tok, code: str) -> str:
+    """The tokenizer's own spelling of a language code: 'hi' -> 'hi_IN' (mBART-50), 'hin_Deva' (NLLB), '__hi__' or 'hi' (M2M100).
+    The orchestrator writes plain ISO codes; each multilingual model family spells them its own way (seen: mBART got 'en')."""
+    if not code:
+        return code
+    known = set()
+    for attr in ("lang_code_to_id", "fairseq_lang_to_ids", "lang_token_to_id"):
+        known |= set((getattr(tok, attr, None) or {}).keys())
+    known |= {t for t in (getattr(tok, "additional_special_tokens", None) or []) if isinstance(t, str)}
+    if not known or code in known:
+        return code
+    base = code.split("_")[0].split("-")[0].strip("_").lower()
+    if hasattr(tok, "get_lang_token"):  # M2M100: takes "hi" and wraps it as "__hi__" itself
+        return base
+    for cand in (FLORES.get(base), f"__{base}__", base):
+        if cand and cand in known:
+            return cand
+    for k in sorted(known):  # en -> en_XX, hi -> hi_IN
+        kk = k.strip("_")
+        if kk.lower().startswith(base + "_") or kk.lower() == base:
+            return k
+    return code
+
+
 def load_seq2seq(spec: dict):
     torch = _torch()
-    from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
-    kw = {"src_lang": spec["src_lang"]} if spec.get("src_lang") else {}
-    try:
-        tok = AutoTokenizer.from_pretrained(spec["model"], **kw)
-    except TypeError:
-        tok = AutoTokenizer.from_pretrained(spec["model"])
-    if spec.get("src_lang") and hasattr(tok, "src_lang"):
-        tok.src_lang = spec["src_lang"]
+    from transformers import AutoConfig, AutoModelForSeq2SeqLM, AutoTokenizer
+    cfg = AutoConfig.from_pretrained(spec["model"])
+    if not getattr(cfg, "is_encoder_decoder", False):  # a decoder-only model tagged translation/summarization (seen: Hy-MT2):
+        task = str(spec.get("prefix") or spec.get("system") or "").strip()  # run it as a chat model with the same instruction
+        if not task:
+            task = f"Translate the text into {spec.get('tgt_lang')}. Reply with the translation only." if spec.get("tgt_lang") else "Do the task. Reply with the result only."
+        run, info = load_chat({**spec, "engine": "chat", "system": task, "template": "{input}"})
+        return run, {**info, "note": "decoder-only model: run as chat"}
+    tok = AutoTokenizer.from_pretrained(spec["model"])
+    if spec.get("src_lang"):
+        spec = {**spec, "src_lang": lang_code(tok, spec["src_lang"])}
+        try:
+            tok = AutoTokenizer.from_pretrained(spec["model"], src_lang=spec["src_lang"])
+        except (TypeError, ValueError, KeyError):
+            pass
+        if hasattr(tok, "src_lang"):
+            try:
+                tok.src_lang = spec["src_lang"]
+            except (KeyError, ValueError):
+                pass
+    if spec.get("tgt_lang"):
+        spec = {**spec, "tgt_lang": lang_code(tok, spec["tgt_lang"])}
     model = AutoModelForSeq2SeqLM.from_pretrained(spec["model"])
     model = model.to(dtype=_dtype(spec, _params(model)), device=_device()).eval()
     gen = {"max_new_tokens": int(spec.get("max_new_tokens") or 256), "num_beams": 4}
@@ -185,7 +230,7 @@ def load_seq2seq(spec: dict):
         with torch.no_grad():
             outs = model.generate(**enc, **gen)
         return [t.strip() for t in tok.batch_decode(outs, skip_special_tokens=True)]
-    return run, {"params": _params(model), "gen": {k: v for k, v in gen.items()}}
+    return run, {"params": _params(model), "gen": {k: v for k, v in gen.items()}, "src_lang": spec.get("src_lang"), "tgt_lang": spec.get("tgt_lang")}
 
 
 def _bnb(spec: dict, params_hint: float):

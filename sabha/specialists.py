@@ -1080,6 +1080,8 @@ Reply with JSON: {{"verdict": "ok|fix|switch", "why": "one or two sentences", "s
 
     def _spec_changes(self, cand: dict, ch: dict) -> dict:
         """Spec changes the orchestrator asked for; the engine may change only to one that fits the model's task tag."""
+        if isinstance(ch.get("spec"), dict):  # the 9B sometimes nests its changes under "spec" (seen: mBART's src_lang)
+            ch = {**ch["spec"], **{k: v for k, v in ch.items() if k != "spec"}}
         out = {k: v for k, v in ch.items() if k not in ("model", "engine")}
         tag = next((c.get("tag") for c in self.state.get("cards_brief", []) if c.get("hf") == cand["hf"]), None)
         if ch.get("engine") in ENGINE_NOTES and (tag is None or ch["engine"] in ENGINE_OF_TAG.get(tag, [])):
@@ -1148,13 +1150,24 @@ Reply with JSON: {{"summary": "two sentences for the owner: what was done and ho
             cards = self.read(kept)
             byid = {c["hf"]: c for c in cards}
             shortlist = self.choose(cards)
-            for cand in shortlist:
-                br, rows, summ = self.trial(cand, byid[cand["hf"]])
-                if br is None:
-                    self._drop(cand["hf"])
-                    continue
-                return self._finish(cand, br, rows, summ, t0)
-            if self.tried:  # every candidate was turned down, but some ran: the best of them still does the job
+            for rnd in range(2):
+                for cand in shortlist:
+                    br, rows, summ = self.trial(cand, byid[cand["hf"]])
+                    if br is None:
+                        self._drop(cand["hf"])
+                        continue
+                    return self._finish(cand, br, rows, summ, t0)
+                if rnd or (self.tried and self._fallback_ok()):
+                    break
+                # none of the first three could do it: hire from the rest of the pool before settling for a bad one
+                done = {a["hf"] for a in self.state["attempts"]}
+                rest = [c for c in cards if c["hf"] not in done]
+                if not rest:
+                    break
+                self.step(f"none of the first {len(done)} could do it; choosing again from the other {len(rest)} candidates", "briefing")
+                self.state["shortlist_round1"] = self.state.get("shortlist")
+                shortlist = self.choose(rest)
+            if self.tried and self._fallback_ok():  # every candidate was turned down, but some ran: the best of them still does the job
                 t = self.bakeoff()
                 cand, br, rows, summ = t["cand"], t["br"], t["rows"], t["summ"]
                 if not t["whole"]:
@@ -1185,6 +1198,14 @@ Reply with JSON: {{"summary": "two sentences for the owner: what was done and ho
         self._drop(cand["hf"])
         self.step(f"done: {rv['review'].get('summary', '')[:240]}", "done")
         return self.state
+
+    def _fallback_ok(self) -> bool:
+        """A turned-down candidate may still do the job, unless the examples with known answers show it plainly cannot
+        (seen: t5-base, which only knows German, French and Romanian, was hired for Hindi at 0.2% agreement)."""
+        scored = [t["ex"] for t in self.tried if t.get("ex") is not None]
+        if len(scored) < len(self.tried):  # some were not scored (code, or no examples): taste decides
+            return True
+        return max(scored) >= 0.3
 
     def bakeoff(self) -> dict:
         """All candidates were turned down. Show their answers side by side on the same inputs; the orchestrator picks."""
