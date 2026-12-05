@@ -49,16 +49,24 @@ CELL = f"""
 # Sabha: run this one cell. It prints your link, then keeps the session alive. Safe to run again.
 import importlib, os, subprocess, sys
 
-# os.environ["TAVILY_API_KEY"] = "tvly-..."   # optional: better web search (or a Kaggle / Colab secret)
-# os.environ["SABHA_NEW_LINK"] = "1"          # optional: a fresh link (the models keep running)
-# os.environ["NTFY_TOPIC"] = "sabha-..."        # optional: phone alerts through the ntfy app (or a Kaggle / Colab secret)
+# --- Team / multi-Kaggle worker? Uncomment ONE line below (paste the link from Nirmana > Other boxes): ---
+# os.environ["SABHA_JOIN"] = "https://....trycloudflare.com/#join=sjw_..."   # auto-switches to slim worker mode!
+# os.environ["SABHA_LABEL"] = "My-Kaggle-Box"                                # optional friendly name for your GPUs
 
+# --- Optional settings (or add them as Kaggle / Colab Secrets once): ---
+# os.environ["TAVILY_API_KEY"] = "tvly-..."   # optional: much better web search
+# os.environ["SABHA_NEW_LINK"] = "1"          # optional: a fresh link (the models keep running)
+# os.environ["NTFY_TOPIC"] = "sabha-..."      # optional: phone alerts through the ntfy app
+
+BRANCH = os.environ.get("SABHA_BRANCH") or "main"
 BASE = next((d for d in ("/kaggle/working", "/content") if os.path.isdir(d)), os.path.expanduser("~"))
 APP = os.path.join(BASE, "sabha")
 if os.path.isdir(os.path.join(APP, ".git")):
+    subprocess.run(["git", "-C", APP, "fetch", "-q", "origin", BRANCH], check=False)
+    subprocess.run(["git", "-C", APP, "checkout", "-q", BRANCH], check=False)
     subprocess.run(["git", "-C", APP, "pull", "-q", "--ff-only"], check=False)
 else:
-    r = subprocess.run(["git", "clone", "-q", "--depth", "1", "{REPO}", APP], capture_output=True, text=True)
+    r = subprocess.run(["git", "clone", "-q", "--depth", "1", "-b", BRANCH, "{REPO}", APP], capture_output=True, text=True)
     if r.returncode != 0:
         raise SystemExit("Could not download Sabha: is the Internet on? Right panel, Session options: Internet ON "
                          "(Kaggle asks for a verified phone number once). Then run this cell again. " + r.stderr[-200:])

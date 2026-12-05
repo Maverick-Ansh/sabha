@@ -43,9 +43,9 @@ LOCAL_URL = re.compile(r"^http://(?:127\.0\.0\.1|localhost):(\d+)/v1/?$")
 
 
 def split_link(link: str) -> tuple[str, str]:
-    """'https://x.trycloudflare.com/#token=T' -> ('https://x.trycloudflare.com', 'T')."""
+    """'https://x.trycloudflare.com/#token=T' or '.../#join=sjw_...' -> ('https://x.trycloudflare.com', 'T')."""
     link = (link or "").strip()
-    m = re.search(r"token=([^&#\s]+)", link)
+    m = re.search(r"(?:token|join)=([^&#\s]+)", link)
     token = m.group(1) if m else ""
     base = re.split(r"[#?]", link, maxsplit=1)[0].rstrip("/")
     if not re.match(r"^https?://[^/\s]+", base):
@@ -61,6 +61,7 @@ class Boxes:
         self.boxes: dict[str, dict] = d.get("boxes") or {}
         self.upstream: dict = d.get("hub") or {}  # the hub this box reports to: {base, token}
         self.my_id = d.get("my_id") or ("b" + secrets.token_hex(4))
+        self.join_token = d.get("join_token") or ("sjw_" + secrets.token_hex(16))
         self._told_link = ""      # this hub's link the boxes were last told
         self._announced = (0.0, "")
         self._task: asyncio.Task | None = None
@@ -89,13 +90,79 @@ class Boxes:
 
     def _save(self) -> None:
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"my_id": self.my_id, "boxes": self.boxes, "hub": self.upstream,
-                                   "join_seen": getattr(self, "_join_seen", "")}, indent=1), "utf-8")
+        tmp.write_text(json.dumps({"my_id": self.my_id, "join_token": self.join_token, "boxes": self.boxes,
+                                   "hub": self.upstream, "join_seen": getattr(self, "_join_seen", "")}, indent=1), "utf-8")
         os.replace(tmp, self.path)
         try:
             os.chmod(self.path, 0o600)
         except OSError:
             pass
+
+    def rotate_join_token(self) -> str:
+        """Issue a fresh scoped worker join token (existing linked boxes keep working; old join cells stop working)."""
+        self.join_token = "sjw_" + secrets.token_hex(16)
+        self._told_link = ""  # push the new join link to existing boxes on the next tick
+        self._save()
+        return self.join_token
+
+    def _repo_meta(self) -> tuple[str, str]:
+        """(repo_url, branch) of this checkout, so join cells clone the same code the hub runs."""
+        app = str(Path(__file__).resolve().parent.parent)
+        repo = os.environ.get("SABHA_REPO") or "https://github.com/Maverick-Ansh/sabha.git"
+        branch = os.environ.get("SABHA_BRANCH") or ""
+        try:
+            r = subprocess.run(["git", "-C", app, "remote", "get-url", "origin"], capture_output=True, text=True, timeout=5)
+            if r.returncode == 0 and r.stdout.strip().startswith("http"):
+                repo = r.stdout.strip()
+        except Exception:
+            pass
+        if not branch:
+            try:
+                r = subprocess.run(["git", "-C", app, "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, timeout=5)
+                if r.returncode == 0 and r.stdout.strip() and r.stdout.strip() != "HEAD":
+                    branch = r.stdout.strip()
+            except Exception:
+                pass
+        return repo, branch or "main"
+
+    def invite(self, origin: str = "", kind: str = "kaggle", label: str = "") -> dict:
+        """Build a minimal, scoped worker join cell (never embeds the hub's master SABHA_TOKEN)."""
+        base = (origin or (self.hub.public_link or "").split("#")[0]).rstrip("/")
+        repo, branch = self._repo_meta()
+        raw_repo = re.sub(r"\.git$", "", repo).replace("https://github.com/", "https://raw.githubusercontent.com/")
+        join_url = f"{base}/#join={self.join_token}" if base else f"#join={self.join_token}"
+        dir_ = "/content" if kind == "colab" else "/kaggle/working"
+        where = "Colab (Runtime > T4 / L4 / A100 GPU)" if kind == "colab" else "Kaggle (GPU T4 x2, Internet ON)"
+        lbl_line = f'os.environ["SABHA_LABEL"] = {label!r}\n' if label else ""
+        one_liner = (
+            f"# Sabha worker: joins {base.replace('https://', '').replace('http://', '') or 'hub'} with a scoped token "
+            f"(paste into 1 {where} cell and run)\n"
+            "import os, urllib.request\n"
+            f'os.environ.update(SABHA_MODE="worker", SABHA_BRANCH={branch!r}, SABHA_JOIN={join_url!r})\n'
+            f"{lbl_line}"
+            f'exec(urllib.request.urlopen("{raw_repo}/{branch}/scripts/join.py").read())\n'
+        )
+        full_cell = (
+            f"# Sabha worker ({where}): scoped join token, skips UI/Node/dsh setup for faster boot\n"
+            "import importlib, os, subprocess, sys\n"
+            'os.environ["SABHA_MODE"] = "worker"\n'
+            f'os.environ["SABHA_JOIN"] = {join_url!r}\n'
+            'os.environ["SABHA_COLAB_SECRETS"] = "0"\n'
+            f"{lbl_line}"
+            f'APP = "{dir_}/sabha"\n'
+            'if os.path.isdir(APP + "/.git"):\n'
+            f'    subprocess.run(["git", "-C", APP, "fetch", "-q", "origin", {branch!r}])\n'
+            f'    subprocess.run(["git", "-C", APP, "checkout", "-q", {branch!r}])\n'
+            '    subprocess.run(["git", "-C", APP, "pull", "-q", "--ff-only"])\n'
+            "else:\n"
+            f'    subprocess.run(["git", "clone", "-q", "--depth", "1", "-b", {branch!r}, {repo!r}, APP])\n'
+            "sys.path.insert(0, APP)\n"
+            "import sabha.box as box\n"
+            "box = importlib.reload(box)\n"
+            "box.up()\n"
+        )
+        return {"join_token": self.join_token, "hub_base": base, "join_url": join_url, "repo": repo, "branch": branch,
+                "one_liner": one_liner, "cell": full_cell}
 
     @staticmethod
     def _env_name(bid: str) -> str:
@@ -121,7 +188,9 @@ class Boxes:
                                "concurrency": m.get("concurrency") or 0})
         link = (self.hub.public_link or "").split("#")[0].rstrip("/")
         return {"id": self.my_id, "link": link, "platform": self.hub.platform, "gpus": boot.get("gpus") or [],
-                "models": models, "ready": bool(boot.get("ready")), "stage": boot.get("stage") or ""}
+                "models": models, "ready": bool(boot.get("ready")), "stage": boot.get("stage") or "",
+                "label": os.environ.get("SABHA_LABEL") or "",
+                "mode": "worker" if self.hub.cfg.worker else ("coordinator" if self.hub.cfg.coordinator else "hub")}
 
     def public(self) -> dict:
         return {"me": {"id": self.my_id, "link": (self.hub.public_link or "").split("#")[0].rstrip("/")},
@@ -166,7 +235,7 @@ class Boxes:
         name = re.sub(r"NVIDIA |Tesla |-SXM4|-PCIE", "", g[0].get("name") or "GPU")
         return f"{name}" + (f" x{len(g)}" if len(g) > 1 else "") + f" box {n}"
 
-    async def add(self, link: str, via: str = "added") -> dict:
+    async def add(self, link: str, via: str = "added", label: str = "") -> dict:
         base, token = split_link(link)
         token = token or self.hub.cfg.token
         me = (self.hub.public_link or "").split("#")[0].rstrip("/")
@@ -181,9 +250,12 @@ class Boxes:
             raise ApiError(400, "that is this box's own link")
         b = self.boxes.get(bid)
         is_new = b is None
+        custom_label = (label or info.get("label") or "").strip()[:48]
         if b is None:
             b = self.boxes[bid] = {"id": bid, "added": time.time(), "via": via,
-                                   "label": self._label(info, len(self.boxes) + 2)}
+                                   "label": custom_label or self._label(info, len(self.boxes) + 2)}
+        elif custom_label:
+            b["label"] = custom_label
         moved = b.get("base") and b["base"] != base
         b.update(base=base, token=token, gpus=info.get("gpus") or [], status="up", last_ok=time.time(), fails=0, error="")
         self._key_env(b)
@@ -256,15 +328,34 @@ class Boxes:
         b["model_ids"] = ids
         b["models"] = [{"name": m.get("name"), "served_name": m.get("served_name"), "port": m["port"], "status": m.get("status")}
                        for m in info.get("models") or []]
+        # Headless coordinator (no local GPUs): seed the default 4-agent crew once the first box brings real models
+        if ids and not self.hub.store.agents and not self.hub.cfg.worker:
+            by_role = {(self.hub.store.models[mid].get("served_name") or "").lower(): mid
+                       for mid in ids.values() if mid in self.hub.store.models}
+            fallback = next(iter(by_role.values()), "")
+            if fallback:
+                for cname, crole, cwant, chue, cpers in (
+                    ("Lead", "chairs the council and keeps it on the question", "deep", "sky",
+                     "You weigh what the others say and look for the one thing that decides the question."),
+                    ("Scout", "reads fast and reports what is there", "reader", "mint",
+                     "You find things fast and report what is really there, with numbers and sources."),
+                    ("Critic", "doubts every claim until it sees the evidence", "deep", "rose",
+                     "You are a sceptical reviewer. You look for missing controls, weak baselines and claims bigger than the evidence."),
+                    ("Builder", "asks how you would reproduce it", "reader", "sun",
+                     "You are an engineer who would have to reproduce this work. You care about what is specified well enough to build."),
+                ):
+                    self.hub.create_agent({"name": cname, "role": crole, "model_id": by_role.get(cwant) or fallback,
+                                           "harness": "dsh", "hue": chue, "persona": cpers})
         self.hub.store.mark_dirty()
 
     async def _tell(self, b: dict) -> None:
-        """Tell a box where this hub is, so it announces itself here after its own link changes."""
-        me = self.hub.public_link or ""
+        """Tell a box where this hub is (with the scoped join token, never the master token)."""
+        me = (self.hub.public_link or "").split("#")[0].rstrip("/")
         if not me or (me.startswith("http://127.0.0.1") and not LOCAL_OK):
             return
+        join_link = f"{me}/#join={self.join_token}"
         try:
-            async with self.hub.http.post(b["base"] + "/api/boxes/hub", json={"link": me},
+            async with self.hub.http.post(b["base"] + "/api/boxes/hub", json={"link": join_link},
                                           headers={"Authorization": f"Bearer {b.get('token') or self.hub.cfg.token}"},
                                           timeout=aiohttp.ClientTimeout(total=8)) as r:
                 await r.read()
@@ -355,7 +446,10 @@ class Boxes:
         if self.hub.public_link == last_link and time.time() - last_t < ANNOUNCE_EVERY_S:
             return
         try:
-            async with self.hub.http.post(self.upstream["base"] + "/api/boxes/announce", json={"link": self.hub.public_link},
+            payload = {"link": self.hub.public_link}
+            if os.environ.get("SABHA_LABEL"):
+                payload["label"] = os.environ["SABHA_LABEL"]
+            async with self.hub.http.post(self.upstream["base"] + "/api/boxes/announce", json=payload,
                                           headers={"Authorization": f"Bearer {self.upstream.get('token') or ''}"},
                                           timeout=aiohttp.ClientTimeout(total=20)) as r:
                 if r.status == 200:
@@ -383,7 +477,19 @@ def add_routes(r, hub_of, body_of) -> None:
 
     async def announce(request):
         body = await body_of(request)
-        return web.json_response(await hub_of(request).boxes.add(str(body.get("link") or ""), via="joined"))
+        return web.json_response(await hub_of(request).boxes.add(
+            str(body.get("link") or ""), via="joined", label=str(body.get("label") or "")))
+
+    async def invite(request):
+        origin = request.query.get("origin") or ""
+        kind = request.query.get("kind") or "kaggle"
+        label = request.query.get("label") or ""
+        return web.json_response(hub_of(request).boxes.invite(origin=origin, kind=kind, label=label))
+
+    async def rotate_invite(request):
+        bx = hub_of(request).boxes
+        bx.rotate_join_token()
+        return web.json_response(bx.invite(origin=request.query.get("origin") or ""))
 
     async def set_hub(request):
         body = await body_of(request)
@@ -419,6 +525,8 @@ def add_routes(r, hub_of, body_of) -> None:
 
     r.add_get("/api/box", me)
     r.add_get("/api/boxes", listing)
+    r.add_get("/api/boxes/invite", invite)
+    r.add_post("/api/boxes/invite/rotate", rotate_invite)
     r.add_post("/api/boxes", add)
     r.add_post("/api/boxes/announce", announce)
     r.add_post("/api/boxes/hub", set_hub)

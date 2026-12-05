@@ -58,6 +58,16 @@ LOGS = os.path.join(DATA, "logs")
 RUN = os.path.join(DATA, "run")
 PORT = int(os.environ.get("SABHA_PORT") or 8787)
 TUNNEL = os.environ.get("SABHA_TUNNEL") or "cloudflared"
+
+
+def box_mode() -> str:
+    """'hub' (full box), 'worker' (slim GPU-only node joining a hub), or 'coordinator' (no local GPU)."""
+    m = (os.environ.get("SABHA_MODE") or "").strip().lower()
+    if m in ("hub", "worker", "coordinator"):
+        return m
+    if os.environ.get("SABHA_JOIN"):
+        return "worker"
+    return "hub"
 BOOT = os.path.join(DATA, "boot.json")
 SETTINGS = os.path.join(DATA, "settings.json")
 LAYOUT = os.path.join(RUN, "layout.json")  # which model serves which role on which GPUs (sabha/catalog.py; the app writes it)
@@ -243,7 +253,12 @@ def box_env() -> dict:
         say("the root disk is read-only (Kaggle's scratch quota): caches and temp files go to " + frozen["TMPDIR"].rsplit("/", 1)[0])
         env.update(frozen)
     env["PATH"] = "/usr/local/bin:" + env.get("PATH", "")  # Node 24, dsh and the vllm link live there
-    env.update(SABHA_TOKEN=get_token(), PYTHONUNBUFFERED="1", SABHA_LOGS=LOGS)
+    env.update(SABHA_TOKEN=get_token(), PYTHONUNBUFFERED="1", SABHA_LOGS=LOGS, SABHA_RUN=RUN, SABHA_DATA=DATA)
+    if not env.get("SABHA_CACHE_DIR") and os.path.isdir("/kaggle/input/sabha-cache"):
+        env["SABHA_CACHE_DIR"] = "/kaggle/input/sabha-cache"
+    alt_vllm = os.path.join(DATA, "vllm", "bin", "vllm")
+    if not env.get("VLLM") and not os.path.isfile("/opt/vllm/bin/vllm") and os.path.isfile(alt_vllm):
+        env["VLLM"] = alt_vllm
     hf = (read_json(SETTINGS, {}) or {}).get("hf_token") or ""
     if hf and not env.get("HF_TOKEN"):
         env["HF_TOKEN"] = hf
@@ -396,7 +411,7 @@ def my_default(have: set) -> list[dict]:
 
 def layout(g: list[dict]) -> tuple[list[dict], str]:
     """(models to serve, problem). The saved layout (the app's Models panel) when it fits these GPUs, else the default."""
-    if os.environ.get("SABHA_MODELS", "1") == "0":
+    if os.environ.get("SABHA_MODELS", "1") == "0" or box_mode() == "coordinator":
         return [], ""
     if not g:
         return [], ("No GPU found. In the notebook: Settings > Accelerator > GPU T4 x2, then run the cell again. "
@@ -445,10 +460,12 @@ def session_start() -> float:
 def start_hub() -> str:
     """Start the hub and wait for its link (at most about 2.5 minutes, one retry if the tunnel fails)."""
     link = ""
+    mode = box_mode()
+    extra_flags = ["--worker"] if mode == "worker" else (["--coordinator"] if mode == "coordinator" else [])
     for attempt in (1, 2):
         left_h = max((session_start() + 12 * 3600 - time.time()) / 3600, 0.5)  # the app's countdown: what is left of 12 h
         pid = spawn([sys.executable, "-m", "sabha", "--host", "127.0.0.1", "--port", str(PORT), "--data", DATA,
-                     "--tunnel", TUNNEL, "--session-hours", f"{left_h:.2f}"], os.path.join(LOGS, "hub.log"), fresh_log=True)
+                     "--tunnel", TUNNEL, "--session-hours", f"{left_h:.2f}", *extra_flags], os.path.join(LOGS, "hub.log"), fresh_log=True)
         for _ in range(75):
             time.sleep(1)
             link = hub_link()
@@ -533,14 +550,24 @@ def up() -> str:
     if link.startswith("http://127.0.0.1") and TUNNEL != "none":
         say("WARNING: no tunnel. This link works only on the box itself. Run the cell again in a minute.")
 
+    mode = box_mode()
     if find(SUP_MARK):
         say("The box supervisor is already running.")
     else:
         spawn([sys.executable, os.path.join(APP, "sabha", "box.py"), "supervise"], os.path.join(LOGS, "boot.log"))
-        say("Setting up in the background: tools about 5 min, models ready about 15 to 20 min from now.")
+        if mode == "worker":
+            say("Worker mode: skipping Node/dsh/Drive tools — installing vLLM and loading GPU models (~10-15 min cold, faster with cache).")
+        elif mode == "coordinator":
+            say("Coordinator mode: no local GPU needed — open the link and invite Kaggle/Colab worker boxes from Nirmana.")
+        else:
+            say("Setting up in the background: tools about 5 min, models ready about 15 to 20 min from now.")
     say("")
-    say("Open Sabha:  " + link)
-    say("Keep the link private: whoever has it controls this box. The app shows the setup progress.")
+    if mode == "worker":
+        say("Worker box link (local/relay): " + link)
+        say("Joining team hub: " + (os.environ.get("SABHA_JOIN") or "").split("#")[0])
+    else:
+        say("Open Sabha:  " + link)
+        say("Keep the link private: whoever has it controls this box. The app shows the setup progress.")
     say("")
 
     if os.environ.get("SABHA_KEEPALIVE", "1") == "0":
@@ -624,7 +651,8 @@ class Boot:
 
 
 def run_setup(boot: Boot, want_vllm: bool) -> bool:
-    cmd = ["bash", os.path.join(APP, "scripts", "box_setup.sh")] + ([] if want_vllm else ["--no-vllm"])
+    flags = ([] if want_vllm else ["--no-vllm"]) + (["--worker"] if box_mode() == "worker" else [])
+    cmd = ["bash", os.path.join(APP, "scripts", "box_setup.sh"), *flags]
     last = ""
     with open(os.path.join(LOGS, "setup.log"), "a", encoding="utf-8") as logf:
         p = subprocess.Popen(cmd, cwd=APP, env=box_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -756,7 +784,7 @@ def register(models: list[dict], token: str) -> bool:
             if any(x.get(k) != v for k, v in want.items()):
                 http_json("PATCH", f"{hub}/api/models/{x['id']}", want, token=token)
             ids[role] = x["id"]
-    if ids and not state.get("agents"):
+    if ids and not state.get("agents") and box_mode() != "worker":
         for name, role, want, hue, persona in CREW:
             mid = ids.get(want) or next(iter(ids.values()))
             http_json("POST", hub + "/api/agents", {"name": name, "role": role, "model_id": mid, "harness": "dsh",

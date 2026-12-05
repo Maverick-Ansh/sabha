@@ -83,6 +83,8 @@ class Config:
     session_hours: float = 12.0
     web_dir: Path = WEB_DIR
     research_repo: str = ""  # data repo of the research daemon (missions/<id>/...); "" = no Research view data
+    worker: bool = False     # slim GPU worker node: only serves models + /api/relay + auto-announces to upstream hub
+    coordinator: bool = False  # headless coordinator: no local GPU required; pools teammates' Kaggle boxes
 
 
 class Hub:
@@ -146,16 +148,17 @@ class Hub:
             await seed_demo(self)
         self.models.start()
         self.telemetry.start()
-        self.notifier.start()
-        self.feed.start()
         self.boxes.start()
-        self.desk.start()
-        self.provision.start()
-        self.specialists.loop = asyncio.get_running_loop()  # Talk tools start jobs from worker threads
-        if self.voice.installed():
-            asyncio.get_running_loop().create_task(self.voice.ensure())
-        if not self.cfg.demo:
-            self.drive.sync.pull_later()
+        if not self.cfg.worker:
+            self.notifier.start()
+            self.feed.start()
+            self.desk.start()
+            self.provision.start()
+            self.specialists.loop = asyncio.get_running_loop()  # Talk tools start jobs from worker threads
+            if self.voice.installed():
+                asyncio.get_running_loop().create_task(self.voice.ensure())
+            if not self.cfg.demo:
+                self.drive.sync.pull_later()
         self.store.save_now()
 
     async def close(self) -> None:
@@ -184,6 +187,7 @@ class Hub:
                 "data_dir": str(self.cfg.data_dir),
                 "harnesses": {"dsh": dsh_path() is not None, "mock": True, "chat": True},
                 "research": self.research.available(),
+                "mode": "worker" if self.cfg.worker else ("coordinator" if self.cfg.coordinator else "hub"),
             },
             "models": list(self.store.models.values()),
             "agents": list(self.store.agents.values()),
@@ -310,7 +314,8 @@ def _events_response(lines: list[str], more: bool) -> web.Response:
     return web.Response(text=text, content_type="application/json")
 
 
-def _token_ok(request: web.Request, cfg: Config) -> bool:
+def _token_ok(request: web.Request, hub: Hub) -> bool:
+    cfg = hub.cfg
     if cfg.no_auth:
         return True
     supplied = ""
@@ -325,6 +330,11 @@ def _token_ok(request: web.Request, cfg: Config) -> bool:
         return False
     if hmac.compare_digest(supplied.encode(), cfg.token.encode()):
         return True
+    # scoped worker join token (sabha/boxes.py): can ONLY announce a worker box, nothing else
+    if request.method == "POST" and request.path == "/api/boxes/announce":
+        jt = getattr(hub.boxes, "join_token", "")
+        if jt and hmac.compare_digest(supplied.encode(), jt.encode()):
+            return True
     # agents' token (sabha/provision.py): model provisioning and the hub's fleet LLM router
     scoped = (request.path == "/api/provision" or request.path.startswith("/api/provision/")
               or request.path.startswith("/api/fleet/v1/"))
@@ -355,7 +365,7 @@ async def error_middleware(request: web.Request, handler):
 async def auth_middleware(request: web.Request, handler):
     path = request.path
     if path == "/api" or path.startswith("/api/") or path == "/ws":
-        if not _token_ok(request, _hub(request).cfg):
+        if not _token_ok(request, _hub(request)):
             return json_error(401, "unauthorized")
     return await handler(request)
 

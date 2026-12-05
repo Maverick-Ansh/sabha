@@ -50,6 +50,10 @@ def parse_args(argv=None) -> argparse.Namespace:
                         "reader=http://127.0.0.1:8002/v1 (NAME is also the served name; repeatable; skipped if NAME exists)")
     p.add_argument("--no-think", action="store_true",
                    help="models added with --model get chat_template_kwargs.enable_thinking=false on every request")
+    p.add_argument("--worker", action="store_true",
+                   help="slim GPU worker node: serves models + /api/relay and announces to SABHA_JOIN")
+    p.add_argument("--coordinator", action="store_true",
+                   help="headless coordinator: no local GPU required; pools linked Kaggle/Colab worker boxes")
     p.add_argument("--log-level", default="INFO", help="logging level (default INFO)")
     args = p.parse_args(argv)
     if args.no_auth and args.host not in LOOPBACK:
@@ -173,7 +177,8 @@ def main(argv=None) -> int:
     token = args.token or os.environ.get("SABHA_TOKEN") or secrets.token_urlsafe(18)
     cfg = Config(host=args.host, port=args.port, data_dir=data, token=token, no_auth=args.no_auth,
                  demo=args.demo, session_hours=args.session_hours,
-                 research_repo=str(Path(args.research_repo).expanduser().resolve()) if args.research_repo else "")
+                 research_repo=str(Path(args.research_repo).expanduser().resolve()) if args.research_repo else "",
+                 worker=bool(args.worker), coordinator=bool(args.coordinator))
     try:
         return asyncio.run(serve(cfg, args.tunnel, args.model, args.no_think))
     except KeyboardInterrupt:
