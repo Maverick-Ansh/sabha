@@ -484,6 +484,7 @@ class MissionManager:
         model = self.store.models.get(agent.get("model_id", ""))
         if model is None:
             raise RuntimeError("the agent has no model to plan with")
+        model = self.hub.router.should_route_model(model) or model
         if model.get("kind") == "mock":
             await asyncio.sleep(2.0 / mock_speed())
             return mock_plan(mission["prompt"], agent)
@@ -543,6 +544,8 @@ class MissionManager:
     async def _one_run(self, mission: dict, task: str, resumed: bool, handle: _Handle) -> tuple[bool, str]:
         agent = self.store.agents.get(mission["agent_id"])
         model = self.store.models.get(agent.get("model_id", "")) if agent else None
+        if model is not None:
+            model = self.hub.router.should_route_model(model) or model
         mission["runs"] += 1
         run_no = mission["runs"]
         mission["status"] = "running"

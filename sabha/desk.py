@@ -769,6 +769,7 @@ class Desk:
         model = self._model("deep")
         if model is None or model.get("kind") == "mock":
             return ""
+        model = self.hub.router.should_route_model(model) or model
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         try:
             with exchanges.recording(exchanges.path_for(str(self.hub.cfg.data_dir), "desk", job["id"]), track="lead", step=step):

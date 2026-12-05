@@ -96,11 +96,12 @@ class Specialists:
 
     # ------------------------------------------------------------ jobs
 
-    def _brain(self) -> tuple[str, str]:
-        m = self.hub.nirmana._model_for("deep")
+    def _brain(self) -> tuple[str, str, str]:
+        from .models import api_key
+        m = self.hub.router.fleet_model("deep") or self.hub.nirmana._model_for("deep")
         if not m or not m.get("base_url"):
             raise ApiError(409, "the deep model is not served yet: the orchestrator needs it")
-        return str(m["base_url"]).rstrip("/"), str(m.get("served_name") or m.get("name"))
+        return str(m["base_url"]).rstrip("/"), str(m.get("served_name") or m.get("name")), api_key(m) or "sabha"
 
     def start(self, body: dict) -> dict:
         brief = " ".join(str(body.get("brief") or "").split())
@@ -160,7 +161,7 @@ class Specialists:
 
     def _run_one(self, jid: str) -> None:
         req = json.loads((self.home / jid / "request.json").read_text("utf-8"))
-        url, model = self._brain()
+        url, model, key = self._brain()
         loop = self.loop
 
         def on_step(job, text, data):
@@ -168,7 +169,7 @@ class Specialists:
                   "hired": (job.state.get("hired") or {}).get("hf")}
             if loop:
                 loop.call_soon_threadsafe(self._emit, ev)
-        job = Job(req, self.home, url, model, on_step=on_step)
+        job = Job(req, self.home, url, model, on_step=on_step, brain_key=key)
         job.state["n"] = len(req["items"])
         job.run()
         roster_add(self.home, job)

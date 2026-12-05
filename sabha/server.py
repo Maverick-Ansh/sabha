@@ -41,6 +41,7 @@ from .desk_api import add_routes as add_desk_routes
 from .voice import Voice, add_routes as add_voice_routes
 from .provision import Provisioner, agent_token, add_routes as add_provision_routes
 from .specialists_api import Specialists, add_routes as add_specialist_routes
+from .router import FleetRouter, add_routes as add_fleet_routes
 from . import exchanges
 from .research_feed import ResearchFeed
 from . import catalog
@@ -123,6 +124,7 @@ class Hub:
         self.voice = Voice(self)  # speech in and out, and Listen: documents as spoken conversations (sabha/voice.py)
         self.provision = Provisioner(self)  # models agents add for a job, each tested before use (sabha/provision.py)
         self.specialists = Specialists(self)  # hire a specialist model for a task (sabha/specialists.py)
+        self.router = FleetRouter(self)  # unified OpenAI-compatible multi-box fleet router (sabha/router.py)
         os.environ["SABHA_HUB"] = f"http://127.0.0.1:{cfg.port}"  # the `models` command (sabha/modeltools.py) calls the hub
         os.environ["SABHA_AGENT_TOKEN"] = agent_token(cfg.token)  # it opens /api/provision only
         try:  # dsh drops env names that look like secrets from its shell: the models command reads this copy too
@@ -323,8 +325,9 @@ def _token_ok(request: web.Request, cfg: Config) -> bool:
         return False
     if hmac.compare_digest(supplied.encode(), cfg.token.encode()):
         return True
-    # agents' token (sabha/provision.py): the model routes and nothing else
-    scoped = request.path == "/api/provision" or request.path.startswith("/api/provision/")
+    # agents' token (sabha/provision.py): model provisioning and the hub's fleet LLM router
+    scoped = (request.path == "/api/provision" or request.path.startswith("/api/provision/")
+              or request.path.startswith("/api/fleet/v1/"))
     return scoped and hmac.compare_digest(supplied.encode(), agent_token(cfg.token).encode())
 
 
@@ -1010,6 +1013,7 @@ def create_app(hub: Hub) -> web.Application:
     add_voice_routes(r, _hub, _body)
     add_provision_routes(r, _hub, _body)
     add_specialist_routes(r, _hub, _body)
+    add_fleet_routes(r, _hub, _body)
     r.add_get("/api/exchanges/{scope}/{id}", get_exchanges)
     r.add_get("/api/exchanges/{scope}/{id}/{n}", get_exchange)
     r.add_get("/api/memory/search", memory_search)

@@ -725,6 +725,7 @@ class Nirmana:
         model = self._model_for(st["model"])
         if model is None:
             raise StageError(f"{st['title']}: its model ({st['model'] or 'none'}) is not on the box. Pick another in the flow editor.")
+        model = self.hub.router.should_route_model(model) or model
         rec["model"] = model.get("name") or ""
         if kind == "decide":
             labels = [o["label"] for o in st["options"]]

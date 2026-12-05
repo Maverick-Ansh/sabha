@@ -531,12 +531,12 @@ def evict(repo: str) -> float:
 
 class Job:
     def __init__(self, task: dict, home: Path, brain_url: str, brain_model: str = "deep", bay_gpu: str | None = None,
-                 on_step=None, max_candidates: int = 3, trial_n: int = 3, run_timeout_s: int = 3600):
+                 on_step=None, max_candidates: int = 3, trial_n: int = 3, run_timeout_s: int = 3600, brain_key: str = "sabha"):
         self.task = task
         self.id = task.get("id") or ("sp_" + time.strftime("%m%d_%H%M%S"))
         self.dir = Path(home) / self.id
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.brain = Brain(brain_url, brain_model, self.dir / "exchanges.jsonl")
+        self.brain = Brain(brain_url, brain_model, self.dir / "exchanges.jsonl", api_key=brain_key or "sabha")
         self.hf = HFHub()
         self.bay_gpu = bay_gpu if bay_gpu is not None else os.environ.get("SABHA_BAY_GPU", "1")
         self.on_step = on_step

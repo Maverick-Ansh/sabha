@@ -380,6 +380,7 @@ class CouncilManager:
     async def _speak(self, c: dict, seat: dict, kind: str, prompt: str, max_tokens: int) -> dict | None:
         """One streamed turn. Returns the stored message, or None when the model call failed."""
         agent, model = self._model_of(seat["agent_id"])
+        model = self.hub.router.should_route_model(model) or model
         persona = (agent.get("persona") or "").strip()
         system = RULES.format(name=agent["name"]) + (f"\n\nAbout you: {persona}" if persona else "")
         msg_id = new_id("cm")

@@ -517,6 +517,8 @@ class TalkManager:
             return
         agent = self.store.agents.get(thread.get("agent_id"))
         model = self.store.models.get(agent.get("model_id")) if agent else None
+        if model is not None:
+            model = self.hub.router.should_route_model(model) or model
         text_parts: list[str] = []
         think_parts: list[str] = []
         error = ""
