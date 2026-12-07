@@ -42,6 +42,7 @@ from .voice import Voice, add_routes as add_voice_routes
 from .provision import Provisioner, agent_token, add_routes as add_provision_routes
 from .specialists_api import Specialists, add_routes as add_specialist_routes
 from .team import Team, add_routes as add_team_routes
+from .personal import Personal, add_routes as add_personal_routes
 from .router import FleetRouter, add_routes as add_fleet_routes
 from .worldmodel import WorldModel, add_routes as add_worldmodel_routes
 from . import exchanges
@@ -127,6 +128,7 @@ class Hub:
         self.desk = Desk(self)  # desk jobs: agents working on the drive's files for hours (sabha/desk.py)
         self.voice = Voice(self)  # speech in and out, and Listen: documents as spoken conversations (sabha/voice.py)
         self.provision = Provisioner(self)  # models agents add for a job, each tested before use (sabha/provision.py)
+        self.personal = Personal(self)  # the owner's personal agent: email, calendar, calls, Telegram, voice (sabha/personal/)
         self.team = Team(self)  # a lead agent runs a team while the owner is away (sabha/team.py)
         self.specialists = Specialists(self)  # hire a specialist model for a task (sabha/specialists.py)
         self.router = FleetRouter(self)  # unified OpenAI-compatible multi-box fleet router (sabha/router.py)
@@ -160,6 +162,7 @@ class Hub:
             self.provision.start()
             self.specialists.recover()
             self.team.start()
+            self.personal.loop = asyncio.get_running_loop()  # Talk tools run in threads and hand calls back to the loop
             self.specialists.loop = asyncio.get_running_loop()  # Talk tools start jobs from worker threads
             if self.voice.installed():
                 asyncio.get_running_loop().create_task(self.voice.ensure())
@@ -1032,6 +1035,7 @@ def create_app(hub: Hub) -> web.Application:
     add_voice_routes(r, _hub, _body)
     add_provision_routes(r, _hub, _body)
     add_team_routes(r, _hub, _body)
+    add_personal_routes(r, _hub, _body)
     add_specialist_routes(r, _hub, _body)
     add_fleet_routes(r, _hub, _body)
     add_worldmodel_routes(r, _hub, _body)

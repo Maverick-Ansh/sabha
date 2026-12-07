@@ -54,7 +54,7 @@ CHANNELS = {  # channel -> (fields, secret fields)
     "call": (("provider", "twilio_sid", "twilio_token", "twilio_from", "to", "telegram_user"), ("twilio_token",)),
 }
 LEVELS = ("all", "important", "off")
-IMPORTANT = {"link", "run_done", "problem", "session_ending", "box"}  # box: a linked box went down or came back
+IMPORTANT = {"link", "run_done", "problem", "session_ending", "box", "approval"}  # box: a linked box went down or came back
 CALL_EVENTS = {"run_done", "problem"}
 DEFAULT_LEVEL = {"ntfy": "all", "telegram": "all", "whatsapp": "important", "email": "important", "call": "important"}
 SECRET_ENV = {  # Kaggle / Colab secret name -> (channel, field); box.py imports these
@@ -74,7 +74,9 @@ HELP = ("Sabha on your phone. Commands:\n"
         "/tell <instruction>  tell every research agent something\n"
         "/finish  write the final report now and end the run\n"
         "/stop  stop the run at once\n"
-        "/link  the app link")
+        "/link  the app link\n"
+        "/pending  what your agent waits for you to approve; /approve ID, /deny ID\n"
+        "Anything else (text or a voice note) goes to your personal agent.")
 
 
 def _clip(s: str, n: int) -> str:
@@ -367,6 +369,8 @@ class Notifier:
             msg = u.get("message") or {}
             if str((msg.get("chat") or {}).get("id")) == str(c["chat_id"]) and msg.get("text"):  # only the owner's chat
                 out.append({"text": msg["text"], "date": msg.get("date", 0)})
+            elif str((msg.get("chat") or {}).get("id")) == str(c["chat_id"]) and (msg.get("voice") or msg.get("audio")):
+                out.append({"text": "", "voice": (msg.get("voice") or msg.get("audio"))["file_id"], "date": msg.get("date", 0)})
         return out
 
     async def _telegram_loop(self) -> None:
@@ -381,6 +385,10 @@ class Notifier:
                     await asyncio.sleep(15)
                     continue
                 for m in await asyncio.to_thread(self._tg_poll):
+                    ps = getattr(self.hub, "personal", None)
+                    if ps is not None and (m.get("voice") or not m["text"].strip().startswith("/")):
+                        asyncio.get_running_loop().create_task(ps.on_telegram(m))  # replies by itself, may take a while
+                        continue
                     reply = await self.command(m["text"])
                     if reply:
                         await asyncio.to_thread(self.tg_send, self.ch("telegram")["chat_id"], reply)
@@ -438,6 +446,9 @@ class Notifier:
             return (f"Research started: {r.get('title')}\n"
                     + ("Instant: one pass, about 20 minutes." if mode == "instant" else f"Continuous for {r.get('hours', 0):g} h, in waves.")
                     + " I will text you as it goes.")
+        ps = getattr(hub, "personal", None)
+        if ps is not None and cmd in ("/approve", "/deny", "/pending"):
+            return await ps.command(cmd, arg)
         if t.startswith("/"):
             return "I do not know that command.\n\n" + HELP
         return ("I read commands for now. To start research send:\n/research " + _clip(t, 300) + " for 4h\n\n" + HELP)

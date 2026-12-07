@@ -78,6 +78,10 @@ BEAT_S = 240
 SECRET_NAMES = {"TAVILY_API_KEY": "tavily_key", "HF_TOKEN": "hf_token", "BRAVE_API_KEY": "brave_key", "SERPER_API_KEY": "serper_key",
                 "SABHA_GIT_REPO": "git_repo", "SABHA_GIT_TOKEN": "git_token"}
 NOTIFY = os.path.join(DATA, "notify.json")
+PERSONAL = os.path.join(DATA, "personal", "personal.json")
+PERSONAL_SECRETS = {  # secret name -> (section, field); the same table as ENV in sabha/personal/__init__.py
+    "CALENDAR_ICS_URL": ("calendar", "ics_url"), "IMAP_HOST": ("mail", "imap_host"), "OWNER_NAME": ("owner", "name"),
+    "OWNER_EMAIL": ("owner", "email"), "OWNER_PHONE": ("owner", "phone"), "OWNER_TZ": ("owner", "tz")}
 NOTIFY_SECRETS = {  # secret name -> (channel, field); the same table as SECRET_ENV in sabha/notify.py
     "NTFY_TOPIC": ("ntfy", "topic"), "TELEGRAM_BOT_TOKEN": ("telegram", "bot_token"), "TELEGRAM_CHAT_ID": ("telegram", "chat_id"),
     "WHATSAPP_PHONE": ("whatsapp", "phone"), "CALLMEBOT_KEY": ("whatsapp", "apikey"),
@@ -325,6 +329,19 @@ def import_secrets() -> list[str]:
         if (note.get("call") or {}).get("telegram_user") and not (note["call"].get("twilio_sid")):
             note["call"].setdefault("provider", "telegram")
         write_json(NOTIFY, note, 0o600)
+    pers = read_json(PERSONAL, {}) or {}
+    p_got = []
+    for name, (sec, field) in PERSONAL_SECRETS.items():
+        if (pers.get(sec) or {}).get(field):
+            continue
+        v = secret_once(name)
+        if v:
+            pers.setdefault(sec, {})[field] = v
+            p_got.append(name)
+    if p_got:
+        os.makedirs(os.path.dirname(PERSONAL), exist_ok=True)
+        write_json(PERSONAL, pers, 0o600)
+    n_got += p_got
     if tried:
         try:
             os.makedirs(RUN, exist_ok=True)

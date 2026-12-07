@@ -31,6 +31,7 @@ from .harness.mock import topic_of
 from . import exchanges
 from .models import auth_headers
 from .util import ApiError, mock_speed, new_id, now, short
+from .personal import NAMES as PERSONAL_NAMES, TOOLS as PERSONAL_TOOLS  # the owner's email, calendar, calls
 
 log = logging.getLogger("sabha.talk")
 
@@ -478,7 +479,7 @@ class TalkManager:
         return TALK_RULES.format(
             name=agent.get("name") or "an agent", role=f"Your role in the team: {agent['role']}." if agent.get("role") else "",
             persona=f"Your own angle: {persona}\n" if persona else "", overview=overview, taste=tl,
-            today=time.strftime("%Y-%m-%d"))
+            today=time.strftime("%Y-%m-%d")) + (self.hub.personal.rules() if getattr(self.hub, "personal", None) is not None else "")
 
     def _history(self, thread: dict, agent: dict, model: dict, system: str | None = None) -> list[dict]:
         if system is None:
@@ -586,7 +587,7 @@ class TalkManager:
                 with exchanges.recording(exchanges.path_for(self.hub.cfg.data_dir, "talk", thread["id"]),
                                          track=(self.store.agents.get(thread.get("agent_id") or "") or {}).get("name") or "Talk", asked="you", step=f"reply, step {hop + 1}"):
                     text, _, _ = await stream_chat(self.hub.http, model, msgs, piece, calls=calls,
-                                                   tools=TOOLS if use_tools and hop < MAX_HOPS else None)
+                                                   tools=(TOOLS + PERSONAL_TOOLS) if use_tools and hop < MAX_HOPS else None)
             except ChatError as e:
                 if use_tools and hop == 0 and not text_parts and re.search(r"HTTP 400.*tool", str(e), re.I | re.S):
                     log.info("model %s refused tools; plain chat from now on: %s", model.get("name"), short(str(e), 160))
@@ -678,6 +679,8 @@ class TalkManager:
                      "result": (f"published {pub.group(1).split(' (')[0]} · " if pub else "") + f"{len(text) // 1000}k characters", "url": url})
         if name in ("hire_specialist", "check_specialist"):
             return self._specialist_tool(name, args)
+        if name in PERSONAL_NAMES and getattr(self.hub, "personal", None) is not None:  # email, calendar, calls (sabha/personal/)
+            return self.hub.personal.run_tool(name, args, thread_id)
         return f"There is no tool named {name}.", {"tool": name, "label": f"unknown tool {short(name, 40)}", "result": "failed"}
 
     def _specialist_tool(self, name: str, args: dict) -> tuple[str, dict]:
