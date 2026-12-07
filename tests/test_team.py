@@ -53,7 +53,7 @@ def main() -> None:
     (data / "run" / "layout.json").write_text(json.dumps(LAYOUT))
     port = 8797
     base = f"http://127.0.0.1:{port}"
-    env = dict(os.environ, PYTHONPATH=str(ROOT), SABHA_MOCK_SPEED="15")
+    env = dict(os.environ, PYTHONPATH=str(ROOT), SABHA_MOCK_SPEED="2"  # a lead run lasts ~30 s: the test plays the lead inside it, as a real lead would)
     for k in ("SABHA_DRIVE", "SABHA_HUB", "SABHA_AGENT_TOKEN", "SABHA_MISSION"):
         env.pop(k, None)
     proc = subprocess.Popen([sys.executable, "-m", "sabha", "--demo", "--token", TOKEN, "--port", str(port), "--data", str(data)],
