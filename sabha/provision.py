@@ -59,6 +59,10 @@ TOOL_TEST_S = 900
 LLM_WAIT_S = 1800
 KEEP_IDLE_S = 4 * 3600
 PROBE = {"prompt": "What is 17 times 23? Reply with the number only.", "expect": "391"}
+# a server that shows one of these for FATAL_S is not going to start by itself (the supervisor would retry forever)
+FATAL = re.compile(r"value_error|ValueError|pydantic|NotImplementedError|not supported|does not support|Unrecognized|"
+                   r"out of memory|CUDA error", re.I)
+FATAL_S = 120
 NO_THINK = {"chat_template_kwargs": {"enable_thinking": False}}
 
 
@@ -316,7 +320,7 @@ class Provisioner:
 
     async def _wait_ready(self, rec: dict) -> tuple[bool, str]:
         nm, role = self.hub.nirmana, rec["role"]
-        deadline, last = time.time() + LLM_WAIT_S, ""
+        deadline, last, bad_since = time.time() + LLM_WAIT_S, "", 0.0
         while time.time() < deadline:
             if rec.get("cancel"):
                 return False, "cancelled"
@@ -331,6 +335,12 @@ class Provisioner:
             if detail and detail != last:
                 last = detail
                 self._step(rec, detail)
+            if FATAL.search(detail):
+                bad_since = bad_since or time.time()
+                if time.time() - bad_since > FATAL_S:
+                    return False, f"the server keeps failing to start: {detail[:300]}"
+            else:
+                bad_since = 0.0
             await asyncio.sleep(5)
         return False, f"the server did not answer within {LLM_WAIT_S // 60} minutes"
 

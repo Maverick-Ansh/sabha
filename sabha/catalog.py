@@ -315,7 +315,10 @@ def lookup(hf: str) -> dict:
     if str(quant).lower() in ("nvfp4", "modelopt_fp4"):
         min_sm = 100
     c = cfg.get("text_config") or cfg
-    max_ctx = int(c.get("max_position_embeddings") or 32768)
+    # GPT-2 / BigCode name it n_positions, others max_sequence_length / seq_length / n_ctx (seen live: a GPTBigCode model
+    # with n_positions 8192 was given 16384 and vLLM refused to start it, again and again)
+    max_ctx = int(next((c.get(k) for k in ("max_position_embeddings", "n_positions", "max_sequence_length", "seq_length", "n_ctx",
+                                           "max_seq_len") if isinstance(c.get(k), int) and c.get(k) > 0), 32768))
     return {"hf": hf, "label": hf.split("/")[-1], "family": family_of(hf, arch), "weights_gib": round(size * 1.02, 1),
             "kv_kib": round(_kv_kib(cfg), 1), "min_sm": min_sm, "max_ctx": min(max_ctx, 131072),
             "note": f"{info.get('pipeline_tag') or 'model'}, {int(info.get('downloads') or 0):,} downloads"
