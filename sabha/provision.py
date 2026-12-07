@@ -320,7 +320,7 @@ class Provisioner:
 
     async def _wait_ready(self, rec: dict) -> tuple[bool, str]:
         nm, role = self.hub.nirmana, rec["role"]
-        deadline, last, bad_since = time.time() + LLM_WAIT_S, "", 0.0
+        deadline, last, first_bad, n_bad, bad = time.time() + LLM_WAIT_S, "", 0.0, 0, ""
         while time.time() < deadline:
             if rec.get("cancel"):
                 return False, "cancelled"
@@ -335,12 +335,11 @@ class Provisioner:
             if detail and detail != last:
                 last = detail
                 self._step(rec, detail)
-            if FATAL.search(detail):
-                bad_since = bad_since or time.time()
-                if time.time() - bad_since > FATAL_S:
-                    return False, f"the server keeps failing to start: {detail[:300]}"
-            else:
-                bad_since = 0.0
+                if FATAL.search(detail):  # each supervisor restart logs it again, between other lines
+                    n_bad, bad = n_bad + 1, detail
+                    first_bad = first_bad or time.time()
+            if first_bad and (n_bad >= 3 or time.time() - first_bad > FATAL_S):
+                return False, f"the server keeps failing to start ({n_bad}x): {bad[:300]}"
             await asyncio.sleep(5)
         return False, f"the server did not answer within {LLM_WAIT_S // 60} minutes"
 
