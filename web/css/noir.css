@@ -212,3 +212,6 @@ a:hover { text-decoration-color: var(--link); }
 
 /* ---------- motion: calmer ---------- */
 .msg, .greeting, .mcard { animation-duration: 260ms; }
+
+/* the Talk field is the composer itself: no box inside the box */
+.talk-input, .talk-input:focus { background: none !important; border: 0 !important; box-shadow: none !important; border-radius: 0; padding-left: 0; }
