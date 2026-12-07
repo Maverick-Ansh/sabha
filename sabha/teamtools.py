@@ -75,6 +75,11 @@ def cmd_free(a) -> int:
 
 
 def cmd_send(a) -> int:
+    if "/" in (a.model or ""):  # a Hugging Face id where a seat name belongs: the model was never loaded
+        raise SystemExit(f"team: {a.model} is not loaded, so it has no seat yet. Load it first:\n"
+                         f"  models add {a.model} --kind llm --why \"...\"\n"
+                         "It waits until the model is tested and ready (a new model takes 5 to 15 minutes) and prints its "
+                         "seat name (m3, m4, ...). Then: team send AGENT \"task\" --model m3")
     task = a.task if a.task != "-" else sys.stdin.read()
     d = hub("POST", "/api/team/agent/send", {"mission": me(), "agent": a.agent, "task": task, "model": a.model or "", "title": a.title or ""})
     s = d["sent"]
@@ -136,6 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("fit")
     p.add_argument("hf")
     p.add_argument("--ctx", type=int, default=16384)
+    p.add_argument("--kind", default="llm", help=argparse.SUPPRESS)  # agents type it by habit from `models`; fit is llm only
     p = sub.add_parser("free")
     p.add_argument("role")
     p = sub.add_parser("send", help='team send AGENT "task" [--model ROLE] [--title T]  (task "-" reads it from stdin)')

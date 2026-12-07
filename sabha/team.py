@@ -179,7 +179,10 @@ class Team:
         if self.hub.cfg.demo:
             return (hm is not None or role in {s.get("role") for s in self._layout_servers()}), ""
         if not any(s.get("role") == role for s in self._layout_servers()):
-            return False, f"no {role} seat on the box (see `team gpus`)"
+            if "/" in role:  # a Hugging Face id instead of a seat: the model is not loaded yet
+                return False, (f"{role} is not loaded. Load it first: models add {role} --kind llm (it waits until the model "
+                               "is tested and ready), then pass the seat name it prints (m3, m4, ...) to --model")
+            return False, f"no {role} seat on the box (seats: {', '.join(str(s.get('role')) for s in self._layout_servers())}; see `team gpus`)"
         st = {s.get("id"): s for s in read_boot(self.hub.cfg.data_dir).get("steps") or []}.get("model:" + role) or {}
         if st.get("status") not in ("ready", "done") or hm is None:
             return False, f"{role} is not ready yet ({st.get('status') or 'unknown'}: {str(st.get('detail') or '')[:120]})"
