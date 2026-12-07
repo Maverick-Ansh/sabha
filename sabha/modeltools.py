@@ -115,7 +115,8 @@ def cmd_find(a) -> int:
 
 def cmd_add(a) -> int:
     body = {"hf": a.hf, "kind": a.kind or "", "task": a.task or "", "why": a.why or "",
-            "by": os.environ.get("SABHA_AGENT_NAME") or os.environ.get("SABHA_MISSION") or "agent"}
+            "by": os.environ.get("SABHA_AGENT_NAME") or os.environ.get("SABHA_MISSION") or "agent",
+            "mission": os.environ.get("SABHA_MISSION") or ""}
     if a.probe:
         body["probe"] = {"prompt": a.probe, "expect": a.expect or ""}
     rec = hub("POST", "/api/provision", body)

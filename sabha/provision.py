@@ -190,7 +190,7 @@ class Provisioner:
             if not probe["prompt"]:
                 probe = None
         rec = {"id": new_id("pm"), "hf": hf, "kind": kind, "task": str(body.get("task") or "")[:40], "why": str(body.get("why") or "")[:500],
-               "by": str(body.get("by") or "owner")[:80], "probe": probe, "ctx": int(body.get("ctx") or 0) or None,
+               "by": str(body.get("by") or "owner")[:80], "mission": str(body.get("mission") or "")[:40], "probe": probe, "ctx": int(body.get("ctx") or 0) or None,
                "status": "queued", "steps": [], "error": "", "test": None, "role": None, "label": hf.split("/")[-1],
                "created": now(), "updated": now(), "tries": 0, "last_used": None}
         self.recs[rec["id"]] = rec

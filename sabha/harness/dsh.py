@@ -52,7 +52,9 @@ TOOLS = {"websearch": ("webtools", "search"), "papers": ("webtools", "papers"), 
          "data": ("desktools", "data"), "sql": ("desktools", "sql"), "docs": ("desktools", "docs"),
          "finding": ("desktools", "finding"),
          # models the work needs, each tested by the hub before use (sabha/modeltools.py, sabha/provision.py)
-         "models": ("modeltools", "")}
+         "models": ("modeltools", ""),
+         # a lead agent runs a team while the owner is away (sabha/teamtools.py, sabha/team.py)
+         "team": ("teamtools", "")}
 
 
 def install_tools(data_dir: Path) -> Path:

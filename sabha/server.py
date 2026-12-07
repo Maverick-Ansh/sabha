@@ -41,6 +41,7 @@ from .desk_api import add_routes as add_desk_routes
 from .voice import Voice, add_routes as add_voice_routes
 from .provision import Provisioner, agent_token, add_routes as add_provision_routes
 from .specialists_api import Specialists, add_routes as add_specialist_routes
+from .team import Team, add_routes as add_team_routes
 from .router import FleetRouter, add_routes as add_fleet_routes
 from .worldmodel import WorldModel, add_routes as add_worldmodel_routes
 from . import exchanges
@@ -126,6 +127,7 @@ class Hub:
         self.desk = Desk(self)  # desk jobs: agents working on the drive's files for hours (sabha/desk.py)
         self.voice = Voice(self)  # speech in and out, and Listen: documents as spoken conversations (sabha/voice.py)
         self.provision = Provisioner(self)  # models agents add for a job, each tested before use (sabha/provision.py)
+        self.team = Team(self)  # a lead agent runs a team while the owner is away (sabha/team.py)
         self.specialists = Specialists(self)  # hire a specialist model for a task (sabha/specialists.py)
         self.router = FleetRouter(self)  # unified OpenAI-compatible multi-box fleet router (sabha/router.py)
         self.worldmodel = WorldModel(self)  # ADITI Core v1.0 / Shrishti epistemic world model (sabha/worldmodel/)
@@ -157,6 +159,7 @@ class Hub:
             self.desk.start()
             self.provision.start()
             self.specialists.recover()
+            self.team.start()
             self.specialists.loop = asyncio.get_running_loop()  # Talk tools start jobs from worker threads
             if self.voice.installed():
                 asyncio.get_running_loop().create_task(self.voice.ensure())
@@ -168,6 +171,7 @@ class Hub:
         await self.worldmodel.close()
         await self.desk.close()
         await self.provision.close()
+        await self.team.close()
         await self.boxes.close()
         await self.nirmana.close()
         await self.notifier.close()
@@ -341,7 +345,7 @@ def _token_ok(request: web.Request, hub: Hub) -> bool:
             return True
     # agents' token (sabha/provision.py): model provisioning, fleet LLM router, and world model deliberation
     scoped = (request.path == "/api/provision" or request.path.startswith("/api/provision/")
-              or request.path.startswith("/api/fleet/v1/")
+              or request.path.startswith("/api/fleet/v1/") or request.path.startswith("/api/team/agent/")
               or request.path in ("/api/worldmodel", "/api/worldmodel/deliberate", "/api/worldmodel/workflow"))
     return scoped and hmac.compare_digest(supplied.encode(), agent_token(cfg.token).encode())
 
@@ -1027,6 +1031,7 @@ def create_app(hub: Hub) -> web.Application:
     add_desk_routes(r, _hub, _body)
     add_voice_routes(r, _hub, _body)
     add_provision_routes(r, _hub, _body)
+    add_team_routes(r, _hub, _body)
     add_specialist_routes(r, _hub, _body)
     add_fleet_routes(r, _hub, _body)
     add_worldmodel_routes(r, _hub, _body)

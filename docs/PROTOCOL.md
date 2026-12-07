@@ -892,3 +892,32 @@ First-class scalar energy-based world model ingrained into Sabha: 3-band residua
 | `POST /api/worldmodel/workflow` | master or `agent_token` | `{goal, state?, k=4, role="deep", task_type="code"\|"sql"\|"plan", temperature=0.7}` — samples `k` candidates in parallel via Sabha's `/api/fleet/v1` router (e.g. `Qwen3.5-9B` on GPU 0) and gates/ranks them via the loaded world model (e.g. GPU 1). |
 
 Training & zero-leak evaluation CLI: `python -m sabha.worldmodel.train --out <data>/worldmodel --device cuda:1`. Events: `worldmodel.loaded`, `worldmodel.unloaded`, `worldmodel.decision`, `worldmodel.sculpted`.
+
+
+## 30. Team: a lead agent runs a team while the owner is away (`sabha/team.py`, `sabha/teamtools.py`)
+
+The owner gives a goal, a time budget and the seats it lends. The lead (a Work mission, crew Lead by default) sees the
+GPUs, chooses and loads the models the work needs, sends tasks to other agents, is woken with their results, and
+writes REPORT.md. When it finishes, the team **returns by itself**: models its agents added leave, lent seats are put
+back exactly as they were (the `layout.json` server entries saved at start), the owner gets a `run_done` alert and a
+Talk card. State: `<data>/team/teams.json`. All team missions share the folder `<data>/team/<id>/`.
+
+| Route | Token | Body / result |
+|---|---|---|
+| `POST /api/team` | owner | `{goal, hours=2 (0.05..12), lend:[role...], agent="Lead", title?, thread_id?}` -> team. The lead's own seat cannot be lent. |
+| `GET /api/team`, `GET /api/team/{id}` | owner | teams with `status` working\|returning\|returned, `members[]` (live mission status + result start), `log[]`, `report`, `returned {removed, restored, why}` |
+| `POST /api/team/{id}/stop` | owner | call the team back now: stop every mission, return. |
+| `GET /api/team/agent/gpus?mission=` | agent | per GPU: `total_gb`, `free_gb` (real, from telemetry), `layout_share_free`, `seats[] {role, label, hf, ctx, status, lent, added_by_agent}` |
+| `POST /api/team/agent/fit` | agent | `{mission, hf, ctx?}` -> per GPU option `{gpus, fits, ctx_fit, why}` (layout AND real free memory) |
+| `POST /api/team/agent/free` | agent (lead) | `{mission, role}`: a LENT seat only; removes its server and waits (<=120 s) until its memory is really free |
+| `POST /api/team/agent/send` | agent (lead) | `{mission, agent, task, model?: role, title?}` -> worker mission on that seat's model (`mission.model_id`); at most 6 running, 24 in all |
+| `GET /api/team/agent/status?mission=` | agent | members with status, seconds, result start; `left_s` to the deadline |
+| `POST /api/team/agent/result` | agent | `{mission, id or n}` -> whole result text; marks it delivered when the lead reads a finished one |
+| `POST /api/team/agent/stop` | agent (lead) | `{mission, id or n}` |
+
+The loop: a worker or the lead ends a run -> `missions._card_on_end` -> `Team.mission_ended` -> when every worker has
+finished, results the lead has not seen go to it as ONE mission note (it resumes on the same session; MAX_WAKES 16).
+When the lead has finished, no worker is running and every result was delivered -> return. A watchdog (20 s) handles
+the deadline (stop workers, one "TIME IS UP" note to the lead; GRACE 20 min later stop the lead and return) and teams
+whose missions a hub restart stopped. Models are tied to a team through the provision record's `mission` (the
+`models add` command sends `SABHA_MISSION`). Events: `team.updated {team}`. Test: `python3 tests/test_team.py`.

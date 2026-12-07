@@ -269,7 +269,7 @@ class MissionManager:
         mid = new_id("ms")
         # desk jobs (sabha/desk.py) run many missions in ONE shared workspace with extra env for the drive tools
         shared = body.get("_workspace")
-        shared = shared if isinstance(shared, str) and shared.startswith("desk/") and ".." not in shared else ""
+        shared = shared if isinstance(shared, str) and shared.startswith(("desk/", "team/")) and ".." not in shared else ""
         env = body.get("_env") if isinstance(body.get("_env"), dict) else {}
         mission = {
             "id": mid,
@@ -293,6 +293,7 @@ class MissionManager:
                       "prompt_tokens": 0, "completion_tokens": 0},
             "notes": [],
             "thread_id": thread_id,
+            "model_id": body.get("_model_id") if isinstance(body.get("_model_id"), str) else None,  # team workers: the lead picks the model
         }
         if mission["require_plan_approval"]:
             mission["status"] = "planning"
@@ -543,7 +544,7 @@ class MissionManager:
 
     async def _one_run(self, mission: dict, task: str, resumed: bool, handle: _Handle) -> tuple[bool, str]:
         agent = self.store.agents.get(mission["agent_id"])
-        model = self.store.models.get(agent.get("model_id", "")) if agent else None
+        model = self.store.models.get(mission.get("model_id") or (agent or {}).get("model_id", "")) if agent else None
         if model is not None:
             model = self.hub.router.should_route_model(model) or model
         mission["runs"] += 1
@@ -685,6 +686,9 @@ class MissionManager:
 
     def _card_on_end(self, mission: dict) -> None:
         """The "it hits back when done" loop: a final card in the Talk thread."""
+        team = getattr(self.hub, "team", None)
+        if team is not None:  # a team lead or worker ended a run (sabha/team.py)
+            team.mission_ended(mission)
         thread_id = mission.get("thread_id")
         if not thread_id:
             return
