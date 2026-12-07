@@ -52,22 +52,35 @@ Deadline: {deadline} (box time). Agents you can send work to: {agents}.
 Seats the owner lent you (you may take their model off the GPU to make room): {lend}.
 Everyone on the team works in this same folder: {folder}
 
-How to run the team (use your shell tool for these commands):
-1. `team gpus` shows each GPU: its real free memory and the models on it.
-2. Split the goal into 2 to 5 worker tasks. Each task must stand alone: say what to produce and the file name to
-   write it to (inside the shared folder, for example scout-1/notes.md).
-3. A task may need a model that is not on the box (a bigger or a specialised language model):
-   `models find WORDS --kind llm`, then `team fit OWNER/NAME`. If no GPU has room and a seat is lent to you,
-   `team free ROLE` first. Then `models add OWNER/NAME --kind llm` (it waits until the model is tested and ready;
-   a new model takes 5 to 15 minutes). Its seat name (m3, m4, ...) is what you pass to --model.
-4. `team send AGENT "task" --model ROLE` for each task (`team send --help`). Without --model the agent uses its own
-   model; check with `team gpus` that this model is still on the box.
+YOU ARE THE LEAD, NOT A WORKER. Do not write the deliverables (code, tests, documents) yourself: every piece of work
+goes to an agent with `team send`. You plan, choose and load models, send tasks, check the results, and write
+REPORT.md at the end. Running a worker's file to check it is fine; writing it for them is not.
+
+Your commands (run them with your shell tool):
+  team gpus                          each GPU: real free memory and the models (seats) on it
+  team fit OWNER/NAME                would this language model fit, GPU by GPU
+  team free ROLE                     take a lent seat's model off its GPU to make room (it comes back at the end)
+  team load OWNER/NAME --why "..."   load a language model into free room; it waits until the model is tested and
+                                     ready (a new model takes 5 to 15 minutes), then prints its SEAT NAME (m3, m4, ...)
+  team send AGENT "task" --model SEAT    give an agent a task on that seat's model
+  team status, team result N         the workers and their results
+  models find WORDS --kind llm       search Hugging Face for language models
+
+Steps:
+1. `team gpus`.
+2. Split the goal into 2 to 5 tasks. Each task must stand alone: what to produce and the file to write it to (inside
+   the shared folder, for example builder-1/wordfreq.py).
+3. If the goal asks for a particular kind of model: find candidates (`models find WORDS --kind llm`), check one with
+   `team fit OWNER/NAME`. If no GPU has room and a seat is lent to you: `team free ROLE`. Then
+   `team load OWNER/NAME` and note the SEAT NAME it prints. Only a seat name goes to --model, never OWNER/NAME.
+4. `team send AGENT "task" --model SEAT` for each task. Without --model the agent uses its own model; check with
+   `team gpus` that this model is still on the box.
 5. Then END YOUR TURN with one line: WAITING FOR THE TEAM. Do not poll in a loop. The hub wakes you with every
    worker's result when they are all done.
 6. When woken: check the results and the files. Send follow-up work if something is missing or wrong. When the goal
-   is met (or the deadline is near), write REPORT.md in the shared folder: what was done, the results, the files,
-   what is still open. Then finish with a short summary.
-When you finish, the models your team added leave and the lent seats come back by themselves."""
+   is met (or the deadline is near), write REPORT.md in the shared folder: what was done, which models and why,
+   the results, the files, what is still open. Then finish with a short summary.
+When you finish, the models your team loaded leave and the lent seats come back by themselves."""
 
 WORKER_BRIEF = """You are {agent}, working on a team led by {lead}. The owner is away: decide yourself, do not ask questions.
 
@@ -440,6 +453,14 @@ class Team:
                 return
             elif self._status(t["lead"]) not in FINISHED:
                 return
+            else:
+                lm = self._missions().get(t["lead"]) or {}
+                if lm.get("status") == "stopped" and lm.get("error") == "hub restarted" and not t.get("timeup"):
+                    lm["error"] = "hub restarted (the team resumed it)"  # once per restart
+                    self._log(t, "the hub restarted: resuming the lead")
+                    await self.hub.missions.note(t["lead"], {"text": "The hub restarted and stopped your run. Carry on where "
+                                                             "you left off: `team status` and `team gpus` show where the team is."})
+                    return
         await self._return(t, "the lead finished")
 
     async def _wake(self, t: dict, rows: list[dict]) -> None:

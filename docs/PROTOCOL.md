@@ -910,6 +910,7 @@ Talk card. State: `<data>/team/teams.json`. All team missions share the folder `
 | `GET /api/team/agent/gpus?mission=` | agent | per GPU: `total_gb`, `free_gb` (real, from telemetry), `layout_share_free`, `seats[] {role, label, hf, ctx, status, lent, added_by_agent}` |
 | `POST /api/team/agent/fit` | agent | `{mission, hf, ctx?}` -> per GPU option `{gpus, fits, ctx_fit, why}` (layout AND real free memory) |
 | `POST /api/team/agent/free` | agent (lead) | `{mission, role}`: a LENT seat only; removes its server and waits (<=120 s) until its memory is really free |
+| `team load OWNER/NAME` (CLI) | agent (lead) | `POST /api/provision {hf, kind: llm, mission}` + polls until ready; prints the SEAT name (m3, ...) for `--model` |
 | `POST /api/team/agent/send` | agent (lead) | `{mission, agent, task, model?: role, title?}` -> worker mission on that seat's model (`mission.model_id`); at most 6 running, 24 in all |
 | `GET /api/team/agent/status?mission=` | agent | members with status, seconds, result start; `left_s` to the deadline |
 | `POST /api/team/agent/result` | agent | `{mission, id or n}` -> whole result text; marks it delivered when the lead reads a finished one |

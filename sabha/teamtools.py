@@ -3,6 +3,7 @@
   team gpus                          each GPU: real free memory, the models on it, which seats are lent to the team
   team fit OWNER/NAME [--ctx N]      would this language model fit here, GPU by GPU
   team free ROLE                     take a lent seat's model off its GPU (it comes back when the team returns)
+  team load OWNER/NAME [--why T]     load a language model into free room, wait until tested, print its SEAT (m3, ...)
   team send AGENT "task" [--model ROLE] [--title T]
                                      start a worker: AGENT is a name (Scout, Builder, ...), ROLE a seat (deep, reader, m3)
   team status                        every worker: running or finished, and the start of its result
@@ -10,7 +11,7 @@
   team result N                      worker N's whole final text
   team stop N                        stop worker N
 
-To load a new model into free room use `models add OWNER/NAME --kind llm` (sabha/modeltools.py).
+`models find WORDS --kind llm` (sabha/modeltools.py) searches Hugging Face for candidates.
 """
 
 from __future__ import annotations
@@ -74,10 +75,41 @@ def cmd_free(a) -> int:
     return 0
 
 
+def cmd_load(a) -> int:
+    """Load a language model into free room (sabha/provision.py sizes, places, starts and tests it), then print its seat."""
+    hf = a.hf.strip().strip("/")
+    if hf.startswith("https://huggingface.co/"):
+        hf = hf[len("https://huggingface.co/"):].strip("/")
+    rec = hub("POST", "/api/provision", {"hf": hf, "kind": "llm", "why": a.why or "", "mission": me(),
+                                         "by": os.environ.get("SABHA_AGENT_NAME") or "lead"})
+    print(f"Loading {hf} (the hub sizes it, places it on a GPU with room, starts it and tests it; a model new to the box "
+          "takes 5 to 15 minutes)...", flush=True)
+    seen, end = 0, time.time() + min(max(a.wait, 60), 2400)
+    while True:
+        for s in (rec.get("steps") or [])[seen:]:
+            print(f"  . {s['text']}", flush=True)
+        seen = len(rec.get("steps") or [])
+        if rec["status"] in ("ready", "failed", "no_room", "removed"):
+            break
+        if time.time() > end:
+            print(f"Still {rec['status']}. It carries on by itself: run `team load {hf}` again later to see it (it does not load twice).")
+            return 0
+        time.sleep(5)
+        rec = hub("GET", f"/api/provision/{rec['id']}")
+    if rec["status"] == "ready":
+        print(f"\nREADY. Seat name: {rec['role']} (GPU {','.join(map(str, rec.get('gpus') or []))}).\n"
+              f"Give it work: team send AGENT \"task\" --model {rec['role']}")
+        return 0
+    print(f"\n{rec['status'].upper()}: {rec.get('error') or ''}")
+    if rec["status"] == "no_room":
+        print("Make room: `team free ROLE` (a seat lent to you), or pick a smaller model (`team fit OWNER/NAME`).")
+    return 1
+
+
 def cmd_send(a) -> int:
     if "/" in (a.model or ""):  # a Hugging Face id where a seat name belongs: the model was never loaded
         raise SystemExit(f"team: {a.model} is not loaded, so it has no seat yet. Load it first:\n"
-                         f"  models add {a.model} --kind llm --why \"...\"\n"
+                         f"  team load {a.model} --why \"...\"\n"
                          "It waits until the model is tested and ready (a new model takes 5 to 15 minutes) and prints its "
                          "seat name (m3, m4, ...). Then: team send AGENT \"task\" --model m3")
     task = a.task if a.task != "-" else sys.stdin.read()
@@ -144,6 +176,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--kind", default="llm", help=argparse.SUPPRESS)  # agents type it by habit from `models`; fit is llm only
     p = sub.add_parser("free")
     p.add_argument("role")
+    p = sub.add_parser("load", help='team load OWNER/NAME [--why TEXT]: load a language model, print its seat')
+    p.add_argument("hf")
+    p.add_argument("--why", default="")
+    p.add_argument("--kind", default="llm", help=argparse.SUPPRESS)
+    p.add_argument("--wait", type=int, default=2400)
     p = sub.add_parser("send", help='team send AGENT "task" [--model ROLE] [--title T]  (task "-" reads it from stdin)')
     p.add_argument("agent")
     p.add_argument("task")
@@ -157,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("stop")
     p.add_argument("id")
     a = ap.parse_args(argv)
-    fn = {"gpus": cmd_gpus, "fit": cmd_fit, "free": cmd_free, "send": cmd_send, "status": cmd_status,
+    fn = {"gpus": cmd_gpus, "fit": cmd_fit, "free": cmd_free, "load": cmd_load, "send": cmd_send, "status": cmd_status,
           "wait": cmd_wait, "result": cmd_result, "stop": cmd_stop}.get(a.cmd or "status")
     return fn(a)
 
