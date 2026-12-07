@@ -47,12 +47,14 @@
 .r-tile-top { display: flex; align-items: center; gap: 8px; min-height: 22px; }
 .r-tid { color: var(--ink-3); }
 .r-orb { position: relative; width: 10px; height: 10px; border-radius: 50%; flex: none;
-  background: radial-gradient(circle at 35% 30%, var(--white) 0 12%, var(--hue) 55%, var(--hue-deep) 100%); box-shadow: 0 0 10px rgba(var(--hue-rgb), .5); }
+  background: radial-gradient(circle, rgba(255, 255, 255, .55) 0%, var(--hue) 66%, rgba(var(--hue-rgb), .9) 100%);
+  box-shadow: 0 0 0 2.5px rgba(var(--hue-rgb), .18), 0 0 10px rgba(var(--hue-rgb), .6); }
 .r-tile.working .r-orb::after, .r-orb.working::after { content: ""; position: absolute; inset: -4px; border-radius: 50%;
   border: 1.5px solid rgba(var(--hue-rgb), .6); animation: r-ping 1.9s var(--ease) infinite; }
 .r-tile.paused .r-orb, .r-tile.offline .r-orb, .r-tile.saturated .r-orb, .r-orb.paused, .r-orb.offline, .r-orb.saturated { background: var(--ink-3); box-shadow: none; }
 .r-orb.lg { width: 16px; height: 16px; margin: 0 2px 0 4px; }
-.r-orb.core { background: radial-gradient(circle at 34% 30%, #fff 0 8%, var(--core-a) 45%, var(--core-b) 100%); box-shadow: 0 0 14px rgba(var(--core-b-rgb), .55); }
+.r-orb.core { background: radial-gradient(circle, rgba(255, 255, 255, .52) 0%, var(--core-b) 52%, var(--core-a) 100%);
+  box-shadow: 0 0 0 3px rgba(var(--core-a-rgb), .2), 0 0 14px rgba(var(--core-b-rgb), .6); }
 .r-state { font: 600 10.5px/1 var(--f-ui); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; padding: 5px 9px; border-radius: var(--r-pill);
   color: var(--ink-3); background: rgba(var(--ink-rgb), .05); }
 .r-tile.working .r-state { color: var(--hue-deep); background: rgba(var(--hue-rgb), .14); }

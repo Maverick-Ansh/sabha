@@ -164,26 +164,32 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     ctx.clearRect(0, 0, W, H);
 
     // soft light, then the lotus itself
+    const dark = BLEND === 'screen';
     ctx.globalCompositeOperation = 'source-over';
-    glow(cx, cy, R * 1.12, SUN, 0.09 + Math.min(0.08, running * 0.02));
-    glow(cx, cy - R * 0.2, R * 0.8, CORAL, 0.05);
+    glow(cx, cy, R * 1.15, SUN, (dark ? 0.13 : 0.09) + Math.min(0.08, running * 0.02));
+    glow(cx, cy - R * 0.2, R * 0.82, CORAL, dark ? 0.07 : 0.05);
     const open = reduce.matches ? 1 : bloomAt < 0 ? 0 : Math.min(1, (t - bloomAt) / 1.9);
     const N = STATIONS.length, step = TAU / N;
     const drift = reduce.matches ? 0 : Math.sin(t * 0.11) * 0.05;
     for (let i = 0; i < N; i++) {
       const pl = pulses[STATIONS[i]], age = pl ? t - pl.t : 9;
-      petal(-Math.PI / 2 + i * step, R * 0.99, R * 0.47, 0.115, 0.045, open, i, t, age < 1.6 ? { rgb: pl.rgb, a: 0.26 * (1 - age / 1.6) } : null);
+      petal(-Math.PI / 2 + i * step, R * 0.99, R * 0.47, dark ? 0.14 : 0.115, dark ? 0.032 : 0.045, open, i, t,
+        age < 1.1 ? { rgb: pl.rgb, a: 0.14 * (1 - age / 1.1) } : null, dark ? 0.28 : 0.7);
     }
-    for (let i = 0; i < N; i++) petal(-Math.PI / 2 + (i + 0.5) * step + drift, R * 0.6, R * 0.3, 0.12, 0.06, open, i + 3, t);
+    for (let i = 0; i < N; i++) {
+      petal(-Math.PI / 2 + (i + 0.5) * step + drift, R * 0.6, R * 0.3, dark ? 0.13 : 0.12, dark ? 0.028 : 0.06, open, i + 3, t,
+        null, dark ? 0.15 : 0.55);
+    }
 
     // the ring, with one slow glint running round it
     ctx.lineWidth = 1;
-    ctx.strokeStyle = rgba(SUN, 0.2 * open); ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = rgba(SUN, (dark ? 0.16 : 0.2) * open); ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
     if (ctx.createConicGradient && open === 1) {
       const sweep = reduce.matches ? -0.6 : t * 0.22;
       const g = ctx.createConicGradient(sweep, cx, cy);
-      g.addColorStop(0, rgba(SUN, 0)); g.addColorStop(0.09, rgba(SUN, 0.55)); g.addColorStop(0.1, rgba(SUN, 0)); g.addColorStop(1, rgba(SUN, 0));
-      ctx.strokeStyle = g; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke(); ctx.lineWidth = 1;
+      g.addColorStop(0, rgba(SUN, 0)); g.addColorStop(0.07, rgba(SUN, dark ? 0.38 : 0.55));
+      g.addColorStop(0.095, rgba(CORAL, dark ? 0.48 : 0.5)); g.addColorStop(0.11, rgba(SUN, 0)); g.addColorStop(1, rgba(SUN, 0));
+      ctx.strokeStyle = g; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke(); ctx.lineWidth = 1;
     }
 
     // agent orbit guides + trails
@@ -194,9 +200,9 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
       ctx.beginPath(); ctx.arc(cx, cy, o.radius, 0, TAU); ctx.stroke();
       if (o.energy > 0.05 && !dim) {
         ctx.lineCap = 'round';
-        for (let i = 0; i < 10; i++) {
-          const a0 = o.angle - (i + 1) * 0.07 * o.dir, a1 = o.angle - i * 0.07 * o.dir;
-          ctx.strokeStyle = rgba(o.rgb, (1 - i / 10) * 0.5 * o.energy); ctx.lineWidth = 2.6 * (1 - i / 12);
+        for (let i = 0; i < 5; i++) {
+          const a0 = o.angle - (i + 1) * 0.032 * o.dir, a1 = o.angle - i * 0.032 * o.dir;
+          ctx.strokeStyle = rgba(o.rgb, (1 - i / 5) * 0.24 * o.energy); ctx.lineWidth = 1.5 * (1 - i / 6);
           ctx.beginPath(); ctx.arc(cx, cy, o.radius, Math.min(a0, a1), Math.max(a0, a1)); ctx.stroke();
         }
         ctx.lineCap = 'butt';
@@ -208,20 +214,24 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     for (const name of STATIONS) {
       const p = stationPos(name), pl = pulses[name];
       const age = pl ? t - pl.t : 9;
-      if (age < 1.4) {
-        const k = age / 1.4;
-        ctx.strokeStyle = rgba(pl.rgb, 0.55 * (1 - k)); ctx.lineWidth = 1.4;
-        ctx.beginPath(); ctx.arc(p.x, p.y, 6 + k * 18, 0, TAU); ctx.stroke();
-        glow(p.x, p.y, 20, pl.rgb, 0.35 * (1 - k));
+      if (age < 1.0) {
+        const k = age / 1.0;
+        ctx.strokeStyle = rgba(pl.rgb, 0.36 * (1 - k)); ctx.lineWidth = 1.1;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 5 + k * 13, 0, TAU); ctx.stroke();
+        glow(p.x, p.y, 13, pl.rgb, 0.2 * (1 - k));
       }
       ctx.globalAlpha = open;
       ctx.fillStyle = age < 1.4 ? rgba(pl.rgb, 1) : rgba(DISC, 1);
-      ctx.strokeStyle = age < 1.4 ? rgba(pl.rgb, 1) : rgba(SUN, 0.55); ctx.lineWidth = 1.2;
+      ctx.strokeStyle = age < 1.4 ? rgba(pl.rgb, 1) : rgba(SUN, dark ? 0.48 : 0.55); ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, TAU); ctx.fill(); ctx.stroke();
+      if (dark && age >= 1.4) {
+        ctx.fillStyle = rgba(CORAL, 0.55);
+        ctx.beginPath(); ctx.arc(p.x, p.y, 1.4, 0, TAU); ctx.fill();
+      }
       const lx = cx + Math.cos(p.a) * (R + 18), ly = cy + Math.sin(p.a) * (R + 18);
       ctx.font = `600 10px ${SANS}`;
       ctx.textAlign = Math.abs(Math.cos(p.a)) < 0.3 ? 'center' : Math.cos(p.a) > 0 ? 'left' : 'right';
-      ctx.fillStyle = rgba(INK, age < 1.4 ? 0.85 : 0.55);
+      ctx.fillStyle = rgba(INK, age < 1.4 ? 0.92 : dark ? 0.62 : 0.55);
       spaced(name.toUpperCase(), lx, ly);
       ctx.globalAlpha = 1;
     }
@@ -245,7 +255,14 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     disc.addColorStop(0, rgba(DISC, 1)); disc.addColorStop(1, rgba(DISC, 0.96));
     ctx.fillStyle = disc; ctx.beginPath(); ctx.arc(cx, cy, dR, 0, TAU); ctx.fill();
     ctx.restore();
-    ctx.strokeStyle = rgba(DISC, 0.95); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, dR, 0, TAU); ctx.stroke();
+    if (dark) {
+      const rim = ctx.createLinearGradient(cx, cy - dR, cx, cy + dR);
+      rim.addColorStop(0, rgba(CORAL, 0.38)); rim.addColorStop(0.55, rgba(SUN, 0.24)); rim.addColorStop(1, rgba(SUN, 0.12));
+      ctx.strokeStyle = rim; ctx.lineWidth = 1.25;
+    } else {
+      ctx.strokeStyle = rgba(DISC, 0.95); ctx.lineWidth = 1.5;
+    }
+    ctx.beginPath(); ctx.arc(cx, cy, dR, 0, TAU); ctx.stroke();
     const gs = dR * 1.34 * (1 + flare * 0.12), k32 = gs / 32;
     ctx.save();
     ctx.translate(cx - gs / 2, cy - gs / 2 - dR * 0.03); ctx.scale(k32, k32);
@@ -254,59 +271,60 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     ctx.fillStyle = lg;
     for (const p of lotusPaths()) { ctx.globalAlpha = p.o; ctx.fill(p.path); }
     ctx.restore(); ctx.globalAlpha = 1;
+    ctx.save();
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     // darkened lilac on the light page, lightened lilac on the dark one (the dark version vanished: seen on a phone)
     ctx.font = `600 9.5px ${SANS}`;
-    ctx.fillStyle = BLEND === 'screen' ? rgba(SUN.map((c) => c + (255 - c) * 0.55), 0.95) : rgba(SUN.map((c) => c * 0.72), 0.95);
+    if (dark) { ctx.shadowColor = rgba(PAPER, 0.95); ctx.shadowBlur = 10; }
+    ctx.fillStyle = dark ? rgba(SUN.map((c) => c + (255 - c) * 0.58), 0.92) : rgba(SUN.map((c) => c * 0.72), 0.95);
     spaced(running ? `${running} IN SESSION` : 'IN SESSION', cx, cy + dR + 17);
+    ctx.restore();
 
-    // particles
+    // particles: sleek short spark with minimal residual tail
     for (const p of particles) {
       const p0 = p.from(), p1 = p.to();
-      for (let i = 6; i >= 0; i--) {
-        const tt = Math.max(0, p.t - i * 0.035);
+      for (let i = 3; i >= 0; i--) {
+        const tt = Math.max(0, p.t - i * 0.016);
         const q = bez(p0, p1, p.bend, ease(tt));
-        ctx.fillStyle = rgba(p.rgb, i ? 0.32 * (1 - i / 7) : 1);
-        ctx.beginPath(); ctx.arc(q.x, q.y, (i ? 2.1 - i * 0.2 : 2.8) * p.size, 0, TAU); ctx.fill();
+        ctx.fillStyle = rgba(p.rgb, i ? 0.16 * (1 - i / 4) : 0.92);
+        ctx.beginPath(); ctx.arc(q.x, q.y, (i ? 1.25 - i * 0.24 : 2.1) * p.size, 0, TAU); ctx.fill();
       }
       const head = bez(p0, p1, p.bend, ease(p.t));
-      ctx.globalCompositeOperation = BLEND; glow(head.x, head.y, 12 * p.size, p.rgb, 0.4); ctx.globalCompositeOperation = 'source-over';
+      ctx.globalCompositeOperation = BLEND; glow(head.x, head.y, 7 * p.size, p.rgb, 0.18); ctx.globalCompositeOperation = 'source-over';
     }
     // ripples
     for (const r of ripples) {
       const o = orbs.get(r.id); if (!o) continue;
-      const k = (t - r.t) / 1.8;
+      const k = (t - r.t) / 1.4;
       if (k > 1) continue;
-      ctx.strokeStyle = rgba(r.rgb, 0.5 * (1 - k)); ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.arc(o.x, o.y, o.r + 4 + k * 26, 0, TAU); ctx.stroke();
+      ctx.strokeStyle = rgba(r.rgb, 0.3 * (1 - k)); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(o.x, o.y, o.r * 1.45 + 2 + k * 18, 0, TAU); ctx.stroke();
     }
 
-    // orbs
+    // orbs: clean round inner-lit ball (no outer ring, no star points, tight subtle glow)
     const acts = getState().act.agents;
     for (const o of orbs.values()) {
       const dim = focus && focus !== o.id;
-      const a = dim ? 0.38 : 1;
-      const r = o.r;
+      const lit = hoverId === o.id || focus === o.id;
+      const a = dim ? 0.34 : 1;
+      const r = o.r * (lit ? 1.12 : 1);
       ctx.globalAlpha = a;
       ctx.globalCompositeOperation = BLEND;
-      glow(o.x, o.y, r * (2.4 + o.energy * 2.6 + o.kick), o.rgb, 0.16 + o.energy * 0.32);
+      glow(o.x, o.y, r * (1.7 + o.energy * 0.8 + (lit ? 0.35 : 0)), o.rgb, (dark ? 0.09 : 0.07) + o.energy * (dark ? 0.1 : 0.08));
       ctx.globalCompositeOperation = 'source-over';
-      const g = ctx.createRadialGradient(o.x - r * 0.36, o.y - r * 0.42, r * 0.06, o.x, o.y, r);
-      g.addColorStop(0, 'rgba(255,255,255,.97)');
-      g.addColorStop(0.42, rgba(o.rgb, 0.86 + o.energy * 0.14));
-      g.addColorStop(1, rgba(o.rgb.map((c) => c * 0.8), 0.96));
+      const lightRgb = o.rgb.map((c) => Math.round(c + (255 - c) * 0.56));
+      const g = ctx.createRadialGradient(o.x, o.y, 0, o.x, o.y, r);
+      g.addColorStop(0, rgba(lightRgb, 0.98));
+      g.addColorStop(0.58, rgba(o.rgb, 0.95));
+      g.addColorStop(1, rgba(o.rgb, 0.82));
       ctx.save();
-      ctx.shadowColor = rgba(o.rgb, 0.5); ctx.shadowBlur = 10; ctx.shadowOffsetY = 4;
+      ctx.shadowColor = rgba(o.rgb, dark ? 0.45 : 0.3); ctx.shadowBlur = 5 + o.energy * 3 + (lit ? 3 : 0);
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(o.x, o.y, r, 0, TAU); ctx.fill();
       ctx.restore();
       const flag = needs(o.id);
       if (flag) {
-        ctx.setLineDash([3, 4]); ctx.lineDashOffset = -t * 8; ctx.strokeStyle = rgba(SUN, 0.95); ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.arc(o.x, o.y, r + 5, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
-      }
-      if (hoverId === o.id || focus === o.id) {
-        ctx.strokeStyle = rgba(o.rgb, 0.8); ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.arc(o.x, o.y, r + 8, 0, TAU); ctx.stroke();
+        ctx.setLineDash([3, 4]); ctx.lineDashOffset = -t * 8; ctx.strokeStyle = rgba(SUN, 0.9); ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.arc(o.x, o.y, r + 4.5, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
       }
       // action label
       const act = isR(o.id) ? research.get(o.id) : acts[o.id];
@@ -315,12 +333,13 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     }
   }
   // One petal from the core out to `tip`, `half` wide at its belly. `open` (0..1) unfolds it; `lit` tints it.
-  function petal(angle, tip, half, a0, a1, open, i, t, lit) {
+  function petal(angle, tip, half, a0, a1, open, i, t, lit, strokeA = 0.7) {
     const k = Math.max(0, Math.min(1, open * 1.7 - i * 0.07));
     if (k <= 0) return;
     const e = 1 - Math.pow(1 - k, 3);
     const sway = reduce.matches ? 1 : 1 + Math.sin(t * 0.8 + i * 1.7) * 0.014;
     const r0 = sunR * 0.9, r1 = r0 + (tip - r0) * e * sway, w = half * (0.35 + 0.65 * e), L = r1 - r0;
+    const dark = BLEND === 'screen';
     ctx.save();
     ctx.translate(cx, cy); ctx.rotate(angle);
     ctx.beginPath();
@@ -331,7 +350,21 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     g.addColorStop(0, rgba(SUN, a0 * e)); g.addColorStop(1, rgba(CORAL, a1 * e));
     ctx.fillStyle = g; ctx.fill();
     if (lit) { ctx.fillStyle = rgba(lit.rgb, lit.a); ctx.fill(); }
-    ctx.strokeStyle = `rgba(255,255,255,${0.7 * e})`; ctx.lineWidth = 1; ctx.stroke();
+    if (dark) {
+      const sg = ctx.createLinearGradient(r0, 0, r1, 0);
+      if (lit) {
+        sg.addColorStop(0, rgba(lit.rgb, strokeA * 0.55 * e));
+        sg.addColorStop(1, rgba(lit.rgb, Math.min(0.85, (strokeA + lit.a * 1.4) * e)));
+      } else {
+        sg.addColorStop(0, rgba(SUN, strokeA * 0.4 * e));
+        sg.addColorStop(0.55, rgba(SUN, strokeA * 0.95 * e));
+        sg.addColorStop(1, rgba(CORAL, strokeA * 1.15 * e));
+      }
+      ctx.strokeStyle = sg; ctx.lineWidth = 0.95;
+    } else {
+      ctx.strokeStyle = `rgba(255,255,255,${strokeA * e})`; ctx.lineWidth = 1;
+    }
+    ctx.stroke();
     ctx.restore();
   }
   function spaced(text, x, y) {

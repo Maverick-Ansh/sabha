@@ -86,6 +86,7 @@ export function openReport(opts = {}) {
   const tabBtns = [['report', 'Report'], ['notebook', 'Notebook'], ['papers', 'Papers'], ['talk', 'Conversations']].map(([k, label]) =>
     h('button', { role: 'tab', 'aria-selected': 'false', 'data-tab': k, onclick: () => show(k) }, label));
   const tabs = h('div.rp-tabs', { role: 'tablist', 'aria-label': 'Report parts' }, tabBtns);
+  const guideBtn = h('button.btn.sm.brand.rp-guide-btn', { title: 'Let the Sabha agent walk you automatically through the most important parts of this report', onclick: () => startGuide() }, icon('spark', 14), h('span', null, 'Guide me'));
   const refineBtn = h('button.btn.sm.rp-refine', { hidden: true, onclick: () => refine() }, icon('spark', 14), h('span', null, 'Refine'));
   const dlBtn = h('button.btn.sm.ghost', { title: 'Download this page as markdown', onclick: () => download() }, icon('down', 14), h('span.rp-hide-s', null, '.md'));
   const pageBtn = h('button.btn.sm.ghost', { title: 'Save the page as one .html file that looks exactly like this (opens in any browser, offline)', onclick: () => savePage() }, icon('layers', 14), h('span.rp-hide-s', null, 'Page'));
@@ -93,19 +94,27 @@ export function openReport(opts = {}) {
   const keptEl = h('span.rp-kept', { hidden: true });
   const closeBtn = h('button.btn.ghost.icon', { title: 'Close (Esc)', 'aria-label': 'Close the report', onclick: () => api.close() }, icon('x', 18));
   const barTitle = h('div.rp-bar-title.ellipsis');
-  const bar = h('header.rp-bar', null, closeBtn, barTitle, tabs, h('div.rp-bar-act', null, keptEl, refineBtn, dlBtn, pageBtn, printBtn));
+  const bar = h('header.rp-bar', null, closeBtn, barTitle, tabs, h('div.rp-bar-act', null, keptEl, guideBtn, refineBtn, dlBtn, pageBtn, printBtn));
   const scroll = h('div.rp-scroll');
   const peekEl = h('div.rp-peek', { hidden: true, role: 'dialog', 'aria-label': 'Paper' });
-  const root = h('div.rp', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Research report' }, bar, scroll, peekEl);
+  const guideEl = h('aside.rp-guide', { hidden: true, role: 'region', 'aria-label': 'Agent report guide' });
+  const root = h('div.rp', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Research report' }, bar, scroll, peekEl, guideEl);
   document.body.appendChild(root);
   document.documentElement.classList.add('rp-open');
   void root.offsetWidth;
   root.classList.add('open');
 
   const onKey = (e) => {
-    if (e.key !== 'Escape') return;
-    if (!peekEl.hidden) { hidePeek(); return; }
-    api.close();
+    if (e.key === 'Escape') {
+      if (!peekEl.hidden) { hidePeek(); return; }
+      if (guide.open) { stopGuide(); return; }
+      api.close();
+      return;
+    }
+    if (!guide.open || e.target.closest('input, textarea, select')) return;
+    if (e.key === 'ArrowRight') { e.preventDefault(); stepGuide(1); }
+    else if (e.key === 'ArrowLeft') { e.preventDefault(); stepGuide(-1); }
+    else if (e.key === ' ') { e.preventDefault(); toggleGuidePlay(); }
   };
   addEventListener('keydown', onKey);
   const onDocClick = (e) => { if (!peekEl.hidden && !peekEl.contains(e.target) && !e.target.closest('.rp-cite')) hidePeek(); };
@@ -564,11 +573,232 @@ export function openReport(opts = {}) {
     } catch (e) { toast('Could not refine', { sub: e.message, tone: 'coral', timeout: 8000 }); }
   }
 
+  // ---------- Agent Report Guide: automatically navigates & spotlights the most important aspects ----------
+  const guide = { open: false, busy: false, playing: true, voice: false, idx: 0, stops: [], nodes: [], timer: 0, spotEl: null, elapsed: 0, raf: 0, startedAt: 0 };
+
+  function collectLandmarks() {
+    const art = scroll.querySelector('.rp-article');
+    if (!art) return [];
+    const picks = [];
+    const seen = new Set();
+    const add = (el, kind, label) => {
+      if (!el || seen.has(el)) return;
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt.length < 24) return;
+      seen.add(el);
+      picks.push({ el, kind, label: label || kind, snippet: txt.slice(0, 420) });
+    };
+    const ans = art.querySelector('.rp-sec[data-kind="answer"]');
+    if (ans) add(ans, 'answer', 'The answer');
+    art.querySelectorAll('.rp-finding').forEach((f, i) => {
+      const hEl = f.querySelector('.rp-fhead strong');
+      add(f, 'finding', `Finding ${i + 1}: ${(hEl && hEl.textContent.trim()) || f.textContent.trim().slice(0, 60)}`);
+    });
+    const cmp = art.querySelector('.rp-sec[data-kind="compare"] .rp-tablewrap') || art.querySelector('.rp-sec[data-kind="compare"]');
+    if (cmp) add(cmp, 'compare', 'How the papers compare');
+    art.querySelectorAll('.rp-exp').forEach((ex, i) => {
+      const hEl = ex.querySelector('h3');
+      add(ex, 'experiment', (hEl && hEl.textContent.trim()) || `Experiment ${i + 1}`);
+    });
+    const openSec = art.querySelector('.rp-sec[data-kind="open"]');
+    if (openSec) add(openSec, 'open', 'What is still open & dead ends');
+    if (picks.length < 3) {
+      art.querySelectorAll('.rp-sec').forEach((s) => {
+        const h2 = s.querySelector('h2');
+        add(s, s.dataset.kind || 'section', (h2 && h2.textContent.trim()) || 'Section');
+      });
+    }
+    return picks.slice(0, 18);
+  }
+
+  function fallbackStops(nodes) {
+    const out = [];
+    const take = (kind, tag, max = 1) => {
+      let c = 0;
+      for (let i = 0; i < nodes.length && c < max; i++) {
+        if (nodes[i].kind !== kind) continue;
+        const first = nodes[i].snippet.replace(/^0?\d\s*/, '').split(/(?<=[.!?])\s+/).slice(0, 2).join(' ').slice(0, 220);
+        out.push({ target: i, tag, title: nodes[i].label.slice(0, 72), note: first || nodes[i].snippet.slice(0, 180), seconds: 10 });
+        c++;
+      }
+    };
+    take('answer', 'Bottom Line', 1);
+    take('finding', 'Key Finding', 2);
+    take('compare', 'Comparison', 1);
+    take('experiment', 'Next Experiment', 1);
+    take('open', 'Open Frontier', 1);
+    if (!out.length) {
+      nodes.slice(0, 5).forEach((n, i) => out.push({ target: i, tag: `Highlight ${i + 1}`, title: n.label.slice(0, 72), note: n.snippet.slice(0, 200), seconds: 9 }));
+    }
+    return out;
+  }
+
+  function clearGuideTimers() {
+    clearTimeout(guide.timer); guide.timer = 0;
+    cancelAnimationFrame(guide.raf); guide.raf = 0;
+    try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch { /* ignore */ }
+  }
+
+  function stopGuide() {
+    clearGuideTimers();
+    if (guide.spotEl) { guide.spotEl.classList.remove('rp-guide-spot'); guide.spotEl = null; }
+    guide.open = false; guide.busy = false;
+    guideEl.hidden = true;
+    root.classList.remove('rp-guiding');
+    guideBtn.classList.remove('active');
+    setText(guideBtn.lastChild, 'Guide me');
+  }
+
+  function toggleGuidePlay() {
+    guide.playing = !guide.playing;
+    if (guide.playing) scheduleNextStop(); else clearGuideTimers();
+    paintGuide();
+  }
+
+  function stepGuide(delta) {
+    if (!guide.stops.length) return;
+    const next = (guide.idx + delta + guide.stops.length) % guide.stops.length;
+    goGuide(next);
+  }
+
+  function speakStop(s) {
+    try {
+      if (!guide.voice || !('speechSynthesis' in window)) return false;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(`${s.title}. ${s.note}`);
+      u.rate = 1.04;
+      u.onend = () => { if (guide.open && guide.playing && guide.idx < guide.stops.length - 1) goGuide(guide.idx + 1); };
+      window.speechSynthesis.speak(u);
+      return true;
+    } catch { return false; }
+  }
+
+  function scheduleNextStop() {
+    clearGuideTimers();
+    if (!guide.open || !guide.playing || !guide.stops.length) return;
+    const s = guide.stops[guide.idx];
+    if (guide.voice && speakStop(s)) return;
+    const dur = Math.max(6, Math.min(18, Number(s.seconds) || 10)) * 1000;
+    guide.startedAt = performance.now();
+    const fill = guideEl.querySelector('.rp-g-prog i');
+    const tick = (nowTs) => {
+      if (!guide.open || !guide.playing) return;
+      const pct = Math.min(100, ((nowTs - guide.startedAt) / dur) * 100);
+      if (fill) fill.style.width = pct.toFixed(1) + '%';
+      if (pct < 100) guide.raf = requestAnimationFrame(tick);
+    };
+    guide.raf = requestAnimationFrame(tick);
+    guide.timer = setTimeout(() => {
+      if (!guide.open || !guide.playing) return;
+      if (guide.idx < guide.stops.length - 1) goGuide(guide.idx + 1);
+      else { guide.playing = false; paintGuide(); }
+    }, dur);
+  }
+
+  function goGuide(i) {
+    if (!guide.stops.length) return;
+    guide.idx = Math.max(0, Math.min(i, guide.stops.length - 1));
+    const s = guide.stops[guide.idx];
+    if (guide.spotEl) guide.spotEl.classList.remove('rp-guide-spot');
+    const node = guide.nodes[s.target];
+    if (node && node.el && document.contains(node.el)) {
+      guide.spotEl = node.el;
+      node.el.classList.add('rp-guide-spot');
+      node.el.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'center' });
+    }
+    paintGuide();
+    if (guide.playing) scheduleNextStop();
+    else { clearGuideTimers(); if (guide.voice) speakStop(s); }
+  }
+
+  function paintGuide() {
+    if (!guide.open) { guideEl.hidden = true; return; }
+    guideEl.hidden = false;
+    if (guide.busy) {
+      clear(guideEl).append(
+        h('div.rp-g-top', null,
+          h('span.rp-g-badge', null, h('i'), 'Agent Guide'),
+          h('span.rp-g-meta', null, 'Reading the report to pick the key highlights…'),
+          h('button.btn.ghost.icon.sm', { title: 'Cancel', onclick: stopGuide }, icon('x', 15))));
+      return;
+    }
+    const s = guide.stops[guide.idx] || {};
+    const dots = guide.stops.map((stItem, idx) => h('button.rp-g-dot' + (idx === guide.idx ? '.on' : ''), {
+      type: 'button', title: `${idx + 1}. ${stItem.title}`, 'aria-label': `Go to stop ${idx + 1}: ${stItem.title}`,
+      onclick: () => goGuide(idx),
+    }));
+    clear(guideEl).append(
+      h('div.rp-g-prog', null, h('i', { style: { width: guide.playing ? '0%' : '100%' } })),
+      h('div.rp-g-top', null,
+        h('span.rp-g-badge', null, h('i'), s.tag || 'Highlight'),
+        h('span.rp-g-step.mono', null, `${guide.idx + 1} / ${guide.stops.length}`),
+        h('div.rp-g-dots', null, dots),
+        h('div.rp-g-ctrl', null,
+          h('button.btn.ghost.sm', { title: 'Previous stop (←)', onclick: () => stepGuide(-1) }, '←'),
+          h('button.btn.sm' + (guide.playing ? '.brand' : ''), { title: guide.playing ? 'Pause auto-tour (Space)' : 'Resume auto-tour (Space)', onclick: toggleGuidePlay },
+            icon(guide.playing ? 'stop' : 'play', 12), guide.playing ? 'Auto' : 'Play'),
+          h('button.btn.ghost.sm', { title: 'Next stop (→)', onclick: () => stepGuide(1) }, '→'),
+          h('button.btn.ghost.icon.sm' + (guide.voice ? '.on' : ''), {
+            title: guide.voice ? 'Mute guide voice' : 'Read guide stops aloud',
+            onclick: () => { guide.voice = !guide.voice; if (guide.voice) speakStop(s); else clearGuideTimers(); paintGuide(); if (guide.playing && !guide.voice) scheduleNextStop(); },
+          }, icon('speaker', 14)),
+          h('button.btn.ghost.icon.sm', { title: 'Close guide (Esc)', onclick: stopGuide }, icon('x', 15)))),
+      h('div.rp-g-title', null, s.title || ''),
+      h('p.rp-g-note', null, s.note || ''));
+  }
+
+  async function startGuide() {
+    if (guide.open) { stopGuide(); return; }
+    if (st.tab !== 'report' && st.tab !== 'notebook') { show('report'); await new Promise((r) => setTimeout(r, 120)); }
+    const nodes = collectLandmarks();
+    if (!nodes.length) { toast('Open a report first', { sub: 'Wait until the first sections appear, then tap Guide me.', tone: 'sun' }); return; }
+    guide.nodes = nodes;
+    guide.open = true;
+    guide.busy = true;
+    guide.playing = true;
+    root.classList.add('rp-guiding');
+    guideBtn.classList.add('active');
+    setText(guideBtn.lastChild, 'Stop guide');
+    paintGuide();
+
+    let stops = null;
+    try {
+      const outline = nodes.map((n, i) => `[${i}] (${n.kind}) ${n.label}: ${n.snippet}`).join('\n');
+      const r = await post('/api/fleet/v1/chat/completions', {
+        model: 'deep',
+        temperature: 0.2,
+        max_tokens: 750,
+        chat_template_kwargs: { enable_thinking: false },
+        messages: [
+          { role: 'system', content: 'You are Sabha Lead, an incisive research guide walking the owner through a finished report. Pick the 5 or 6 MOST important landmarks in reading order (bottom line, strongest findings with numbers, comparison takeaway, best experiment, biggest open question). Reply with ONLY a valid JSON array of objects: [{"target": <int index>, "tag": "<2-3 word label>", "title": "<crisp headline <= 65 chars>", "note": "<2 concise sentences highlighting the concrete takeaway and why it matters>", "seconds": 10}]. No markdown fences, no commentary.' },
+          { role: 'user', content: `Report title: ${barTitle.textContent || 'Research report'}\n\nLandmarks:\n${outline}` },
+        ],
+      });
+      const raw = (((r && r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content) || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim());
+      const m = raw.match(/\[[\s\S]*\]/);
+      if (m) {
+        const parsed = JSON.parse(m[0]);
+        if (Array.isArray(parsed)) {
+          stops = parsed
+            .filter((x) => x && Number.isInteger(x.target) && x.target >= 0 && x.target < nodes.length && x.note)
+            .slice(0, 7);
+        }
+      }
+    } catch { /* fall back gracefully if model is restarting or busy */ }
+
+    if (!guide.open) return; // user closed while loading
+    guide.busy = false;
+    guide.stops = (stops && stops.length >= 2) ? stops : fallbackStops(nodes);
+    goGuide(0);
+  }
+
   // ---------- tabs & polling ----------
   function show(k) {
     st.tab = k;
     tabBtns.forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === k)));
     hidePeek();
+    if (guide.open && k !== 'report' && k !== 'notebook') stopGuide();
+    guideBtn.hidden = k === 'papers' || k === 'talk';
     paintRefine();
     if (k === 'papers') paintPapers(); else if (k === 'talk') paintConv(); else paintDoc(k, false);
   }
@@ -593,6 +823,7 @@ export function openReport(opts = {}) {
     close() {
       if (current !== api) return;
       current = null;
+      stopGuide();
       clearInterval(st.timer); clearInterval(st.refineTimer);
       if (st.spy) st.spy.disconnect();
       removeEventListener('keydown', onKey);

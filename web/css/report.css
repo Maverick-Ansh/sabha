@@ -444,3 +444,39 @@ html.rs-collapsed .r-colbar { display: flex; }
 .xo .rp-bar { grid-template-columns: auto 1fr; }
 .c-conv, .talk-conv { gap: 6px; }
 .talk-top .talk-conv { margin-left: auto; }
+
+/* ---------- Agent Report Guide (auto-scrolling walkthrough + spotlight) ---------- */
+.rp-guiding .rp-wrap { padding-bottom: 190px; }
+.rp-guide-btn.active { background: rgba(var(--core-a-rgb), .18); color: var(--lilac-deep); border-color: rgba(var(--core-a-rgb), .45); box-shadow: none; }
+.rp-guide-spot { position: relative; border-radius: 18px;
+  outline: 1.5px solid rgba(var(--core-a-rgb), .52); outline-offset: 8px;
+  box-shadow: 0 0 0 10px rgba(var(--core-a-rgb), .08), 0 18px 44px -18px rgba(var(--core-a-rgb), .45);
+  transition: outline-color var(--t) var(--ease), box-shadow var(--t) var(--ease); }
+.rp-guide { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 80;
+  width: min(calc(100vw - 28px), 680px); padding: 14px 16px 14px; border-radius: 20px;
+  background: rgba(var(--glass-rgb), .88); border: 1px solid rgba(var(--core-a-rgb), .32);
+  backdrop-filter: blur(24px) saturate(1.5); -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  box-shadow: 0 24px 60px -16px rgba(0, 0, 0, .55), 0 0 36px -14px rgba(var(--core-a-rgb), .35);
+  overflow: hidden; animation: rise var(--t) var(--ease) both; }
+.rp-g-prog { position: absolute; left: 0; right: 0; top: 0; height: 2.5px; background: rgba(var(--core-a-rgb), .14); }
+.rp-g-prog i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--core-a), var(--core-b)); transition: width 90ms linear; }
+.rp-g-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rp-g-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--r-pill);
+  font: 600 11px var(--f-ui); letter-spacing: .04em; text-transform: uppercase;
+  color: var(--lilac-deep); background: rgba(var(--core-a-rgb), .16); border: 1px solid rgba(var(--core-a-rgb), .28); }
+.rp-g-badge i { width: 6px; height: 6px; border-radius: 50%; background: var(--core-b); box-shadow: 0 0 8px var(--core-b); }
+.rp-g-step { font-size: 11px; color: var(--ink-3); }
+.rp-g-meta { flex: 1; font-size: 13px; color: var(--ink-2); }
+.rp-g-dots { display: inline-flex; align-items: center; gap: 5px; margin-right: auto; }
+.rp-g-dot { width: 7px; height: 7px; padding: 0; border-radius: 50%; border: 0; cursor: pointer;
+  background: rgba(var(--ink-rgb), .22); transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.rp-g-dot:hover { background: rgba(var(--core-a-rgb), .65); transform: scale(1.25); }
+.rp-g-dot.on { width: 18px; border-radius: 99px; background: linear-gradient(90deg, var(--core-a), var(--core-b)); }
+.rp-g-ctrl { display: inline-flex; align-items: center; gap: 4px; }
+.rp-g-ctrl .on { color: var(--lilac-deep); background: rgba(var(--core-a-rgb), .16); }
+.rp-g-title { margin-top: 8px; font: 640 15.5px/1.3 var(--f-display); letter-spacing: -.015em; color: var(--ink); }
+.rp-g-note { margin: 4px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+@media (max-width: 640px) {
+  .rp-guide { padding: 12px; border-radius: 16px; }
+  .rp-g-dots { display: none; }
+}

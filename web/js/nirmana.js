@@ -10,6 +10,7 @@ import { toast } from './notify.js';
 import { nav } from './nav.js';
 import { createAgentModels } from './provision.js';
 import { createSpecialists } from './specialists.js';
+import { createWorldModel } from './worldmodel.js';
 
 const HUES = ['lilac', 'sky', 'mint', 'sun', 'coral', 'rose'];
 const CTX_STEPS = [2048, 4096, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072];
@@ -31,7 +32,8 @@ export function createNirmana() {
   const el = h('section.view.nirmana');
 
   // ---------- header ----------
-  const segBtns = ['models', 'flows'].map((p) => h('button', { 'aria-pressed': String(p === pane), onclick: () => setPane(p) }, p === 'models' ? 'Models' : 'Flows'));
+  const PANES = [['models', 'Models'], ['flows', 'Flows'], ['worldmodel', 'World Model']];
+  const segBtns = PANES.map(([p, lbl]) => h('button', { 'aria-pressed': String(p === pane), onclick: () => setPane(p) }, lbl));
   const head = h('header.nm-head', null,
     h('div.nm-title', null,
       h('h1', null, 'Nirmana'),
@@ -40,14 +42,17 @@ export function createNirmana() {
 
   const modelsEl = h('div.nm-pane.nm-models');
   const flowsEl = h('div.nm-pane.nm-flows', { hidden: true });
-  el.append(h('div.nm-scroll.scroll', null, head, modelsEl, flowsEl));
+  const wmEl = h('div.nm-pane.nm-wm', { hidden: true });
+  el.append(h('div.nm-scroll.scroll', null, head, modelsEl, flowsEl, wmEl));
 
   function setPane(p) {
     pane = p;
-    segBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(['models', 'flows'][i] === p)));
+    segBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(PANES[i][0] === p)));
     modelsEl.hidden = p !== 'models';
     flowsEl.hidden = p !== 'flows';
+    wmEl.hidden = p !== 'worldmodel';
     if (p === 'flows') flows.show();
+    if (p === 'worldmodel') wm.show(); else wm.hide();
   }
 
   // =====================================================================================  MODELS
@@ -515,8 +520,9 @@ export function createNirmana() {
     paintDetail(null);
   }
 
-  // =====================================================================================  FLOWS
+  // =====================================================================================  FLOWS & WORLD MODEL
   const flows = createFlows(flowsEl);
+  const wm = createWorldModel(wmEl);
 
   subscribe('nirmana', (ev) => {
     const d = ev.data || {};
@@ -528,7 +534,8 @@ export function createNirmana() {
     el,
     setActive(on) {
       active = on;
-      if (on) { loop(); if (pane === 'flows') flows.show(); } else clearTimeout(timer);
+      if (on) { loop(); if (pane === 'flows') flows.show(); if (pane === 'worldmodel') wm.show(); }
+      else { clearTimeout(timer); wm.hide(); }
     },
   };
 }
