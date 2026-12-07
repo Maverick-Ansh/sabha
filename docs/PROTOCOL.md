@@ -922,3 +922,42 @@ When the lead has finished, no worker is running and every result was delivered 
 the deadline (stop workers, one "TIME IS UP" note to the lead; GRACE 20 min later stop the lead and return) and teams
 whose missions a hub restart stopped. Models are tied to a team through the provision record's `mission` (the
 `models add` command sends `SABHA_MISSION`). Events: `team.updated {team}`. Test: `python3 tests/test_team.py`.
+
+
+## 31. Personal: Sabha as the owner's personal agent (`sabha/personal/`)
+
+Skeleton. One agent (crew Lead by default, `personal.json agent`) with the owner's channels as tools. The ten tools are in
+EVERY Talk thread (`talk.py` adds `PERSONAL_TOOLS`, the system prompt gets `Personal.rules()`: owner, local time, what is
+connected). Telegram messages that are not /commands, and voice notes, go to the "Personal" Talk thread
+(`Personal.chat`); a voice note is transcribed (voice server Whisper) and answered with text plus a voice note (Kokoro WAV ->
+ffmpeg opus -> sendVoice).
+
+| Tool | Does | Waits for approval |
+|---|---|---|
+| `check_email {query?, unread_only?, limit?}` / `read_email {id}` | IMAP on the Notifications email account (BODY.PEEK: stays unread). Gmail search syntax on Gmail | no |
+| `send_email {to[], subject, body, reply_to_id?}` | SMTP; names resolve through contacts | when any recipient is not the owner |
+| `agenda {days?, start?}` | the private iCal address; DAILY/WEEKLY (BYDAY, INTERVAL, COUNT, UNTIL) expanded, EXDATE skipped | no |
+| `add_event {title, start, minutes?, location?, notes?, invite[]?}` | an emailed METHOD:REQUEST invitation (Google adds it to the calendar) | when it invites anyone else |
+| `call_phone {to?, message?, converse?, purpose?}` | Twilio. Audio is the agent's Kokoro voice at `/hook/audio/<random>.wav` (else Twilio `<Say>`). converse: `<Gather input="speech">` -> `POST /hook/twilio/{cid}/turn` -> agent reply (no thinking, <=220 tokens) -> next turn; >9 s answers are bridged with `/wait`; `[END]`, a short "bye" or 12 turns end it; transcript to the origin Talk thread | when `to` is not the owner |
+| `message_me {text, via?, voice?}` | telegram (default, `voice` adds a voice note), ntfy, whatsapp, email, call (Twilio or the CallMeBot Telegram call) | no |
+| `contacts {query?}` / `save_contact {name, email?, phone?, notes?}` | `personal.json contacts[]` | no |
+| `approvals {}` | pending and recent approvals | no |
+
+Approvals: `<data>/personal/approvals.json`; each ask goes to Telegram (`/approve ID`, `/deny ID`, `/pending`) and to every
+channel at level important (kind `approval`, never a call). After a decision the origin Talk thread gets a system line.
+Everything is logged in `<data>/personal/audit.jsonl`.
+
+| Route | Token | |
+|---|---|---|
+| `GET /api/personal` | owner | settings (secret fields "(set)"), owner, `connectors {email, calendar, phone, telegram, telegram_call, voice: {ok, how}}`, approvals, calls, tools |
+| `PUT /api/personal` | owner | `{owner {name, email, phone, tz}, calendar {ics_url}, mail {imap_host, imap_port}, voice {voice, lang}, agent, contacts}` |
+| `POST /api/personal/approvals/{id}` | owner | `{decision: approve\|deny}` -> runs it; status done\|failed\|denied with `result` |
+| `POST /api/personal/chat` | owner | `{text, voice?}` -> `{reply}` (the Personal thread) |
+| `POST /api/personal/tool` | owner | `{name, args}` -> `{text, step}` (testing) |
+| `POST /hook/twilio/{cid}/{turn\|wait\|status}` | none: X-Twilio-Signature over the public URL | TwiML |
+| `GET /hook/audio/{name}` | none: unguessable name | the agent's voice clip |
+
+Secrets (box.py `PERSONAL_SECRETS` -> `<data>/personal/personal.json`): CALENDAR_ICS_URL, IMAP_HOST, OWNER_NAME, OWNER_EMAIL,
+OWNER_PHONE, OWNER_TZ (default Asia/Kolkata). Email, Twilio and Telegram use the Notifications secrets (SMTP_*, TWILIO_*,
+TELEGRAM_*). Not yet: Google Calendar API (OAuth) for edits, a Telegram user-account call (a bot cannot call), the app panel.
+Test: `python3 tests/test_personal.py` (nothing leaves the box).
