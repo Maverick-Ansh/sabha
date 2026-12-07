@@ -2,7 +2,7 @@
 // core as glossy orbs, and the mark sits on a glass disc in the middle. Drawn on <canvas>.
 // Light theme: glows use multiply / soft alpha so nothing washes out on paper.
 import { subscribe, getState, agents, agentById } from './store.js';
-import { rgbOf, rgba, hueOf, stationFor, STATIONS, truncate, statusLabel } from './format.js';
+import { rgbOf, rgba, hueOf, stationFor, STATIONS, truncate, statusLabel, cssVar } from './format.js';
 import { h, showTip, hideTip } from './dom.js';
 import { lotusPaths } from './lotus.js';
 
@@ -14,11 +14,14 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
   const ctx = canvas.getContext('2d');
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   let INK = rgbOf('ink'), PAPER = rgbOf('paper'), DISC = rgbOf('disc');
-  const SUN = rgbOf('core-a'), CORAL = rgbOf('core-b');
+  // the theme may add a third hue (--core-c, the inner petals and the mark's tip) and a strength (--orbit-boost)
+  const opt = (n, d) => (cssVar(`--${n}-rgb`) ? rgbOf(n) : d);
+  let SUN = rgbOf('core-a'), CORAL = rgbOf('core-b'), PINK = opt('core-c', CORAL), BOOST = parseFloat(cssVar('--orbit-boost')) || 1;
+  const hues = () => { SUN = rgbOf('core-a'); CORAL = rgbOf('core-b'); PINK = opt('core-c', CORAL); BOOST = parseFloat(cssVar('--orbit-boost')) || 1; };
   // glows multiply on the light page (nothing washes out) and add light on the dark one (multiply would hide them)
   const blendNow = () => (document.documentElement.dataset.theme === 'dark' ? 'screen' : 'multiply');
   let BLEND = blendNow();
-  addEventListener('sabha-theme', () => { INK = rgbOf('ink'); PAPER = rgbOf('paper'); DISC = rgbOf('disc'); BLEND = blendNow(); });
+  addEventListener('sabha-theme', () => { INK = rgbOf('ink'); PAPER = rgbOf('paper'); DISC = rgbOf('disc'); BLEND = blendNow(); hues(); });
   let W = 0, H = 0, dpr = 1, cx = 0, cy = 0, R = 0, sunR = 30;
   let active = false, raf = 0, last = 0, clock = 0, sunFlare = -9, bloomAt = -1;
   const orbs = new Map();         // agent_id -> orb state ('r:<track>' for a research agent)
@@ -166,8 +169,9 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     // soft light, then the lotus itself
     const dark = BLEND === 'screen';
     ctx.globalCompositeOperation = 'source-over';
-    glow(cx, cy, R * 1.15, SUN, (dark ? 0.13 : 0.09) + Math.min(0.08, running * 0.02));
-    glow(cx, cy - R * 0.2, R * 0.82, CORAL, dark ? 0.07 : 0.05);
+    glow(cx, cy, R * 1.15, SUN, ((dark ? 0.13 : 0.09) + Math.min(0.08, running * 0.02)) * BOOST);
+    glow(cx, cy - R * 0.2, R * 0.82, CORAL, (dark ? 0.07 : 0.05) * BOOST);
+    if (PINK !== CORAL) glow(cx, cy + R * 0.25, R * 0.7, PINK, (dark ? 0.06 : 0.04) * BOOST);
     const open = reduce.matches ? 1 : bloomAt < 0 ? 0 : Math.min(1, (t - bloomAt) / 1.9);
     const N = STATIONS.length, step = TAU / N;
     const drift = reduce.matches ? 0 : Math.sin(t * 0.11) * 0.05;
@@ -178,7 +182,7 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     }
     for (let i = 0; i < N; i++) {
       petal(-Math.PI / 2 + (i + 0.5) * step + drift, R * 0.6, R * 0.3, dark ? 0.13 : 0.12, dark ? 0.028 : 0.06, open, i + 3, t,
-        null, dark ? 0.15 : 0.55);
+        null, dark ? 0.15 : 0.55, PINK, SUN);
     }
 
     // the ring, with one slow glint running round it
@@ -241,8 +245,8 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     const breath = reduce.matches ? 0 : Math.sin(t * 1.3) * 0.5 + 0.5;
     const dR = sunR * (1.12 + breath * 0.02);
     ctx.globalCompositeOperation = BLEND;
-    glow(cx, cy, sunR * (2.7 + breath * 0.35 + flare * 1.6), SUN, 0.22 + flare * 0.3);
-    glow(cx, cy, sunR * 1.8, CORAL, 0.12 + flare * 0.15);
+    glow(cx, cy, sunR * (2.7 + breath * 0.35 + flare * 1.6), SUN, (0.22 + flare * 0.3) * Math.min(BOOST, 1.6));
+    glow(cx, cy, sunR * 1.8, CORAL, (0.12 + flare * 0.15) * Math.min(BOOST, 1.6));
     ctx.globalCompositeOperation = 'source-over';
     for (let i = 0; i < 2; i++) { // two halos breathing out
       const k = reduce.matches ? 0.5 : ((t * 0.22 + i * 0.5) % 1);
@@ -267,7 +271,7 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     ctx.save();
     ctx.translate(cx - gs / 2, cy - gs / 2 - dR * 0.03); ctx.scale(k32, k32);
     const lg = ctx.createLinearGradient(6, 4, 26, 26);
-    lg.addColorStop(0, rgba(CORAL, 1)); lg.addColorStop(1, rgba(SUN, 1));
+    lg.addColorStop(0, rgba(CORAL, 1)); lg.addColorStop(0.55, rgba(SUN, 1)); lg.addColorStop(1, rgba(PINK === CORAL ? SUN : PINK, 1));
     ctx.fillStyle = lg;
     for (const p of lotusPaths()) { ctx.globalAlpha = p.o; ctx.fill(p.path); }
     ctx.restore(); ctx.globalAlpha = 1;
@@ -333,7 +337,8 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     }
   }
   // One petal from the core out to `tip`, `half` wide at its belly. `open` (0..1) unfolds it; `lit` tints it.
-  function petal(angle, tip, half, a0, a1, open, i, t, lit, strokeA = 0.7) {
+  function petal(angle, tip, half, a0, a1, open, i, t, lit, strokeA = 0.7, cA = SUN, cB = CORAL) {
+    a0 *= BOOST; a1 *= BOOST; strokeA = Math.min(1, strokeA * BOOST);
     const k = Math.max(0, Math.min(1, open * 1.7 - i * 0.07));
     if (k <= 0) return;
     const e = 1 - Math.pow(1 - k, 3);
@@ -347,7 +352,7 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     ctx.bezierCurveTo(r0 + L * 0.3, -w, r0 + L * 0.74, -w * 0.82, r1, 0);
     ctx.bezierCurveTo(r0 + L * 0.74, w * 0.82, r0 + L * 0.3, w, r0, 0);
     const g = ctx.createLinearGradient(r0, 0, r1, 0);
-    g.addColorStop(0, rgba(SUN, a0 * e)); g.addColorStop(1, rgba(CORAL, a1 * e));
+    g.addColorStop(0, rgba(cA, a0 * e)); g.addColorStop(1, rgba(cB, a1 * e));
     ctx.fillStyle = g; ctx.fill();
     if (lit) { ctx.fillStyle = rgba(lit.rgb, lit.a); ctx.fill(); }
     if (dark) {
@@ -356,9 +361,9 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
         sg.addColorStop(0, rgba(lit.rgb, strokeA * 0.55 * e));
         sg.addColorStop(1, rgba(lit.rgb, Math.min(0.85, (strokeA + lit.a * 1.4) * e)));
       } else {
-        sg.addColorStop(0, rgba(SUN, strokeA * 0.4 * e));
-        sg.addColorStop(0.55, rgba(SUN, strokeA * 0.95 * e));
-        sg.addColorStop(1, rgba(CORAL, strokeA * 1.15 * e));
+        sg.addColorStop(0, rgba(cA, strokeA * 0.4 * e));
+        sg.addColorStop(0.55, rgba(cA, strokeA * 0.95 * e));
+        sg.addColorStop(1, rgba(cB, Math.min(1, strokeA * 1.15) * e));
       }
       ctx.strokeStyle = sg; ctx.lineWidth = 0.95;
     } else {

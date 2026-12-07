@@ -32,7 +32,8 @@
   --rose-soft: rgba(var(--rose-rgb), .1);    --rose-glow: rgba(var(--rose-rgb), .35);
 
   /* the aurora */
-  --core-a: #6D5BF6; --core-a-rgb: 109, 91, 246; --core-b: #0EA5E9; --core-b-rgb: 14, 165, 233;
+  --core-a: #6D3BFF; --core-a-rgb: 109, 59, 255; --core-b: #0EA5E9; --core-b-rgb: 14, 165, 233;
+  --core-c: #E040C8; --core-c-rgb: 224, 64, 200; --orbit-boost: 1.25;
   --action: var(--core-a);
   --brand: linear-gradient(120deg, #8B5CF6 0%, #6D5BF6 38%, #3B82F6 70%, #0EA5E9 100%);
   --brand-ink: var(--brand);
@@ -70,9 +71,10 @@
   --sun-glow: rgba(var(--sun-rgb), .45);     --coral-glow: rgba(var(--coral-rgb), .45); --mint-glow: rgba(var(--mint-rgb), .45);
   --sky-glow: rgba(var(--sky-rgb), .45);     --lilac-glow: rgba(var(--lilac-rgb), .45); --rose-glow: rgba(var(--rose-rgb), .45);
 
-  --core-a: #8B7CFF; --core-a-rgb: 139, 124, 255; --core-b: #2DD4FF; --core-b-rgb: 45, 212, 255;
+  --core-a: #8B5CFF; --core-a-rgb: 139, 92, 255; --core-b: #00D4FF; --core-b-rgb: 0, 212, 255;
+  --core-c: #FF4FD8; --core-c-rgb: 255, 79, 216; --orbit-boost: 2.1;
   --action: var(--core-a);
-  --brand: linear-gradient(120deg, #B49CFF 0%, #8B7CFF 35%, #52A9FF 68%, #2DD4FF 100%);
+  --brand: linear-gradient(120deg, #FF6BE0 0%, #A66BFF 32%, #5B8CFF 66%, #00D4FF 100%);
   --brand-ink: var(--brand);
   --brand-soft: linear-gradient(120deg, rgba(var(--core-a-rgb), .16), rgba(var(--core-b-rgb), .12));
   --shadow: 0 0 0 1px var(--line); --shadow-sm: 0 0 0 1px var(--line); --shadow-lg: 0 0 0 1px var(--line), 0 30px 80px -20px rgba(0, 0, 0, .9);
@@ -215,3 +217,8 @@ a:hover { text-decoration-color: var(--link); }
 
 /* the Talk field is the composer itself: no box inside the box */
 .talk-input, .talk-input:focus { background: none !important; border: 0 !important; box-shadow: none !important; border-radius: 0; padding-left: 0; }
+
+/* the mark: full-strength petals and a soft glow in its own hues */
+.wordmark svg, .gate svg.lotus { filter: drop-shadow(0 0 7px rgba(var(--core-a-rgb), .55)) drop-shadow(0 0 14px rgba(var(--core-b-rgb), .25)) saturate(1.25); }
+.lotus-petal { fill-opacity: .92; }
+.lotus-petal:last-child, .lotus-petal:nth-last-child(2) { fill-opacity: 1; }
