@@ -182,16 +182,16 @@ class Personal:
         smtp, call, tg = n.ch("email"), n.ch("call"), n.ch("telegram")
         voice_ok = bool(getattr(self.hub, "voice", None) and self.hub.voice.installed())
         rows = {
-            "email": {"ok": mail.ready(smtp), "how": "secrets SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD (Gmail: smtp.gmail.com, "
-                      "465, your address, an app password); reading uses IMAP on the same account"},
-            "calendar": {"ok": bool(self.cfg["calendar"].get("ics_url")), "how": "secret CALENDAR_ICS_URL: Google Calendar > Settings > "
-                         "your calendar > Secret address in iCal format. New events are emailed invitations (needs email)"},
-            "phone": {"ok": phone.ready(call), "how": "secrets TWILIO_SID, TWILIO_TOKEN, TWILIO_FROM (a Twilio number) and OWNER_PHONE; "
-                      "a trial account calls only numbers verified in Twilio"},
-            "telegram": {"ok": bool(tg.get("bot_token") and tg.get("chat_id")), "how": "secrets TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID: "
-                         "then just text or send a voice note to your bot"},
-            "telegram_call": {"ok": bool(call.get("telegram_user")), "how": "secret CALL_TELEGRAM_USER (your @username, after you "
-                              "allow @CallMeBot_txtbot): a free Telegram voice call that reads a message to you"},
+            "email": {"ok": mail.ready(smtp), "how": "in the app: Crew > Alerts > Email (Gmail: smtp.gmail.com, 465, your address, an app "
+                      "password), or secrets SMTP_HOST/PORT/USER/PASSWORD; reading uses IMAP on the same account"},
+            "calendar": {"ok": bool(self.cfg["calendar"].get("ics_url")), "how": "in the app: Crew > Personal > Calendar, paste Google Calendar > Settings > "
+                         "your calendar > Secret address in iCal format (or secret CALENDAR_ICS_URL). New events are emailed invitations (needs email)"},
+            "phone": {"ok": phone.ready(call), "how": "in the app: Crew > Alerts > Phone call, provider twilio (or secrets TWILIO_SID, TWILIO_TOKEN, "
+                      "TWILIO_FROM, OWNER_PHONE); a trial account calls only numbers verified in Twilio"},
+            "telegram": {"ok": bool(tg.get("bot_token") and tg.get("chat_id")), "how": "in the app: Crew > Alerts > Telegram (or secrets TELEGRAM_BOT_TOKEN, "
+                         "TELEGRAM_CHAT_ID), then just text or send a voice note to your bot"},
+            "telegram_call": {"ok": bool(call.get("telegram_user")), "how": "in the app: Crew > Alerts > Phone call, provider telegram + your "
+                              "@username (allow @CallMeBot_txtbot once): a free one-way Telegram voice call"},
             "voice": {"ok": voice_ok, "how": "the voice server (Talk > voice setup): Kokoro speaks, Whisper listens"},
         }
         return rows

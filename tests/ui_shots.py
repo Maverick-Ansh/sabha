@@ -117,8 +117,25 @@ async def main(a):
             await page.wait_for_timeout(6000)
             await snap("talk_live")
 
+        async def personal():
+            await page.locator(".crew-btn").click()
+            await page.wait_for_timeout(800)
+            await page.locator(".so-head button", has_text="Personal").click()
+            await page.wait_for_timeout(1500)
+            await snap("personal")
+            await page.keyboard.press("Escape")
+
+        async def light():  # the same views in white
+            await page.evaluate("localStorage.setItem('sabha.theme', 'light'); location.hash = '#/talk'; location.reload()")
+            await page.wait_for_timeout(2500)
+            await snap("talk_light")
+            await page.evaluate("location.hash = '#/watch'")
+            await page.wait_for_timeout(2000)
+            await snap("watch_light")
+            await page.evaluate("localStorage.removeItem('sabha.theme')")
+
         for name, fn in [("dispatch", dispatch), ("live", live), ("focus", focus), ("palette", palette),
-                         ("crew", crew), ("drawer", drawer), ("talk", talk)]:
+                         ("crew", crew), ("personal", personal), ("drawer", drawer), ("talk", talk), ("light", light)]:
             await step(name, fn)
 
         if a.gate:

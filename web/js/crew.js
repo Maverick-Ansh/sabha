@@ -6,6 +6,7 @@ import { HUES, hueOf, truncate } from './format.js';
 import { toast } from './notify.js';
 import { renderBox } from './box.js';
 import { renderAlerts } from './alerts.js';
+import { renderPersonal } from './personal.js';
 
 const KINDS = ['chat', 'decision', 'embedding', 'custom', 'mock'];
 const HARNESS = [['dsh', 'dsh · tools + shell'], ['mock', 'mock · scripted demo'], ['chat', 'chat · no tools']];
@@ -13,7 +14,7 @@ let open = null;
 
 export function openCrew(tab = 'crew') {
   if (open) { open.show(tab); return; }
-  const TABS = [['crew', 'Crew'], ['box', 'Models'], ['alerts', 'Alerts'], ['models', 'Endpoints']];
+  const TABS = [['crew', 'Crew'], ['box', 'Models'], ['personal', 'Personal'], ['alerts', 'Alerts'], ['models', 'Endpoints']];
   const tabs = TABS.map(([t, label]) => h('button', { 'aria-pressed': 'false', onclick: () => show(t) }, label));
   const body = h('div.so-body.scroll');
   const panel = h('aside.slideover', { role: 'dialog', 'aria-label': 'Crew and models' },
@@ -34,6 +35,7 @@ export function openCrew(tab = 'crew') {
     if (t === 'crew') renderCrew(body, cleanup);
     else if (t === 'box') renderBox(body, cleanup);
     else if (t === 'alerts') renderAlerts(body, cleanup);
+    else if (t === 'personal') renderPersonal(body, cleanup);
     else renderModels(body, cleanup);
   }
   function close() {

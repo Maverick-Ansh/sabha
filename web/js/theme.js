@@ -8,14 +8,14 @@ const dark = matchMedia('(prefers-color-scheme: dark)');
 
 export function currentTheme() {
   const t = document.documentElement.dataset.theme;
-  return t === 'dark' || t === 'light' ? t : (dark.matches ? 'dark' : 'light');
+  return t === 'light' ? 'light' : 'dark';  // Noir: black unless the owner picked white
 }
 
 function sync() {
   const t = currentTheme();
   document.documentElement.dataset.theme = t;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', t === 'dark' ? '#13111F' : '#F6F4FC');
+  if (meta) meta.setAttribute('content', t === 'dark' ? '#000000' : '#FFFFFF');
   clearColorCache();
   dispatchEvent(new CustomEvent('sabha-theme', { detail: t }));
 }

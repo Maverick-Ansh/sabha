@@ -59,3 +59,12 @@
   .so-body { padding: 14px 14px 30px; }
   .ac-names, .ac-grid, .form-grid { grid-template-columns: 1fr; }
 }
+
+/* Personal tab: one row per connector, a dot that lights when it is on */
+.ps-conn { display: flex; flex-direction: column; gap: 2px; }
+.ps-row { display: flex; align-items: center; gap: 12px; padding: 9px 4px; border-bottom: 1px solid var(--line-2); }
+.ps-row:last-child { border-bottom: 0; }
+.ps-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+.ps-row.on .ps-dot { background: var(--st-running); box-shadow: 0 0 0 3px rgba(var(--mint-rgb), .18); }
+.ps-text { flex: 1; min-width: 0; font-size: 13.5px; }
+.ps-text .r-row-sub { margin-top: 2px; }
