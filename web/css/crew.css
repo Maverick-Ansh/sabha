@@ -68,3 +68,7 @@
 .ps-row.on .ps-dot { background: var(--st-running); box-shadow: 0 0 0 3px rgba(var(--mint-rgb), .18); }
 .ps-text { flex: 1; min-width: 0; font-size: 13.5px; }
 .ps-text .r-row-sub { margin-top: 2px; }
+.so-head { flex-wrap: wrap; row-gap: 10px; }
+.so-title { white-space: nowrap; }
+.al-grid > .al-foot { grid-column: 1 / -1; }
+.al-grid.ps-one { grid-template-columns: 1fr; }

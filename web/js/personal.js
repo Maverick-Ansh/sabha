@@ -22,7 +22,7 @@ export function renderPersonal(body, cleanup) {
   cleanup.push(() => { alive = false; });
   const conn = h('div.ps-conn');
   const you = h('div.al-grid');
-  const cal = h('div.al-grid');
+  const cal = h('div.al-grid.ps-one');
   const waiting = h('div.r-list');
   body.append(
     h('p.bx-sub.al-lede', null, 'Your personal agent reads your mail and calendar, messages and calls you, and talks on Telegram. '

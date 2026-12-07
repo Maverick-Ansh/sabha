@@ -175,3 +175,9 @@ a:hover { text-decoration-color: var(--ink); }
 
 /* ---------- motion: calmer ---------- */
 .msg, .greeting, .mcard { animation-duration: 260ms; }
+
+/* ---------- status badges: "on" carries the colour, "off" / "not set" is a quiet outline ---------- */
+.fit { background: var(--field); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--field-edge); font-weight: 500; }
+.fit-mint { background: var(--mint-soft) !important; color: var(--mint-deep) !important; box-shadow: none; }
+.fit-sun { background: transparent !important; color: var(--ink-3) !important; box-shadow: inset 0 0 0 1px var(--field-edge); }
+.fit-coral { background: var(--coral-soft) !important; color: var(--coral-deep) !important; box-shadow: none; }
