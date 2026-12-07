@@ -30,7 +30,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .research_run import read_boot
-from .util import ApiError, new_id, now
+from .util import ApiError, new_id, now, short
 
 log = logging.getLogger("sabha.team")
 
@@ -453,6 +453,8 @@ class Team:
                 return
             elif self._status(t["lead"]) not in FINISHED:
                 return
+            elif self._loading(t):  # a model the lead asked for is still coming up: it is told when it is ready
+                return
             else:
                 lm = self._missions().get(t["lead"]) or {}
                 if lm.get("status") == "stopped" and lm.get("error") == "hub restarted" and not t.get("timeup"):
@@ -462,6 +464,29 @@ class Team:
                                                              "you left off: `team status` and `team gpus` show where the team is."})
                     return
         await self._return(t, "the lead finished")
+
+    def _loading(self, t: dict) -> list[dict]:
+        mids = {t["lead"]} | {m["id"] for m in t["members"]}
+        return [r for r in self.hub.provision.recs.values() if r.get("mission") in mids and r.get("kind") == "llm"
+                and r.get("status") not in ("ready", "failed", "no_room", "removed")]
+
+    def model_settled(self, rec: dict) -> None:
+        """Hook from provision: a model a team mission asked for is ready, failed or had no room."""
+        t, _ = self.team_of(rec.get("mission") or "")
+        if t is None or t["status"] != "working" or rec.get("team_told") or rec.get("status") == "removed":
+            return
+        rec["team_told"] = True
+        self._spawn(self._tell_model(t, rec))
+
+    async def _tell_model(self, t: dict, rec: dict) -> None:
+        ok = rec.get("status") == "ready"
+        self._log(t, f"model {rec.get('hf')} " + (f"ready as {rec.get('role')}" if ok else f"{rec.get('status')}: {short(rec.get('error') or '', 160)}"))
+        if self._active(t["lead"]):  # most likely still in `team load`, which prints the same thing
+            return
+        text = (f"The model you loaded is ready: {rec.get('hf')} on seat {rec.get('role')}. Give it work: team send AGENT \"task\" --model {rec.get('role')}"
+                if ok else f"The model you asked for did not come up: {rec.get('hf')} ended {rec.get('status')}: {short(rec.get('error') or '', 300)}. "
+                "Pick another one (team fit), or carry on without it.")
+        await self.hub.missions.note(t["lead"], {"text": text})
 
     async def _wake(self, t: dict, rows: list[dict]) -> None:
         ms = self._missions()

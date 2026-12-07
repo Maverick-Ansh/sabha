@@ -53,7 +53,7 @@ def main() -> None:
     (data / "run" / "layout.json").write_text(json.dumps(LAYOUT))
     port = 8797
     base = f"http://127.0.0.1:{port}"
-    env = dict(os.environ, PYTHONPATH=str(ROOT), SABHA_MOCK_SPEED="40")
+    env = dict(os.environ, PYTHONPATH=str(ROOT), SABHA_MOCK_SPEED="15")
     for k in ("SABHA_DRIVE", "SABHA_HUB", "SABHA_AGENT_TOKEN", "SABHA_MISSION"):
         env.pop(k, None)
     proc = subprocess.Popen([sys.executable, "-m", "sabha", "--demo", "--token", TOKEN, "--port", str(port), "--data", str(data)],
@@ -111,12 +111,14 @@ def main() -> None:
         check("team free takes the lent seat off", rc == 0, out)
         lay = json.loads((data / "run" / "layout.json").read_text())
         check("reader left the layout", [s["role"] for s in lay["servers"]] == ["deep"], lay)
-        rc, out = cli(lead, "send", "Scout", "Find two sorting ideas and write scout-1/ideas.md", "--title", "ideas")
-        check("team send starts a worker", rc == 0 and "Sent Scout #1" in out, out)
         rc, out = cli(lead, "send", "Critic", "Check the ideas", "--model", "Qwen/Qwen3.5-0.8B")
         check("an OWNER/NAME as --model says to load it first", rc != 0 and "team load Qwen/Qwen3.5-0.8B" in out, out)
         rc, out = cli(lead, "load", "Qwen/Qwen3.5-0.8B", "--why", "test", "--wait", "300")
         check("team load loads a model into the freed room and prints its seat", rc == 0 and "Seat name: m3" in out, out)
+        t = team(tid)
+        check("the team waited for the model instead of returning", t["status"] == "working", t.get("log"))
+        rc, out = cli(lead, "send", "Scout", "Find two sorting ideas and write scout-1/ideas.md", "--title", "ideas")
+        check("team send starts a worker", rc == 0 and "Sent Scout #1" in out, out)
         rc, out = cli(lead, "send", "Critic", "Check the ideas", "--model", "m3")
         check("team send on the loaded seat", rc == 0 and "Sent Critic #2 on m3" in out, out)
         rc, out = cli(lead, "send", "Builder", "x", "--model", "reader")

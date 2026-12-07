@@ -120,8 +120,8 @@ def main() -> None:
         except (urllib.error.URLError, ConnectionError):
             return 0, {}
 
-    def tool(name, **args):
-        return call("POST", "/api/personal/tool", {"name": name, "args": args})[1].get("text", "")
+    def tool(tool_name, **args):
+        return call("POST", "/api/personal/tool", {"name": tool_name, "args": args})[1].get("text", "")
 
     try:
         check("hub up", wait(lambda: call("GET", "/api/state")[0] == 200, 60) is not None)

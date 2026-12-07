@@ -106,6 +106,11 @@ class Provisioner:
         rec["updated"] = now()
         self._save()
         self.hub.bus.emit("provision", {"model": rec}, ephemeral=True)
+        if status in FINAL and rec.get("mission") and getattr(self.hub, "team", None) is not None:
+            try:  # a team lead that asked for this model hears how it ended (sabha/team.py)
+                self.hub.team.model_settled(rec)
+            except Exception:  # noqa: BLE001
+                log.exception("team hook")
 
     def _spawn(self, coro) -> None:
         t = asyncio.get_running_loop().create_task(coro)
