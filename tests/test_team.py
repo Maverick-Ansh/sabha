@@ -70,6 +70,8 @@ def main() -> None:
                 return e.code, json.loads(e.read() or b"{}")
             except ValueError:
                 return e.code, {}
+        except (urllib.error.URLError, ConnectionError):  # the hub is still starting
+            return 0, {}
 
     def cli(mission, *args):
         e = dict(env, SABHA_HUB=base, SABHA_AGENT_TOKEN=agent_token(TOKEN), SABHA_MISSION=mission)
