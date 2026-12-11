@@ -1429,7 +1429,10 @@ def add_routes(router, hub_of, body_of) -> None:
         return hub_of(request).codex
 
     async def codex_list(request):
-        return web.json_response(cx(request).list())
+        mgr = cx(request)
+        if mgr._remote_ts == 0 and mgr._sync_token() and not mgr.hub.cfg.demo:
+            await asyncio.to_thread(mgr.refresh_cloud, False)
+        return web.json_response(mgr.list())
 
     async def codex_upload(request):
         """Accept either raw file body (?name=report.pdf) or multipart/form-data."""
@@ -1475,7 +1478,10 @@ def add_routes(router, hub_of, body_of) -> None:
         return web.json_response({"cloud": st, **cx(request).list()})
 
     async def archive_get(request):
-        return web.json_response(await asyncio.to_thread(cx(request).archive_overview))
+        mgr = cx(request)
+        if mgr._remote_ts == 0 and mgr._sync_token() and not mgr.hub.cfg.demo:
+            await asyncio.to_thread(mgr.refresh_cloud, False)
+        return web.json_response(await asyncio.to_thread(mgr.archive_overview))
 
     async def archive_sync(request):
         await asyncio.to_thread(cx(request).refresh_cloud, True)
@@ -1494,7 +1500,7 @@ def add_routes(router, hub_of, body_of) -> None:
     async def codex_html(request):
         mgr = cx(request)
         cid = request.match_info["id"]
-        art = mgr.get(cid)
+        art = await asyncio.to_thread(mgr.get_or_pull, cid)
         p = mgr._html_path(cid)
         # Always re-render fresh if still running or missing so partial artifacts are exportable anytime!
         html = render_html(art)
@@ -1508,7 +1514,7 @@ def add_routes(router, hub_of, body_of) -> None:
         return web.Response(text=html, content_type="text/html", charset="utf-8", headers=headers)
 
     async def codex_json(request):
-        art = cx(request).get(request.match_info["id"])
+        art = await asyncio.to_thread(cx(request).get_or_pull, request.match_info["id"])
         safe_title = re.sub(r"[^A-Za-z0-9._\-]+", "_", art.get("title") or art["id"]).strip("_") or art["id"]
         return web.Response(
             text=json.dumps(art, indent=2, ensure_ascii=False),
