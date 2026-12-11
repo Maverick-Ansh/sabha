@@ -52,9 +52,8 @@ BRANCH = os.environ.get("SABHA_BRANCH") or "claudi"
 BASE = next((d for d in ("/kaggle/working", "/content") if os.path.isdir(d)), os.path.expanduser("~"))
 APP = os.path.join(BASE, "sabha")
 if os.path.isdir(os.path.join(APP, ".git")):
-    subprocess.run(["git", "-C", APP, "fetch", "-q", "origin", BRANCH], check=False)
-    subprocess.run(["git", "-C", APP, "checkout", "-q", BRANCH], check=False)
-    subprocess.run(["git", "-C", APP, "pull", "-q", "--ff-only"], check=False)
+    subprocess.run(["git", "-C", APP, "fetch", "-q", "--depth", "1", "origin", BRANCH], check=False)
+    subprocess.run(["git", "-C", APP, "checkout", "-q", "-B", BRANCH, "FETCH_HEAD"], check=False)
 else:
     r = subprocess.run(["git", "clone", "-q", "--depth", "1", "-b", BRANCH, "{REPO}", APP], capture_output=True, text=True)
     if r.returncode != 0:
