@@ -238,6 +238,9 @@ export function createCodex() {
 
   // --- Workspace renderer ---
   function renderWorkspace() {
+    const savedScroll = el.scrollTop;
+    const activeSearch = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('cx-search');
+    const selStart = activeSearch ? document.activeElement.selectionStart : null;
     clear(workspace);
     if (!art) {
       workspace.appendChild(h('div.cx-empty', null,
@@ -619,6 +622,11 @@ export function createCodex() {
     }
 
     renderBody();
+    el.scrollTop = savedScroll;
+    if (activeSearch) {
+      searchInput.focus({ preventScroll: true });
+      if (selStart != null) try { searchInput.setSelectionRange(selStart, selStart); } catch { /* ignore */ }
+    }
   }
 
   subscribe('codex', () => {

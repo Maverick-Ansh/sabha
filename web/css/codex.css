@@ -1,9 +1,16 @@
 /* Sabha Code Codex: 2-agent hierarchical code explorer (LOC triangles + dynamic nested brackets + multi-blocks) */
 
+@media (max-width: 760px) {
+  .tabbar { grid-template-columns: repeat(8, minmax(0, 1fr)) !important; }
+  .tab span { font-size: 9.5px; }
+}
+
 .cx-view {
-  max-width: 1320px;
-  margin: 0 auto;
-  padding: 16px 18px 96px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 16px max(18px, calc((100% - 1320px) / 2)) 110px;
 }
 
 .cx-top {
@@ -236,8 +243,8 @@
 
 .cx-side {
   position: sticky;
-  top: 70px;
-  max-height: calc(100vh - 96px);
+  top: 12px;
+  max-height: calc(100vh - 120px);
   overflow: auto;
   background: var(--card);
   border: 1px solid var(--line);
