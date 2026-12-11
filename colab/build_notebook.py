@@ -1,8 +1,9 @@
-"""Writes the one-cell launcher notebooks: kaggle/sabha_kaggle.ipynb and colab/sabha_colab.ipynb.
+"""Writes the 2-cell launcher notebooks: kaggle/sabha_kaggle.ipynb and colab/sabha_colab.ipynb.
 
 Run: python colab/build_notebook.py   (edit this file, never the .ipynb files)
-The cell clones (or updates) the public repo and runs sabha/box.py up: hub + tunnel link in about
-2 minutes, tools and models set up in the background, then a heartbeat so the session stays alive.
+Cell 1: Clones/updates Sabha, boots the Hub + Tunnel + Supervisor + bigger 2x T4 model (Qwen3.5 27B 4-bit TP=2)
+        detached, and prints your phone-ready Sabha link in ~1 minute.
+Cell 2: Phone-friendly Status, Link & Keepalive Heartbeat — safe to re-run anytime without restarting models.
 """
 
 import json
@@ -13,52 +14,41 @@ REPO = "https://github.com/Maverick-Ansh/sabha.git"
 
 INTRO = {
     "kaggle": """
-# Sabha on Kaggle
+# Sabha on Kaggle (2-Cell Phone-Ready Launcher)
 
-Your own agent council on your own Kaggle GPUs: talk to the agents, convene a council on a paper, give them work with web search,
-and let them research for hours by **your research taste**.
+Your own **2-Agent Code Codex + AI Council** running on **Kaggle 2x Tesla T4** with **Qwen3.5-27B (4-bit, TP=2)** by default:
+- **Code Codex (default tab):** drop any long PDF (with code cells & outputs), `.ipynb`, or source file — **Agent 1 (Vyakhya)** explains every single line behind a tappable `▸` triangle, while **Agent 2 (Rachana)** runs 3 passes to dynamically bracket functional blocks, relate them across the whole codebase, and compose nested Multi-Blocks into an interactive & downloadable artifact.
+- **Plus:** Research, Desk, Talk, Work, Council, and Nirmana.
 
-1. Right panel, **Session options**: Accelerator **GPU T4 x2**, Internet **on** (Kaggle asks for a verified phone number once).
-2. Run the cell below. In about 2 minutes it prints **one link**. Open it on your laptop or phone.
-3. The app shows the box coming up. The models are ready about 15 minutes later. Then: Talk, Council, Work, Research.
-
-Keep the link private: whoever has it controls this box. Keep this cell running and this Kaggle tab open on an awake computer:
-that keeps the session alive (Kaggle stops an idle session after about 20 minutes). A Kaggle session lasts at most 12 hours, and everything on the box goes when it ends,
-so download your research results from the Research tab before that.
-
-Optional, as Kaggle Secrets (Add-ons > Secrets, then tick each one for this notebook) or in the app later: `TAVILY_API_KEY` (much better web search,
-free tier at tavily.com), `HF_TOKEN`, `SABHA_GIT_REPO` + `SABHA_GIT_TOKEN` (push research results to your own GitHub repo).
-
-**Alerts on your phone** (set once, every new box texts you its link): a secret `NTFY_TOPIC` (install the free ntfy app and subscribe
-to the same long, odd topic name), or `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` (you can then text the box: `/research <question> for 4h`,
-`/status`, `/report`). WhatsApp, email and a phone call are in the app: Crew, Alerts.
+### How to run (even from your phone):
+1. Right panel → **Session options**: Accelerator **GPU T4 x2**, Internet **ON**.
+2. **Run Cell 1** — boots Sabha & starts loading **Qwen3.5-27B** across both T4s in the background, and prints your private Sabha link in ~1 minute.
+3. **Run Cell 2** — shows live GPU & model readiness, re-prints your link, and keeps the Kaggle session alive with a gentle 4-minute heartbeat.
 """,
     "colab": """
-# Sabha on Colab
+# Sabha on Colab (2-Cell Launcher)
 
-Your own agent council on a Colab GPU. Runtime > Change runtime type > **T4 GPU**, then run the cell below. In about 2 minutes it
-prints **one link**. On a T4 Sabha runs one model (Qwen3.5 9B, 4-bit) for everything; on an A100 it runs Qwen3.5 27B. On Kaggle (2x T4) it runs two.
-
-Keep the link private. Keep this cell running. Optional secrets (key icon on the left): `TAVILY_API_KEY`, `HF_TOKEN`,
-`SABHA_GIT_REPO`, `SABHA_GIT_TOKEN`, and for alerts on your phone `NTFY_TOPIC` or `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`.
-On a bigger GPU (L4, A100, H100) the box picks a bigger model by itself; Crew, Models switches to any other.
+Runtime → Change runtime type → **T4 / L4 / A100 GPU**, then run **Cell 1** (prints your link in ~1 min) and **Cell 2** (live status + keepalive).
 """,
 }
 
-CELL = f"""
-# Sabha: run this one cell. It prints your link, then keeps the session alive. Safe to run again.
+CELL_1 = f"""
+# CELL 1 — Boot Sabha + Load Bigger Model (Qwen3.5-27B 4-bit across 2x T4) + Wake 2 Agents
 import importlib, os, subprocess, sys
 
-# --- Team / multi-Kaggle worker? Uncomment ONE line below (paste the link from Nirmana > Other boxes): ---
-# os.environ["SABHA_JOIN"] = "https://....trycloudflare.com/#join=sjw_..."   # auto-switches to slim worker mode!
-# os.environ["SABHA_LABEL"] = "My-Kaggle-Box"                                # optional friendly name for your GPUs
+# Model preset on Kaggle 2x T4:
+#   "27b"      -> Qwen3.5-27B-AWQ-4bit across both T4s (TP=2, strongest reasoning & code architecture) [DEFAULT]
+#   "dual14b"  -> Qwen3-14B-AWQ (GPU 0) + Qwen2.5-Coder-14B-Instruct-AWQ (GPU 1) (two dedicated 14B models)
+#   "balanced" -> Qwen3.5-9B-AWQ (GPU 0) + Qwen3.5-4B (GPU 1) (fastest paper throughput)
+os.environ.setdefault("SABHA_PRESET", "27b")
+os.environ["SABHA_KEEPALIVE"] = "0"  # return as soon as the link is printed (Cell 2 handles status & keepalive)
 
 # --- Optional settings (or add them as Kaggle / Colab Secrets once): ---
-# os.environ["TAVILY_API_KEY"] = "tvly-..."   # optional: much better web search
-# os.environ["SABHA_NEW_LINK"] = "1"          # optional: a fresh link (the models keep running)
-# os.environ["NTFY_TOPIC"] = "sabha-..."      # optional: phone alerts through the ntfy app
+# os.environ["TAVILY_API_KEY"] = "tvly-..."   # optional: better web search
+# os.environ["SABHA_NEW_LINK"] = "1"          # optional: fresh tunnel link (models stay loaded)
+# os.environ["NTFY_TOPIC"] = "sabha-..."      # optional: phone push alerts via ntfy app
 
-BRANCH = os.environ.get("SABHA_BRANCH") or "main"
+BRANCH = os.environ.get("SABHA_BRANCH") or "claudi"
 BASE = next((d for d in ("/kaggle/working", "/content") if os.path.isdir(d)), os.path.expanduser("~"))
 APP = os.path.join(BASE, "sabha")
 if os.path.isdir(os.path.join(APP, ".git")):
@@ -68,13 +58,45 @@ if os.path.isdir(os.path.join(APP, ".git")):
 else:
     r = subprocess.run(["git", "clone", "-q", "--depth", "1", "-b", BRANCH, "{REPO}", APP], capture_output=True, text=True)
     if r.returncode != 0:
-        raise SystemExit("Could not download Sabha: is the Internet on? Right panel, Session options: Internet ON "
-                         "(Kaggle asks for a verified phone number once). Then run this cell again. " + r.stderr[-200:])
+        raise SystemExit("Could not download Sabha: turn Internet ON in Session options, then run Cell 1 again. " + r.stderr[-200:])
 if APP not in sys.path:
     sys.path.insert(0, APP)
 import sabha.box as box
 box = importlib.reload(box)
-box.up()
+link = box.up()
+if link:
+    print("\\nNext step: tap the link above on your phone/laptop, and run Cell 2 to watch model readiness & keep the session alive.")
+"""
+
+CELL_2 = """
+# CELL 2 — Phone-Friendly Live Status, Link & Keepalive Heartbeat (safe to re-run anytime)
+import os, subprocess, sys, time
+
+BASE = next((d for d in ("/kaggle/working", "/content") if os.path.isdir(d)), os.path.expanduser("~"))
+APP = os.path.join(BASE, "sabha")
+if APP not in sys.path:
+    sys.path.insert(0, APP)
+import sabha.box as box
+
+def show_status():
+    print(f"=== Sabha [{time.strftime('%H:%M:%S UTC', time.gmtime())}] ===", flush=True)
+    print(subprocess.getoutput("nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total --format=csv,noheader"), flush=True)
+    print("Status:", box.status_line(), flush=True)
+    link = box.hub_link()
+    print("Open Sabha:", link or "(starting — run Cell 1 first)", flush=True)
+
+show_status()
+
+# Keep session alive (prints a status line every 4 min; set SABHA_KEEPALIVE=0 to check once and exit)
+if os.environ.get("SABHA_KEEPALIVE", "1") != "0":
+    until = box.session_start() + box.SESSION_S
+    print(f"\\nKeepalive running every {box.BEAT_S // 60} min (stopping this cell does NOT stop Sabha or the models).", flush=True)
+    try:
+        while time.time() < until:
+            time.sleep(box.BEAT_S)
+            show_status()
+    except KeyboardInterrupt:
+        print("Keepalive paused. Sabha and your 2 agents keep running in the background.")
 """
 
 KAGGLE_META = {"accelerator": "nvidiaTeslaT4", "isGpuEnabled": True, "isInternetEnabled": True,
@@ -94,9 +116,16 @@ def notebook(kind):
     else:
         meta["accelerator"] = "GPU"
         meta["colab"] = {"gpuType": "T4", "provenance": []}
-    return {"cells": [{"cell_type": "markdown", "metadata": {}, "source": lines(INTRO[kind])},
-                      {"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": lines(CELL)}],
-            "metadata": meta, "nbformat": 4, "nbformat_minor": 5}
+    return {
+        "cells": [
+            {"cell_type": "markdown", "metadata": {}, "source": lines(INTRO[kind])},
+            {"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": lines(CELL_1)},
+            {"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": lines(CELL_2)},
+        ],
+        "metadata": meta,
+        "nbformat": 4,
+        "nbformat_minor": 5,
+    }
 
 
 for kind, path in (("kaggle", ROOT / "kaggle" / "sabha_kaggle.ipynb"), ("colab", ROOT / "colab" / "sabha_colab.ipynb")):

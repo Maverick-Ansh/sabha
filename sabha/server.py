@@ -45,6 +45,7 @@ from .team import Team, add_routes as add_team_routes
 from .personal import Personal, add_routes as add_personal_routes
 from .router import FleetRouter, add_routes as add_fleet_routes
 from .worldmodel import WorldModel, add_routes as add_worldmodel_routes
+from .codex import CodexManager, add_routes as add_codex_routes
 from . import exchanges
 from .research_feed import ResearchFeed
 from . import catalog
@@ -133,6 +134,7 @@ class Hub:
         self.specialists = Specialists(self)  # hire a specialist model for a task (sabha/specialists.py)
         self.router = FleetRouter(self)  # unified OpenAI-compatible multi-box fleet router (sabha/router.py)
         self.worldmodel = WorldModel(self)  # ADITI Core v1.0 / Shrishti epistemic world model (sabha/worldmodel/)
+        self.codex = CodexManager(self)  # 2-agent multi-pass hierarchical Code Codex (sabha/codex.py)
         os.environ["SABHA_HUB"] = f"http://127.0.0.1:{cfg.port}"  # the `models` command (sabha/modeltools.py) calls the hub
         os.environ["SABHA_AGENT_TOKEN"] = agent_token(cfg.token)  # it opens /api/provision only
         try:  # dsh drops env names that look like secrets from its shell: the models command reads this copy too
@@ -171,6 +173,7 @@ class Hub:
         self.store.save_now()
 
     async def close(self) -> None:
+        await self.codex.close()
         await self.worldmodel.close()
         await self.desk.close()
         await self.provision.close()
@@ -990,7 +993,7 @@ async def get_exchange(request):
 
 
 def create_app(hub: Hub) -> web.Application:
-    app = web.Application(middlewares=[error_middleware, auth_middleware], client_max_size=8 * 2**20)
+    app = web.Application(middlewares=[error_middleware, auth_middleware], client_max_size=64 * 2**20)
     app[HUB_KEY] = hub
     r = app.router
     r.add_get("/api/state", get_state)
@@ -1039,6 +1042,7 @@ def create_app(hub: Hub) -> web.Application:
     add_specialist_routes(r, _hub, _body)
     add_fleet_routes(r, _hub, _body)
     add_worldmodel_routes(r, _hub, _body)
+    add_codex_routes(r, _hub, _body)
     r.add_get("/api/exchanges/{scope}/{id}", get_exchanges)
     r.add_get("/api/exchanges/{scope}/{id}/{n}", get_exchange)
     r.add_get("/api/memory/search", memory_search)

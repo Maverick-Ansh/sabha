@@ -1,0 +1,314 @@
+"""Standalone self-contained interactive HTML artifact exporter for Sabha Code Codex.
+
+Produces one zero-dependency .html file that works offline on any phone or desktop browser:
+  - Noir dark/light theme toggle
+  - 3-level Hierarchy Navigator (Multi-Blocks -> Functional Brackets -> Code Cells / LOC)
+  - Visual nested bracket rails on the left margin of code lines
+  - Tappable triangle (▸ / ▾) beside EVERY line of code to reveal Agent 1's explanation without clutter
+  - Tappable Block & Sub-Block cards with purpose, mechanism, output evidence & clickable relation jumps
+  - Collapsible Execution Output drawers per cell
+  - Instant search across code, line explanations, and brackets
+"""
+
+from __future__ import annotations
+
+import html
+import json
+
+
+def render_html(art: dict) -> str:
+    title = html.escape(str(art.get("title") or "Sabha Code Codex"))
+    # Escape </script> safely inside embedded JSON
+    payload = json.dumps(art, ensure_ascii=False).replace("</", "<\\/")
+    return f"""<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{title} — Sabha Code Codex</title>
+<style>
+:root[data-theme="dark"]{{
+  --bg:#000000;--card:#0A0A0C;--card2:#111114;--ink:#F5F5F7;--ink2:#A1A1AA;--ink3:#6B6B75;
+  --line:#1E1E23;--wash:rgba(255,255,255,.045);--code-bg:#070709;
+  --sky:#52A9FF;--mint:#3DD68C;--lilac:#A78BFA;--sun:#FFB224;--rose:#FF6BB5;--coral:#FF6369;
+  --accent:#F5F5F7;--on-accent:#000;
+}}
+:root[data-theme="light"]{{
+  --bg:#FFFFFF;--card:#FAFAFA;--card2:#F4F4F5;--ink:#09090B;--ink2:#52525B;--ink3:#8A8A93;
+  --line:#E4E4E7;--wash:rgba(9,9,11,.04);--code-bg:#F8F8FA;
+  --sky:#2563EB;--mint:#059669;--lilac:#7C3AED;--sun:#D97706;--rose:#DB2777;--coral:#DC2626;
+  --accent:#09090B;--on-accent:#FFF;
+}}
+*{{box-sizing:border-box}}
+body{{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}}
+code,pre,.mono{{font-family:ui-monospace,"SF Mono",Consolas,monospace}}
+.top{{position:sticky;top:0;z-index:30;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;
+  padding:10px 16px;background:var(--bg);border-bottom:1px solid var(--line)}}
+.top h1{{margin:0;font-size:15px;font-weight:600;letter-spacing:-.02em}}
+.top .sub{{font-size:12px;color:var(--ink2)}}
+.bar{{display:flex;gap:8px;align-items:center;flex-wrap:wrap}}
+.btn{{border:1px solid var(--line);background:var(--card2);color:var(--ink);padding:6px 11px;border-radius:999px;font-size:12px;cursor:pointer;font-weight:500}}
+.btn:hover{{border-color:var(--ink3)}}
+.btn.on{{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}}
+.search{{border:1px solid var(--line);background:var(--card2);color:var(--ink);padding:6px 12px;border-radius:999px;font-size:12px;width:190px;outline:none}}
+.wrap{{display:grid;grid-template-columns:300px minmax(0,1fr);min-height:calc(100vh - 54px)}}
+@media(max-width:920px){{.wrap{{grid-template-columns:1fr}}.side{{position:static!important;height:auto!important;border-right:none!important;border-bottom:1px solid var(--line)}}}}
+.side{{position:sticky;top:53px;height:calc(100vh - 53px);overflow:auto;border-right:1px solid var(--line);padding:14px;background:var(--card)}}
+.main{{padding:16px;max-width:1080px;width:100%;margin:0 auto}}
+.sec-h{{font:600 11px/1.2 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.08em;color:var(--ink3);margin:14px 0 8px}}
+.arch{{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:16px}}
+.arch h2{{margin:0 0 6px;font-size:16px}}
+.arch p{{margin:0;color:var(--ink2);font-size:13px}}
+.mb-item{{border:1px solid var(--line);border-left:3px solid var(--h);border-radius:10px;margin-bottom:8px;background:var(--bg);overflow:hidden}}
+.mb-hd{{display:flex;align-items:flex-start;gap:6px;padding:8px 10px;cursor:pointer;width:100%;background:none;border:none;color:var(--ink);text-align:left;font:inherit}}
+.mb-hd:hover{{background:var(--wash)}}
+.mb-body{{padding:0 10px 10px 22px;display:none}}
+.mb-item.open>.mb-body{{display:block}}
+.mb-meta{{font-size:11px;color:var(--ink2);margin:4px 0 8px}}
+.blk-nav{{display:flex;align-items:center;gap:6px;width:100%;padding:5px 7px;margin:2px 0;border:none;border-radius:7px;background:none;color:var(--ink);cursor:pointer;text-align:left;font-size:12px}}
+.blk-nav:hover{{background:var(--wash)}}
+.dot{{width:7px;height:7px;border-radius:50%;flex:none;background:var(--h)}}
+.pill{{display:inline-flex;align-items:center;gap:4px;font:500 10.5px/1.2 ui-monospace,monospace;padding:2px 7px;border-radius:999px;border:1px solid var(--line);color:var(--ink2)}}
+.cell{{border:1px solid var(--line);border-radius:14px;background:var(--card);margin-bottom:18px;overflow:hidden}}
+.cell-hd{{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--card2)}}
+.cell-title{{font-weight:600;font-size:13px}}
+.blk-banner{{border-top:1px solid var(--line);border-bottom:1px solid var(--line);border-left:4px solid var(--h);background:color-mix(in srgb,var(--h) 9%,var(--card));padding:7px 12px}}
+.blk-btn{{display:flex;align-items:center;gap:8px;width:100%;background:none;border:none;color:var(--ink);cursor:pointer;text-align:left;padding:0;font:inherit}}
+.blk-card{{margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font-size:12.5px;display:none}}
+.blk-banner.open .blk-card{{display:block}}
+.blk-grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:8px}}
+.kv{{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:7px 9px}}
+.kv b{{display:block;font:600 10px/1.2 ui-monospace,monospace;text-transform:uppercase;color:var(--ink3);margin-bottom:3px}}
+.rel-btn{{display:inline-flex;align-items:center;gap:5px;margin:3px 4px 0 0;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card2);color:var(--ink);font-size:11.5px;cursor:pointer}}
+.rel-btn:hover{{border-color:var(--sky)}}
+.code-wrap{{background:var(--code-bg);overflow-x:auto}}
+.loc-row{{display:grid;grid-template-columns:6px 42px 24px minmax(0,1fr);align-items:start;border-bottom:1px solid color-mix(in srgb,var(--line) 45%,transparent)}}
+.loc-row.hl{{background:rgba(82,169,255,.16)}}
+.rail{{height:100%;background:var(--h,transparent);opacity:.85}}
+.ln{{padding:3px 6px 3px 4px;text-align:right;font:11px/1.55 ui-monospace,monospace;color:var(--ink3);user-select:none}}
+.tri{{border:none;background:none;color:var(--ink3);cursor:pointer;padding:2px 0;font-size:12px;line-height:1.55;width:24px;height:24px;display:flex;align-items:center;justify-content:center;border-radius:5px}}
+.tri:hover{{background:var(--wash);color:var(--ink)}}
+.tri.open{{color:var(--sky)}}
+.code{{padding:3px 10px 3px 2px;font:12.5px/1.55 ui-monospace,monospace;white-space:pre;tab-size:4}}
+.loc-exp{{grid-column:2 / -1;margin:2px 10px 8px 6px;padding:8px 11px;border-radius:9px;background:var(--card);border:1px solid var(--line);border-left:3px solid var(--sky);font-size:12.5px}}
+.loc-exp .sh{{font-weight:600;color:var(--ink);margin-bottom:3px}}
+.loc-exp .dt{{color:var(--ink2)}}
+.sub-strip{{padding:4px 12px 4px 48px;font-size:11.5px;color:var(--ink2);background:color-mix(in srgb,var(--h) 5%,var(--code-bg));border-top:1px dashed var(--line);border-left:3px solid var(--h)}}
+.out-box{{border-top:1px solid var(--line);background:var(--card)}}
+.out-btn{{display:flex;align-items:center;gap:8px;width:100%;padding:8px 14px;background:none;border:none;color:var(--ink2);font:500 12px/1.3 ui-monospace,monospace;cursor:pointer;text-align:left}}
+.out-pre{{margin:0;padding:10px 14px;border-top:1px solid var(--line);font:11.5px/1.45 ui-monospace,monospace;color:var(--ink2);max-height:340px;overflow:auto;white-space:pre-wrap;word-break:break-word;display:none}}
+.out-box.open .out-pre{{display:block}}
+.flash{{animation:fl 1.4s ease}}
+@keyframes fl{{0%{{box-shadow:0 0 0 2px var(--sky)}}100%{{box-shadow:none}}}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1 id="t-title"></h1>
+    <div class="sub" id="t-sub"></div>
+  </div>
+  <div class="bar">
+    <input class="search" id="q" placeholder="Search code, blocks, LOC...">
+    <button class="btn" id="b-expand">Expand LOC</button>
+    <button class="btn" id="b-collapse">Collapse all</button>
+    <button class="btn" id="b-theme">Theme</button>
+  </div>
+</header>
+<div class="wrap">
+  <aside class="side" id="side"></aside>
+  <main class="main" id="main"></main>
+</div>
+<script id="codex-data" type="application/json">{payload}</script>
+<script>
+const ART = JSON.parse(document.getElementById('codex-data').textContent);
+const HUE = {{sky:'var(--sky)',mint:'var(--mint)',lilac:'var(--lilac)',sun:'var(--sun)',rose:'var(--rose)',coral:'var(--coral)'}};
+const hueOf = h => HUE[h] || 'var(--sky)';
+const esc = s => String(s||'').replace(/[&<>"]/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}}[c]));
+const openLoc = new Set();
+const openBlk = new Set();
+const openMb = new Set((ART.multiblocks||[]).map(m => m.id));
+let query = '';
+
+const blockById = new Map((ART.blocks||[]).map(b => [b.id, b]));
+const mbById = new Map((ART.multiblocks||[]).map(m => [m.id, m]));
+
+function jumpBlock(bid) {{
+  openBlk.add(bid);
+  renderMain();
+  const el = document.getElementById('blk-' + bid);
+  if (el) {{
+    el.scrollIntoView({{behavior:'smooth', block:'center'}});
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 1500);
+  }}
+}}
+
+function renderHeader() {{
+  document.getElementById('t-title').textContent = ART.title || 'Sabha Code Codex';
+  const s = (ART.doc && ART.doc.stats) || {{}};
+  document.getElementById('t-sub').textContent =
+    `${{s.cells||0}} cells · ${{s.code_lines||0}} LOC · ${{(ART.blocks||[]).length}} brackets · ${{(ART.multiblocks||[]).length}} multi-blocks · ${{(ART.relations||[]).length}} links`;
+}}
+
+function renderSide() {{
+  const side = document.getElementById('side');
+  let html = '<div class="sec-h">Hierarchy · Multi-Blocks → Blocks</div>';
+  for (const mb of (ART.multiblocks || [])) {{
+    const isOpen = openMb.has(mb.id);
+    html += `<div class="mb-item ${{isOpen?'open':''}}" style="--h:${{hueOf(mb.hue)}}">
+      <button class="mb-hd" data-mb="${{esc(mb.id)}}">
+        <span>${{isOpen?'▾':'▸'}}</span>
+        <div><div style="font-weight:600;font-size:12.5px">${{esc(mb.id)}} · ${{esc(mb.title)}}</div>
+        <div style="font-size:11px;color:var(--ink3)">${{(mb.block_ids||[]).length}} brackets · L${{mb.start_line}}–L${{mb.end_line}}</div></div>
+      </button>
+      <div class="mb-body">
+        <div class="mb-meta">${{esc(mb.core_purpose)}}</div>`;
+    for (const bid of (mb.block_ids || [])) {{
+      const b = blockById.get(bid);
+      if (!b) continue;
+      html += `<button class="blk-nav" data-jump="${{esc(b.id)}}" style="--h:${{hueOf(b.hue)}}">
+        <span class="dot"></span>
+        <span class="mono" style="color:var(--ink3);font-size:11px">${{esc(b.id)}}</span>
+        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${{esc(b.title)}}</span>
+      </button>`;
+    }}
+    html += '</div></div>';
+  }}
+  side.innerHTML = html;
+  side.querySelectorAll('[data-mb]').forEach(el => el.onclick = () => {{
+    const id = el.dataset.mb;
+    if (openMb.has(id)) openMb.delete(id); else openMb.add(id);
+    renderSide();
+  }});
+  side.querySelectorAll('[data-jump]').forEach(el => el.onclick = () => jumpBlock(el.dataset.jump));
+}}
+
+function renderMain() {{
+  const main = document.getElementById('main');
+  const q = query.trim().toLowerCase();
+  let html = '';
+  if (ART.architecture) {{
+    html += `<section class="arch">
+      <div class="sec-h" style="margin-top:0">Global Architecture · Agent 2 Multi-Pass Synthesis</div>
+      <h2>${{esc(ART.architecture.headline)}}</h2>
+      <p>${{esc(ART.architecture.summary)}}</p>
+    </section>`;
+  }}
+
+  const blocksByCell = new Map();
+  for (const b of (ART.blocks || [])) {{
+    if (!blocksByCell.has(b.cell_index)) blocksByCell.set(b.cell_index, []);
+    blocksByCell.get(b.cell_index).push(b);
+  }}
+  const lex = ART.line_explanations || {{}};
+
+  for (const cell of ((ART.doc && ART.doc.cells) || [])) {{
+    const cBlocks = blocksByCell.get(cell.index) || [];
+    const blockStart = new Map(cBlocks.map(b => [b.start_line, b]));
+    const blockForLine = n => cBlocks.find(b => n >= b.start_line && n <= b.end_line);
+    const subStart = new Map();
+    for (const b of cBlocks) {{
+      for (const sb of (b.sub_blocks || [])) subStart.set(sb.start_line, {{sb, b}});
+    }}
+
+    if (q) {{
+      const cellMatch = (cell.title||'').toLowerCase().includes(q)
+        || cell.lines.some(l => l.text.toLowerCase().includes(q) || ((lex[String(l.n)]&&lex[String(l.n)].detail)||'').toLowerCase().includes(q))
+        || cBlocks.some(b => (b.title + ' ' + b.core_purpose).toLowerCase().includes(q));
+      if (!cellMatch) continue;
+    }}
+
+    html += `<article class="cell" id="cell-${{cell.index}}">
+      <div class="cell-hd">
+        <div><span class="pill">${{esc(cell.label)}}</span> <span class="cell-title">${{esc(cell.title)}}</span></div>
+        <span class="mono" style="font-size:11px;color:var(--ink3)">L${{cell.start_line}}–L${{cell.end_line}} · p.${{cell.page_start}}</span>
+      </div><div class="code-wrap">`;
+
+    for (const ln of cell.lines) {{
+      const bStart = blockStart.get(ln.n);
+      if (bStart) {{
+        const isOpen = openBlk.has(bStart.id);
+        const mb = mbById.get(bStart.multiblock_id);
+        html += `<div class="blk-banner ${{isOpen?'open':''}}" id="blk-${{esc(bStart.id)}}" style="--h:${{hueOf(bStart.hue)}}">
+          <button class="blk-btn" data-blk="${{esc(bStart.id)}}">
+            <span>${{isOpen?'▾':'▸'}}</span>
+            <span class="pill" style="border-color:var(--h);color:var(--h)">${{esc(bStart.id)}}</span>
+            <strong style="font-size:12.5px">${{esc(bStart.title)}}</strong>
+            <span class="mono" style="font-size:11px;color:var(--ink3)">L${{bStart.start_line}}–L${{bStart.end_line}}</span>
+            ${{mb ? `<span class="pill" style="margin-left:auto">${{esc(mb.id)}} · ${{esc(mb.title)}}</span>` : ''}}
+          </button>
+          <div class="blk-card">
+            <div style="margin-bottom:6px"><strong>Core Purpose:</strong> ${{esc(bStart.core_purpose)}}</div>
+            ${{bStart.codebase_role ? `<div style="margin-bottom:6px;color:var(--ink2)"><strong>Role in Codebase (Pass 2/3):</strong> ${{esc(bStart.codebase_role)}}</div>` : ''}}
+            ${{bStart.how ? `<div style="margin-bottom:6px;color:var(--ink2)"><strong>Mechanism:</strong> ${{esc(bStart.how)}}</div>` : ''}}
+            <div class="blk-grid">
+              ${{(bStart.inputs||[]).length ? `<div class="kv"><b>Inputs</b>${{esc(bStart.inputs.join(', '))}}</div>` : ''}}
+              ${{(bStart.outputs||[]).length ? `<div class="kv"><b>Outputs</b>${{esc(bStart.outputs.join(', '))}}</div>` : ''}}
+              ${{bStart.output_evidence ? `<div class="kv"><b>Execution Output Link</b>${{esc(bStart.output_evidence)}}</div>` : ''}}
+            </div>
+            ${{((bStart.upstream||[]).length || (bStart.downstream||[]).length) ? `<div style="margin-top:8px">
+              <div class="sec-h" style="margin:0 0 4px">Cross-Bracket Relationships</div>
+              ${{(bStart.upstream||[]).map(r => `<button class="rel-btn" data-jump="${{esc(r.id)}}">← ${{esc(r.kind)}} from <b>${{esc(r.id)}}</b> (${{esc(r.title)}}): ${{esc(r.why)}}</button>`).join('')}}
+              ${{(bStart.downstream||[]).map(r => `<button class="rel-btn" data-jump="${{esc(r.id)}}">→ ${{esc(r.kind)}} <b>${{esc(r.id)}}</b> (${{esc(r.title)}}): ${{esc(r.why)}}</button>`).join('')}}
+            </div>` : ''}}
+          </div>
+        </div>`;
+      }}
+
+      const ss = subStart.get(ln.n);
+      if (ss) {{
+        html += `<div class="sub-strip" style="--h:${{hueOf(ss.b.hue)}}"><strong>${{esc(ss.sb.id||'')}} ${{esc(ss.sb.title)}}</strong> — ${{esc(ss.sb.purpose)}}</div>`;
+      }}
+
+      const blk = blockForLine(ln.n);
+      const ex = lex[String(ln.n)];
+      const hasText = ln.text.trim().length > 0;
+      const isOpen = openLoc.has(ln.n);
+      const hl = q && (ln.text.toLowerCase().includes(q) || (ex && ex.detail.toLowerCase().includes(q)));
+      html += `<div class="loc-row ${{hl?'hl':''}}" style="--h:${{blk ? hueOf(blk.hue) : 'transparent'}}">
+        <div class="rail"></div>
+        <div class="ln">${{ln.n}}</div>
+        ${{hasText && ex ? `<button class="tri ${{isOpen?'open':''}}" data-loc="${{ln.n}}" title="${{esc(ex.short)}}">${{isOpen?'▾':'▸'}}</button>` : '<div></div>'}}
+        <div class="code">${{esc(ln.text || ' ')}}</div>
+        ${{isOpen && ex ? `<div class="loc-exp"><div class="sh">${{esc(ex.short)}} <span class="pill">${{esc(ex.role)}}</span></div><div class="dt">${{esc(ex.detail)}}</div></div>` : ''}}
+      </div>`;
+    }}
+
+    html += '</div>';
+    if (cell.output) {{
+      html += `<div class="out-box"><button class="out-btn" data-out="1">▸ Execution Output (${{cell.output_lines}} lines)</button><pre class="out-pre">${{esc(cell.output)}}</pre></div>`;
+    }}
+    html += '</article>';
+  }}
+  main.innerHTML = html;
+
+  main.querySelectorAll('[data-loc]').forEach(el => el.onclick = () => {{
+    const n = Number(el.dataset.loc);
+    if (openLoc.has(n)) openLoc.delete(n); else openLoc.add(n);
+    renderMain();
+  }});
+  main.querySelectorAll('[data-blk]').forEach(el => el.onclick = () => {{
+    const id = el.dataset.blk;
+    if (openBlk.has(id)) openBlk.delete(id); else openBlk.add(id);
+    renderMain();
+  }});
+  main.querySelectorAll('[data-jump]').forEach(el => el.onclick = () => jumpBlock(el.dataset.jump));
+  main.querySelectorAll('[data-out]').forEach(el => el.onclick = () => el.parentElement.classList.toggle('open'));
+}}
+
+document.getElementById('q').oninput = e => {{ query = e.target.value; renderMain(); }};
+document.getElementById('b-expand').onclick = () => {{
+  for (const k of Object.keys(ART.line_explanations || {{}})) openLoc.add(Number(k));
+  renderMain();
+}};
+document.getElementById('b-collapse').onclick = () => {{ openLoc.clear(); openBlk.clear(); renderMain(); }};
+document.getElementById('b-theme').onclick = () => {{
+  const r = document.documentElement;
+  r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
+}};
+
+renderHeader(); renderSide(); renderMain();
+</script>
+</body>
+</html>"""

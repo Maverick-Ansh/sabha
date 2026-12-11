@@ -1,0 +1,1323 @@
+"""Code Codex: 2-agent multi-pass hierarchical code explainer & dynamic bracketing engine.
+
+Given a PDF (monograph / notebook transcript / report), .ipynb notebook, or source file:
+  1. Extracts every code cell, line of code (LOC), and paired execution output (`codex_extract.py`).
+  2. Launches two specialist agents concurrently:
+     - Agent 1 (Vyakhya · Line Explainer): walks through the entire codebase with global context and
+       writes a crisp, tappable line-by-line explanation (`short`, `detail`, `role`) for every LOC.
+     - Agent 2 (Rachana · Block & Multi-Block Architect): runs a true multi-pass analysis:
+         * Pass 1 (Forward Pass): sweeps cell-by-cell carrying running state, dynamically bracketing
+           contiguous code lines into functional Blocks (with optional nested sub-blocks), linking
+           each bracket to its core purpose, inputs/outputs, and execution output evidence.
+         * Pass 2 (Global Relational & Multi-Block Pass): reads ALL Pass-1 blocks across the entire
+           codebase together, discovers cross-bracket relationships (feeds, patches, invokes,
+           evaluates, configures, validates, reuses), and composes nested Multi-Blocks (subsystems /
+           stages) + an overall architecture summary.
+         * Pass 3 (Cross-Link Refinement Pass): revisits each Multi-Block's brackets with full
+           global hindsight to attach refined `codebase_role` notes and bidirectional relation links.
+  3. Persists incremental checkpoints to `<data>/codex/<id>/artifact.json` and builds a portable
+     self-contained interactive HTML artifact `<data>/codex/<id>/artifact.html`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import shutil
+import time
+from pathlib import Path
+
+from aiohttp import web
+
+from .codex_extract import extract_file, extract_text
+from .codex_export import render_html
+from .talk import ChatError, stream_chat, strip_think
+from .util import ApiError, new_id, now
+
+log = logging.getLogger("sabha.codex")
+
+HUES = ("sky", "mint", "lilac", "sun", "rose", "coral")
+ROLES = ("setup", "io", "data", "model", "patch", "compute", "control", "metric", "eval", "output", "comment")
+REL_KINDS = ("feeds", "patches", "configures", "defines", "invokes", "evaluates", "validates", "reuses", "contrasts")
+NO_THINK = {"chat_template_kwargs": {"enable_thinking": False}, "temperature": 0.15}
+LINE_CHUNK = 36
+BLOCK_CHUNK = 110
+LINE_CONCURRENCY = 2
+MAX_UPLOAD_BYTES = 64 * 2**20
+
+# ---------------------------------------------------------------- Prompts
+
+LINE_SYSTEM = (
+    "You are Agent 1 (Vyakhya), a senior systems & ML code explainer in Sabha. "
+    "Your job is to explain EVERY non-blank line of code accurately, crisply, and in context of the "
+    "whole codebase and its execution output. Never skip lines. Output STRICT JSON only — no markdown "
+    "preamble, no trailing commentary."
+)
+
+LINE_PROMPT = """CODEBASE OVERVIEW:
+{doc_map}
+
+CURRENT CELL: {cell_label} — {cell_title} (lines L{cell_start}..L{cell_end}, language: {lang})
+EXECUTION OUTPUT SNIPPET:
+{output_snippet}
+
+SURROUNDING CONTEXT BEFORE CHUNK:
+{ctx_before}
+
+TARGET LINES TO EXPLAIN (explain EVERY numbered non-blank line below):
+{target_lines}
+
+SURROUNDING CONTEXT AFTER CHUNK:
+{ctx_after}
+
+For EVERY non-blank line number in TARGET LINES, return an entry:
+- "n": exact integer line number (e.g. {example_n})
+- "short": crisp 4-10 word gloss (what this line does at a glance)
+- "detail": clear 1-3 sentence explanation: exact mechanics, WHY it is written this way here (types/shapes/flags/gotchas), and how it connects to surrounding variables or the cell's output.
+- "role": one of setup | io | data | model | patch | compute | control | metric | eval | output | comment
+
+Return ONLY valid JSON matching:
+{{"lines": [{{"n": {example_n}, "short": "...", "detail": "...", "role": "setup"}}]}}"""
+
+
+PASS1_SYSTEM = (
+    "You are Agent 2 (Rachana), a senior software & ML architect in Sabha doing PASS 1 (Forward Pass) "
+    "of a multi-pass hierarchical code analysis. You dynamically bracket contiguous code lines that "
+    "serve a cohesive functional / core purpose — NOT blindly splitting by syntax, but grouping lines "
+    "that act together as one meaningful functional unit (and optionally nesting sub-blocks inside "
+    "large complex blocks). Output STRICT JSON only."
+)
+
+PASS1_PROMPT = """CODEBASE OVERVIEW:
+{doc_map}
+
+RUNNING STATE FROM EARLIER CELLS (Forward Pass memory):
+{state_so_far}
+
+CURRENT CELL ({cell_label} — {cell_title}, lines L{seg_start}..L{seg_end} of cell L{cell_start}..L{cell_end}):
+{numbered_code}
+
+CELL EXECUTION OUTPUT SNIPPET:
+{output_snippet}
+
+Task (Pass 1 — Forward Dynamic Bracketing):
+Partition lines L{seg_start}..L{seg_end} into cohesive, non-overlapping functional BRACKETS (blocks).
+- Every non-trivial contiguous group of lines with a clear functional purpose should belong to a bracket.
+- A short cell (<=15 lines) may have 1-3 brackets; a longer segment (~80-110 lines) typically has 3-8 brackets.
+- If a bracket spans >=18 lines and has distinct inner phases, you MAY include 2-4 nested "sub_blocks" inside it (strictly within [start_line, end_line]).
+- Ground "output_evidence" in the cell's actual execution output when relevant (or "" if none).
+- Pick a semantic "hue" from: sky, mint, lilac, sun, rose, coral.
+
+Return ONLY valid JSON:
+{{
+  "blocks": [
+    {{
+      "start_line": {seg_start},
+      "end_line": {seg_end},
+      "title": "3-7 word functional name",
+      "core_purpose": "1-2 sentences on the core functional purpose of this bracket",
+      "how": "1-2 sentences on the concrete mechanism / algorithm / key settings",
+      "inputs": ["upstream var, file, model, or config"],
+      "outputs": ["produced artifact, var, patch, or metric"],
+      "output_evidence": "exact metric/behavior seen in execution output, or empty string",
+      "hue": "sky",
+      "sub_blocks": [
+        {{"start_line": {seg_start}, "end_line": {seg_start}, "title": "optional inner phase", "purpose": "1 sentence"}}
+      ]
+    }}
+  ],
+  "state_update": "1 concise sentence summarizing what this cell established for later cells"
+}}"""
+
+
+PASS2_SYSTEM = (
+    "You are Agent 2 (Rachana) doing PASS 2 (Global Relational & Multi-Block Synthesis). "
+    "You have already completed Pass 1 over the entire codebase. Now you see EVERY functional block "
+    "across ALL cells simultaneously. Your job is to:\n"
+    "1) Compose a nested hierarchical Multi-Block architecture that groups Pass-1 blocks into higher-level "
+    "subsystems / pipeline stages (every Pass-1 block must belong to exactly one Multi-Block).\n"
+    "2) Discover meaningful cross-block relationships across the codebase (how earlier brackets feed, "
+    "patch, configure, define, invoke, evaluate, validate, reuse, or contrast with later brackets).\n"
+    "3) Write a sharp global architecture summary grounded in the real code and execution outputs.\n"
+    "Output STRICT JSON only."
+)
+
+PASS2_PROMPT = """DOCUMENT CONTEXT:
+{doc_context}
+
+COMPLETE PASS-1 BLOCK INVENTORY ACROSS THE ENTIRE CODEBASE ({n_blocks} blocks across {n_cells} cells):
+{block_inventory}
+
+Task (Pass 2 — Multi-Block Hierarchy & Cross-Bracket Relations):
+1. Group ALL {n_blocks} block IDs ({all_block_ids}) into 2 to {max_mb} coherent Multi-Blocks (MB01, MB02, ...).
+   - Every Pass-1 block ID MUST appear in exactly ONE Multi-Block's "block_ids" array (no block left out).
+   - Multi-Blocks can span multiple cells (e.g., "Environment & Model Provisioning", "Quantization Streaming Patch", "Benchmark Suite & Evaluation Loop", "Training & RL Verification").
+2. List the most insightful cross-block relationships in "relations" (aim for {target_rels} concrete edges connecting brackets across cells/stages).
+   - Allowed "kind": feeds | patches | configures | defines | invokes | evaluates | validates | reuses | contrasts
+3. List inter-Multi-Block relationships inside each Multi-Block's "relations" array.
+4. For each block, optionally include a 1-sentence "block_roles" map (`{{"B01": "how B01 fits into the wider codebase"}}`).
+
+Return ONLY valid JSON:
+{{
+  "architecture": {{
+    "headline": "One crisp sentence capturing the entire codebase",
+    "summary": "3-5 sentences explaining the full end-to-end architecture, core design patterns, and key empirical outcomes.",
+    "layers": [
+      {{"id": "L1", "title": "High-level phase name", "multiblock_ids": ["MB01"]}}
+    ]
+  }},
+  "multiblocks": [
+    {{
+      "id": "MB01",
+      "title": "Subsystem / Stage name",
+      "core_purpose": "2 sentences explaining this Multi-Block's architectural purpose",
+      "architecture_role": "How this Multi-Block drives or supports the rest of the codebase",
+      "block_ids": ["B01", "B02"],
+      "key_outcomes": "Concrete results/artifacts/numbers from execution outputs",
+      "hue": "sky",
+      "relations": [{{"target": "MB02", "kind": "feeds", "why": "passes loaded model & tokenizer"}}]
+    }}
+  ],
+  "relations": [
+    {{"from": "B01", "to": "B04", "kind": "configures", "why": "sets directories and env used by the script writer"}}
+  ],
+  "block_roles": {{
+    "B01": "One sentence linking B01 to the wider codebase"
+  }}
+}}"""
+
+
+PASS3_SYSTEM = (
+    "You are Agent 2 (Rachana) doing PASS 3 (Refinement & Cross-Link Enrichment). "
+    "Given a Multi-Block, its child blocks, and the rest of the codebase architecture, refine each "
+    "child block's global `codebase_role` and catch any missed subtle cross-bracket relationships. "
+    "Output STRICT JSON only."
+)
+
+PASS3_PROMPT = """GLOBAL ARCHITECTURE:
+{arch_summary}
+
+ALL MULTIBLOCKS:
+{mb_list}
+
+FOCUS MULTIBLOCK: {mb_id} — {mb_title}
+Purpose: {mb_purpose}
+Child Blocks:
+{child_blocks}
+
+Existing relations touching this Multi-Block:
+{existing_rels}
+
+Refine each child block's `codebase_role` (1-2 crisp sentences explaining how this bracket relates to sibling brackets and other Multi-Blocks across the codebase), and optionally add up to 4 newly noticed cross-bracket `extra_relations` (only between valid block IDs: {valid_ids}).
+
+Return ONLY valid JSON:
+{{
+  "block_roles": {{"B01": "..."}},
+  "extra_relations": [{{"from": "B01", "to": "B08", "kind": "feeds", "why": "..."}}]
+}}"""
+
+
+# ---------------------------------------------------------------- JSON helpers
+
+
+def _parse_json_obj(raw: str) -> dict | None:
+    """Robustly parse a JSON object from an LLM response (handles fences, chatter, trailing commas)."""
+    s = strip_think(raw or "").strip()
+    if not s:
+        return None
+    # Strip ```json ... ``` fences if present
+    m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", s, re.S | re.I)
+    if m:
+        s = m.group(1)
+    else:
+        i = s.find("{")
+        j = s.rfind("}")
+        if i != -1 and j > i:
+            s = s[i : j + 1]
+    for candidate in (s, re.sub(r",(\s*[}\]])", r"\1", s)):
+        try:
+            obj = json.loads(candidate)
+            if isinstance(obj, dict):
+                return obj
+        except ValueError:
+            pass
+    return None
+
+
+def _heuristic_line_explain(text: str) -> tuple[str, str, str]:
+    """Deterministic fallback explanation if a model omits a line in a chunk."""
+    s = text.strip()
+    if not s:
+        return "", "", "comment"
+    if s.startswith("#"):
+        body = s.lstrip("#").strip() or "Section comment"
+        return f"Comment: {body[:55]}", f"Inline comment annotating the following code: {body}.", "comment"
+    if s.startswith(("import ", "from ")):
+        return f"Import {s[:52]}", f"Loads external or standard-library symbols via `{s}` for use in this cell.", "setup"
+    if s.startswith(("def ", "async def ")):
+        sig = s.split(":")[0]
+        return f"Define {sig[:52]}", f"Declares callable `{sig}` encapsulating reusable logic in this cell.", "control"
+    if s.startswith("class "):
+        sig = s.split(":")[0]
+        return f"Define {sig[:52]}", f"Declares class `{sig}` structuring state and behavior.", "model"
+    if s.startswith(("if ", "elif ", "else:", "for ", "while ", "try:", "except", "with ", "return", "raise", "assert")):
+        kw = s.split()[0].rstrip(":")
+        return f"Control flow ({kw})", f"Controls execution flow with `{s[:90]}`.", "control"
+    if "print(" in s or "log." in s:
+        return "Log / print status", f"Emits runtime diagnostic output via `{s[:90]}`.", "output"
+    if "=" in s and not s.startswith(("==", "!=")):
+        lhs = s.split("=", 1)[0].strip()[:40]
+        return f"Assign {lhs}", f"Computes and binds `{lhs}` using `{s[:90]}`.", "compute"
+    return f"Execute {s[:50]}", f"Executes expression `{s[:100]}` as part of the surrounding block.", "compute"
+
+
+def _build_codebase_map(doc: dict, max_chars: int = 4500) -> str:
+    """Compact global map of the whole codebase (stable prompt prefix for vLLM prefix caching)."""
+    parts = [f"Document: {doc.get('title', 'Codebase')} ({doc.get('source_type')}, {doc['stats']['cells']} cells, {doc['stats']['code_lines']} LOC)"]
+    ctx = (doc.get("doc_context") or "").strip()
+    if ctx:
+        parts.append("Context: " + " ".join(ctx.split())[:700])
+    parts.append("Cells:")
+    for c in doc.get("cells") or []:
+        defs = [
+            ln["text"].strip().split(":")[0][:60]
+            for ln in c["lines"]
+            if ln["text"].lstrip().startswith(("def ", "async def ", "class "))
+        ][:4]
+        out_hint = ""
+        if c.get("output"):
+            first_out = next((x.strip() for x in c["output"].splitlines() if x.strip()), "")
+            if first_out:
+                out_hint = f" | out: {first_out[:70]}"
+        def_s = f" | defs: {', '.join(defs)}" if defs else ""
+        parts.append(f"  - [{c['index']:02d}] {c['label']} (L{c['start_line']}-L{c['end_line']}): {c['title'][:65]}{def_s}{out_hint}")
+    text = "\n".join(parts)
+    return text[:max_chars]
+
+
+def _pick_model(hub, preferred_role: str) -> dict | None:
+    """Choose the best live chat model for a role (prefers deep/reader, falls back to any live chat model)."""
+    models = list(hub.store.models.values())
+    if not models:
+        return None
+    # Exact served_name match first
+    for m in models:
+        if m.get("kind") == "chat" and (m.get("served_name") or "").lower() == preferred_role:
+            return m
+    # Name suffix match like "(deep)" or "(reader)"
+    for m in models:
+        if m.get("kind") == "chat" and f"({preferred_role})" in (m.get("name") or "").lower():
+            return m
+    # Any non-mock chat model
+    for m in models:
+        if m.get("kind") == "chat" and m.get("base_url"):
+            return m
+    return models[0]
+
+
+# ---------------------------------------------------------------- Manager
+
+
+class CodexManager:
+    """Runs and persists 2-agent hierarchical Code Codex jobs."""
+
+    def __init__(self, hub):
+        self.hub = hub
+        self.home = Path(hub.cfg.data_dir) / "codex"
+        self.uploads = self.home / "_uploads"
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.uploads.mkdir(parents=True, exist_ok=True)
+        self.jobs: dict[str, dict] = {}
+        self.tasks: dict[str, asyncio.Task] = {}
+        self.cancel_flags: set[str] = set()
+        self._load_existing()
+
+    def _job_dir(self, cid: str) -> Path:
+        return self.home / cid
+
+    def _artifact_path(self, cid: str) -> Path:
+        return self._job_dir(cid) / "artifact.json"
+
+    def _html_path(self, cid: str) -> Path:
+        return self._job_dir(cid) / "artifact.html"
+
+    def _load_existing(self) -> None:
+        if not self.home.is_dir():
+            return
+        for d in sorted(self.home.iterdir()):
+            if not d.is_dir() or d.name.startswith("_"):
+                continue
+            p = d / "artifact.json"
+            if not p.is_file():
+                continue
+            try:
+                art = json.loads(p.read_text("utf-8"))
+                cid = art.get("id") or d.name
+                if art.get("status") == "running":
+                    art["status"] = "paused"
+                    art["note"] = "Hub restarted mid-run — click Resume to continue from checkpoint."
+                self.jobs[cid] = art
+            except Exception:
+                log.exception("Failed loading codex job %s", d.name)
+
+    def _save(self, art: dict, emit: bool = True) -> None:
+        cid = art["id"]
+        d = self._job_dir(cid)
+        d.mkdir(parents=True, exist_ok=True)
+        art["updated"] = now()
+        p = self._artifact_path(cid)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(art, ensure_ascii=False), "utf-8")
+        os.replace(tmp, p)
+        if emit:
+            self.hub.bus.emit("codex.updated", {"job": self._summary(art)}, ephemeral=True)
+
+    def _summary(self, art: dict) -> dict:
+        doc = art.get("doc") or {}
+        stats = doc.get("stats") or {}
+        return {
+            "id": art["id"],
+            "title": art.get("title") or doc.get("title") or "Untitled",
+            "source_type": doc.get("source_type") or "pdf",
+            "pages": doc.get("pages") or 0,
+            "status": art.get("status") or "queued",
+            "created": art.get("created") or 0,
+            "updated": art.get("updated") or 0,
+            "note": art.get("note") or "",
+            "error": art.get("error") or "",
+            "stats": stats,
+            "agents": art.get("agents") or {},
+            "counts": {
+                "lines_done": len(art.get("line_explanations") or {}),
+                "lines_total": stats.get("code_lines") or 0,
+                "blocks": len(art.get("blocks") or []),
+                "multiblocks": len(art.get("multiblocks") or []),
+                "relations": len(art.get("relations") or []),
+            },
+            "has_html": self._html_path(art["id"]).is_file(),
+        }
+
+    def list(self) -> dict:
+        items = [self._summary(a) for a in sorted(self.jobs.values(), key=lambda x: -(x.get("created") or 0))]
+        models = {
+            "deep": (_pick_model(self.hub, "deep") or {}).get("name") or "",
+            "reader": (_pick_model(self.hub, "reader") or {}).get("name") or "",
+        }
+        return {"jobs": items, "models": models}
+
+    def get(self, cid: str) -> dict:
+        art = self.jobs.get(cid)
+        if art is None:
+            raise ApiError(404, "no such codex job")
+        return {**art, "has_html": self._html_path(cid).is_file()}
+
+    def save_upload(self, filename: str, data: bytes) -> dict:
+        if not data:
+            raise ApiError(400, "empty upload")
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise ApiError(413, f"file too large (max {MAX_UPLOAD_BYTES // 2**20} MB)")
+        safe = re.sub(r"[^A-Za-z0-9._\-() ]+", "_", os.path.basename(filename or "upload.pdf")).strip(" ._") or "upload.pdf"
+        uid = new_id("up")
+        dest = self.uploads / f"{uid}_{safe}"
+        dest.write_bytes(data)
+        return {"upload_id": uid, "name": safe, "path": str(dest), "bytes": len(data)}
+
+    def _resolve_upload(self, upload_id: str) -> Path:
+        for p in self.uploads.glob(f"{upload_id}_*"):
+            if p.is_file():
+                return p
+        raise ApiError(404, "uploaded file not found")
+
+    def create(self, body: dict, *, start: bool = True) -> dict:
+        """Create a Codex job from upload_id, drive_file, path, or pasted code, then start both agents."""
+        title = str(body.get("title") or "").strip()[:140]
+        cell_start = body.get("cell_start")
+        cell_end = body.get("cell_end")
+
+        if body.get("upload_id"):
+            src = self._resolve_upload(str(body["upload_id"]))
+            doc = extract_file(src, title=title or src.name.split("_", 1)[-1])
+        elif body.get("drive_file"):
+            e = self.hub.drive.get(str(body["drive_file"]))
+            p = self.hub.drive.path_of(e)
+            doc = extract_file(p, title=title or e["name"])
+        elif body.get("path"):
+            p = Path(str(body["path"])).expanduser()
+            if not p.is_file():
+                raise ApiError(404, f"file not found: {p}")
+            doc = extract_file(p, title=title or p.name)
+        elif body.get("code"):
+            doc = extract_text(str(body["code"]), title=title or "Pasted code", language=str(body.get("language") or "python"))
+        else:
+            raise ApiError(400, "provide upload_id, drive_file, path, or code")
+
+        if not doc.get("cells"):
+            raise ApiError(400, "no code cells or code listings were found in this document")
+
+        # Optional cell range slicing (handy for testing a slice of a huge 161-page PDF first!)
+        if cell_start is not None or cell_end is not None:
+            cs = max(0, int(cell_start or 0))
+            ce = int(cell_end) if cell_end is not None else len(doc["cells"]) - 1
+            sliced = [c for c in doc["cells"] if cs <= c["index"] <= ce]
+            if not sliced:
+                raise ApiError(400, f"no cells in range {cs}..{ce}")
+            # Re-number cleanly while keeping original labels
+            gline = 1
+            code_lines = 0
+            with_out = 0
+            for idx, c in enumerate(sliced):
+                c["index"] = idx
+                c["start_line"] = gline
+                for cl_i, ln in enumerate(c["lines"], start=1):
+                    ln["n"] = gline
+                    ln["cell_line"] = cl_i
+                    if ln["text"].strip():
+                        code_lines += 1
+                    gline += 1
+                c["end_line"] = gline - 1
+                if c.get("output"):
+                    with_out += 1
+            doc["cells"] = sliced
+            doc["stats"] = {
+                "cells": len(sliced),
+                "total_lines": gline - 1,
+                "code_lines": code_lines,
+                "cells_with_output": with_out,
+            }
+
+        cid = new_id("cx")
+        art = {
+            "id": cid,
+            "title": doc["title"],
+            "status": "queued",
+            "created": now(),
+            "updated": now(),
+            "note": "",
+            "error": "",
+            "doc": doc,
+            "agents": {
+                "line_explainer": {
+                    "name": "Vyakhya",
+                    "role": "Line-by-Line Explainer",
+                    "model": "",
+                    "status": "queued",
+                    "done": 0,
+                    "total": doc["stats"]["code_lines"],
+                    "detail": "Waiting to start",
+                },
+                "architect": {
+                    "name": "Rachana",
+                    "role": "Multi-Pass Block & Multi-Block Architect",
+                    "model": "",
+                    "status": "queued",
+                    "pass": 0,
+                    "total_passes": 3,
+                    "done": 0,
+                    "total": doc["stats"]["cells"],
+                    "detail": "Waiting to start",
+                },
+            },
+            "line_explanations": {},  # str(global_line_n) -> {short, detail, role}
+            "blocks": [],             # list of functional brackets (Pass 1 + enriched in Pass 2/3)
+            "multiblocks": [],        # list of nested Multi-Blocks (Pass 2)
+            "relations": [],          # list of cross-block relationships (Pass 2 + Pass 3)
+            "architecture": None,     # global headline, summary, layers (Pass 2)
+            "pass1_done_cells": [],   # checkpoint for resume
+            "pass1_state": "",        # rolling forward-pass state
+            "pass2_done": False,
+            "pass3_done": False,
+        }
+        self.jobs[cid] = art
+        self._save(art)
+        if start:
+            self._launch(cid)
+        return self._summary(art)
+
+    def _launch(self, cid: str) -> None:
+        self.cancel_flags.discard(cid)
+        if cid in self.tasks and not self.tasks[cid].done():
+            return
+        t = asyncio.get_running_loop().create_task(self._run_job(cid))
+        self.tasks[cid] = t
+        t.add_done_callback(lambda _: self.tasks.pop(cid, None))
+
+    def stop(self, cid: str) -> dict:
+        art = self.jobs.get(cid)
+        if art is None:
+            raise ApiError(404, "no such codex job")
+        self.cancel_flags.add(cid)
+        t = self.tasks.get(cid)
+        if t and not t.done():
+            t.cancel()
+        if art.get("status") in ("queued", "running"):
+            art["status"] = "paused"
+            art["note"] = "Paused by user. Partial results are saved and browsable."
+            self._save(art)
+        return self._summary(art)
+
+    def resume(self, cid: str) -> dict:
+        art = self.jobs.get(cid)
+        if art is None:
+            raise ApiError(404, "no such codex job")
+        if art.get("status") == "running":
+            return self._summary(art)
+        art["status"] = "queued"
+        art["error"] = ""
+        art["note"] = "Resuming from checkpoint..."
+        self._save(art)
+        self._launch(cid)
+        return self._summary(art)
+
+    async def delete(self, cid: str) -> None:
+        if cid not in self.jobs:
+            raise ApiError(404, "no such codex job")
+        self.stop(cid)
+        self.jobs.pop(cid, None)
+        d = self._job_dir(cid)
+        if d.is_dir():
+            await asyncio.to_thread(shutil.rmtree, d, True)
+        self.hub.bus.emit("codex.removed", {"id": cid}, ephemeral=True)
+
+    async def close(self) -> None:
+        for cid, t in list(self.tasks.items()):
+            self.cancel_flags.add(cid)
+            t.cancel()
+
+    # ---------------------------------------------------------------- LLM helper
+
+    async def _llm_json(self, model: dict, system: str, prompt: str, max_tokens: int = 3200) -> dict | None:
+        if self.hub.cfg.demo or not model or model.get("kind") == "mock":
+            return None
+        req_model = {**model, "extra_body": {**(model.get("extra_body") or {}), **NO_THINK}}
+        msgs = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+        for attempt in range(2):
+            try:
+                text, _, _ = await stream_chat(self.hub.http, req_model, msgs, max_tokens=max_tokens, timeout_s=600)
+                obj = _parse_json_obj(text)
+                if obj is not None:
+                    return obj
+                log.warning("codex JSON parse miss (attempt %d), tail=%r", attempt + 1, (text or "")[-180:])
+            except ChatError as e:
+                log.warning("codex chat error (attempt %d): %s", attempt + 1, e)
+                if attempt == 0:
+                    await asyncio.sleep(3)
+        return None
+
+    # ---------------------------------------------------------------- Orchestrator
+
+    async def _run_job(self, cid: str) -> None:
+        art = self.jobs.get(cid)
+        if not art:
+            return
+        try:
+            art["status"] = "running"
+            art["error"] = ""
+            art["note"] = "Both agents running: Vyakhya (LOC) + Rachana (Multi-Pass Hierarchy)"
+            m_reader = _pick_model(self.hub, "reader")
+            m_deep = _pick_model(self.hub, "deep")
+            demo = self.hub.cfg.demo or (m_reader is None and m_deep is None) or (
+                (m_reader or {}).get("kind") == "mock" and (m_deep or {}).get("kind") == "mock"
+            )
+            art["agents"]["line_explainer"]["model"] = "demo-mock" if demo else ((m_reader or m_deep or {}).get("name") or "model")
+            art["agents"]["architect"]["model"] = "demo-mock" if demo else ((m_deep or m_reader or {}).get("name") or "model")
+            self._save(art)
+
+            doc_map = _build_codebase_map(art["doc"])
+
+            # Run Agent 1 (Line Explainer) and Agent 2 (Multi-Pass Block/Multi-Block Architect) CONCURRENTLY!
+            await asyncio.gather(
+                self._run_agent1_lines(art, m_reader or m_deep, doc_map, demo),
+                self._run_agent2_architect(art, m_deep or m_reader, doc_map, demo),
+            )
+
+            if cid in self.cancel_flags:
+                return
+
+            # Render standalone interactive HTML artifact
+            html = render_html(art)
+            self._html_path(cid).write_text(html, "utf-8")
+            art["status"] = "done"
+            art["note"] = (
+                f"Complete: {len(art['line_explanations'])} lines explained, "
+                f"{len(art['blocks'])} functional brackets, {len(art['multiblocks'])} multi-blocks, "
+                f"{len(art['relations'])} cross-bracket relations."
+            )
+            self._save(art)
+        except asyncio.CancelledError:
+            if art.get("status") == "running":
+                art["status"] = "paused"
+                art["note"] = "Paused."
+                self._save(art)
+            raise
+        except Exception as e:
+            log.exception("codex job %s failed", cid)
+            art["status"] = "failed"
+            art["error"] = f"{type(e).__name__}: {e}"
+            art["note"] = art["error"][:240]
+            self._save(art)
+
+    # ---------------------------------------------------------------- Agent 1: Line Explainer
+
+    async def _run_agent1_lines(self, art: dict, model: dict | None, doc_map: str, demo: bool) -> None:
+        ag = art["agents"]["line_explainer"]
+        ag["status"] = "running"
+        ag["detail"] = "Scanning code cells..."
+        self._save(art)
+
+        cells = art["doc"]["cells"]
+        explained: dict = art["line_explanations"]
+        sem = asyncio.Semaphore(LINE_CONCURRENCY)
+
+        # Build work chunks across all cells (skip already explained lines on resume)
+        chunks: list[tuple[dict, list[dict], list[dict], list[dict]]] = []
+        for c in cells:
+            all_lines = c["lines"]
+            nonblank = [ln for ln in all_lines if ln["text"].strip() and str(ln["n"]) not in explained]
+            if not nonblank:
+                continue
+            for i in range(0, len(nonblank), LINE_CHUNK):
+                batch = nonblank[i : i + LINE_CHUNK]
+                first_n, last_n = batch[0]["n"], batch[-1]["n"]
+                ctx_before = [ln for ln in all_lines if first_n - 5 <= ln["n"] < first_n]
+                ctx_after = [ln for ln in all_lines if last_n < ln["n"] <= last_n + 4]
+                chunks.append((c, batch, ctx_before, ctx_after))
+
+        async def do_chunk(c: dict, batch: list[dict], ctx_before: list[dict], ctx_after: list[dict]) -> None:
+            if art["id"] in self.cancel_flags:
+                return
+            async with sem:
+                if art["id"] in self.cancel_flags:
+                    return
+                ag["detail"] = f"{c['label']} · L{batch[0]['n']}–L{batch[-1]['n']}"
+                self._save(art)
+
+                if demo:
+                    await asyncio.sleep(0.08)
+                    parsed = None
+                else:
+                    prompt = LINE_PROMPT.format(
+                        doc_map=doc_map,
+                        cell_label=c["label"],
+                        cell_title=c["title"],
+                        cell_start=c["start_line"],
+                        cell_end=c["end_line"],
+                        lang=c.get("language") or "python",
+                        output_snippet=(c.get("output") or "(no output)")[:1200],
+                        ctx_before="\n".join(f"L{x['n']}: {x['text']}" for x in ctx_before) or "(start of cell)",
+                        target_lines="\n".join(f"L{x['n']}: {x['text']}" for x in batch),
+                        ctx_after="\n".join(f"L{x['n']}: {x['text']}" for x in ctx_after) or "(end of cell)",
+                        example_n=batch[0]["n"],
+                    )
+                    parsed = await self._llm_json(model, LINE_SYSTEM, prompt, max_tokens=min(4096, 120 * len(batch) + 300))
+
+                got: dict[int, dict] = {}
+                if isinstance(parsed, dict) and isinstance(parsed.get("lines"), list):
+                    for item in parsed["lines"]:
+                        if not isinstance(item, dict):
+                            continue
+                        try:
+                            n = int(item.get("n"))
+                        except (TypeError, ValueError):
+                            continue
+                        detail = str(item.get("detail") or "").strip()
+                        short_s = str(item.get("short") or "").strip()
+                        role = str(item.get("role") or "compute").strip().lower()
+                        if role not in ROLES:
+                            role = "compute"
+                        if detail or short_s:
+                            got[n] = {"short": (short_s or detail[:60])[:110], "detail": (detail or short_s)[:700], "role": role}
+
+                # Fill every line in batch (using LLM output, deterministic fallback only for missed lines)
+                for ln in batch:
+                    n = ln["n"]
+                    if n in got:
+                        explained[str(n)] = got[n]
+                    else:
+                        sh, det, rl = _heuristic_line_explain(ln["text"])
+                        explained[str(n)] = {"short": sh, "detail": det, "role": rl}
+
+                ag["done"] = len(explained)
+                self._save(art)
+
+        await asyncio.gather(*(do_chunk(*ch) for ch in chunks))
+        if art["id"] in self.cancel_flags:
+            return
+        ag["done"] = len(explained)
+        ag["status"] = "done"
+        ag["detail"] = f"Explained all {len(explained)} lines"
+        self._save(art)
+
+    # ---------------------------------------------------------------- Agent 2: Multi-Pass Block & Multi-Block Architect
+
+    async def _run_agent2_architect(self, art: dict, model: dict | None, doc_map: str, demo: bool) -> None:
+        ag = art["agents"]["architect"]
+        cells = art["doc"]["cells"]
+
+        # ---------- PASS 1: Forward Dynamic Functional Bracketing ----------
+        ag["status"] = "running"
+        ag["pass"] = 1
+        ag["total"] = len(cells)
+        ag["done"] = len(art.get("pass1_done_cells") or [])
+        ag["detail"] = "Pass 1/3 (Forward): bracketing functional blocks"
+        self._save(art)
+
+        done_cells = set(art.get("pass1_done_cells") or [])
+        state_so_far = art.get("pass1_state") or "(Start of codebase)"
+        blocks: list[dict] = art["blocks"]
+
+        for c in cells:
+            if art["id"] in self.cancel_flags:
+                return
+            if c["index"] in done_cells:
+                continue
+
+            ag["detail"] = f"Pass 1/3 (Forward): {c['label']} ({c['index'] + 1}/{len(cells)})"
+            self._save(art)
+
+            lines = c["lines"]
+            # Split very large cells (> BLOCK_CHUNK lines) into sequential forward windows
+            for seg_i in range(0, len(lines), BLOCK_CHUNK):
+                if art["id"] in self.cancel_flags:
+                    return
+                seg = lines[seg_i : seg_i + BLOCK_CHUNK]
+                if not any(x["text"].strip() for x in seg):
+                    continue
+                seg_start, seg_end = seg[0]["n"], seg[-1]["n"]
+
+                if demo:
+                    await asyncio.sleep(0.08)
+                    new_blocks, st_upd = self._demo_pass1(c, seg)
+                else:
+                    prompt = PASS1_PROMPT.format(
+                        doc_map=doc_map,
+                        state_so_far=state_so_far[-1800:],
+                        cell_label=c["label"],
+                        cell_title=c["title"],
+                        seg_start=seg_start,
+                        seg_end=seg_end,
+                        cell_start=c["start_line"],
+                        cell_end=c["end_line"],
+                        numbered_code="\n".join(f"L{x['n']}: {x['text']}" for x in seg),
+                        output_snippet=(c.get("output") or "(no output)")[:1500],
+                    )
+                    parsed = await self._llm_json(model, PASS1_SYSTEM, prompt, max_tokens=2800)
+                    new_blocks, st_upd = self._normalize_pass1(parsed, c, seg)
+
+                for nb in new_blocks:
+                    bid = f"B{len(blocks) + 1:02d}"
+                    nb["id"] = bid
+                    # Number nested sub-blocks cleanly
+                    for sj, sb in enumerate(nb.get("sub_blocks") or [], start=1):
+                        sb["id"] = f"{bid}.{sj}"
+                    blocks.append(nb)
+
+                if st_upd:
+                    state_so_far = (state_so_far + f"\n- {c['label']}: {st_upd}").strip()[-2400:]
+
+            done_cells.add(c["index"])
+            art["pass1_done_cells"] = sorted(done_cells)
+            art["pass1_state"] = state_so_far
+            ag["done"] = len(done_cells)
+            self._save(art)
+
+        if art["id"] in self.cancel_flags:
+            return
+
+        # ---------- PASS 2: Global Relational & Multi-Block Synthesis ----------
+        if not art.get("pass2_done"):
+            ag["pass"] = 2
+            ag["detail"] = f"Pass 2/3 (Global): relating {len(blocks)} blocks & building multi-blocks"
+            self._save(art)
+            await self._run_pass2(art, model, demo)
+            if art["id"] in self.cancel_flags:
+                return
+            art["pass2_done"] = True
+            self._save(art)
+
+        # ---------- PASS 3: Cross-Link Refinement & Contextual Enrichment ----------
+        if not art.get("pass3_done"):
+            ag["pass"] = 3
+            ag["detail"] = f"Pass 3/3 (Refine): enriching {len(art['multiblocks'])} multi-blocks & back-links"
+            self._save(art)
+            await self._run_pass3(art, model, demo)
+            if art["id"] in self.cancel_flags:
+                return
+            art["pass3_done"] = True
+            self._save(art)
+
+        # Attach fast lookup indices (upstream / downstream) onto every block
+        self._attach_backlinks(art)
+        ag["status"] = "done"
+        ag["detail"] = f"{len(art['blocks'])} brackets · {len(art['multiblocks'])} multi-blocks · {len(art['relations'])} links"
+        self._save(art)
+
+    def _normalize_pass1(self, parsed: dict | None, cell: dict, seg: list[dict]) -> tuple[list[dict], str]:
+        seg_start, seg_end = seg[0]["n"], seg[-1]["n"]
+        raw_blocks = (parsed or {}).get("blocks") if isinstance(parsed, dict) else None
+        out: list[dict] = []
+
+        if isinstance(raw_blocks, list):
+            for rb in raw_blocks:
+                if not isinstance(rb, dict):
+                    continue
+                try:
+                    sl = max(seg_start, min(seg_end, int(rb.get("start_line", seg_start))))
+                    el = max(sl, min(seg_end, int(rb.get("end_line", sl))))
+                except (TypeError, ValueError):
+                    continue
+                hue = str(rb.get("hue") or "").lower()
+                if hue not in HUES:
+                    hue = HUES[len(out) % len(HUES)]
+                subs = []
+                for sb in rb.get("sub_blocks") or []:
+                    if not isinstance(sb, dict):
+                        continue
+                    try:
+                        ssl = max(sl, min(el, int(sb.get("start_line", sl))))
+                        sel = max(ssl, min(el, int(sb.get("end_line", ssl))))
+                    except (TypeError, ValueError):
+                        continue
+                    if (ssl, sel) == (sl, el):
+                        continue
+                    subs.append({
+                        "start_line": ssl,
+                        "end_line": sel,
+                        "title": str(sb.get("title") or "Sub-step")[:90],
+                        "purpose": str(sb.get("purpose") or "")[:360],
+                    })
+                subs.sort(key=lambda x: (x["start_line"], x["end_line"]))
+                out.append({
+                    "cell_index": cell["index"],
+                    "cell_label": cell["label"],
+                    "start_line": sl,
+                    "end_line": el,
+                    "title": str(rb.get("title") or cell["title"] or f"{cell['label']} block")[:100],
+                    "core_purpose": str(rb.get("core_purpose") or rb.get("purpose") or "Functional code block.")[:500],
+                    "how": str(rb.get("how") or "")[:500],
+                    "inputs": [str(x)[:80] for x in (rb.get("inputs") or [])[:6]],
+                    "outputs": [str(x)[:80] for x in (rb.get("outputs") or [])[:6]],
+                    "output_evidence": str(rb.get("output_evidence") or "")[:320],
+                    "hue": hue,
+                    "sub_blocks": subs,
+                    "multiblock_id": "",
+                    "codebase_role": "",
+                    "upstream": [],
+                    "downstream": [],
+                })
+
+        if not out:
+            out.append({
+                "cell_index": cell["index"],
+                "cell_label": cell["label"],
+                "start_line": seg_start,
+                "end_line": seg_end,
+                "title": cell["title"][:90] or f"{cell['label']} logic",
+                "core_purpose": f"Implements the functional steps in {cell['label']} (L{seg_start}–L{seg_end}).",
+                "how": "Executes sequential setup and operations within this segment.",
+                "inputs": [],
+                "outputs": [],
+                "output_evidence": (cell.get("output") or "").splitlines()[0][:200] if cell.get("output") else "",
+                "hue": HUES[cell["index"] % len(HUES)],
+                "sub_blocks": [],
+                "multiblock_id": "",
+                "codebase_role": "",
+                "upstream": [],
+                "downstream": [],
+            })
+
+        out.sort(key=lambda x: (x["start_line"], x["end_line"]))
+        # Prevent overlapping top-level brackets within the same segment
+        clean: list[dict] = []
+        for b in out:
+            if clean and b["start_line"] <= clean[-1]["end_line"]:
+                if b["end_line"] <= clean[-1]["end_line"]:
+                    continue
+                b["start_line"] = clean[-1]["end_line"] + 1
+            if b["start_line"] <= b["end_line"]:
+                clean.append(b)
+
+        st_upd = str((parsed or {}).get("state_update") or "").strip()[:240]
+        if not st_upd:
+            st_upd = "; ".join(b["title"] for b in clean[:3])
+        return clean, st_upd
+
+    def _demo_pass1(self, cell: dict, seg: list[dict]) -> tuple[list[dict], str]:
+        """Deterministic Pass-1 bracketing for --demo mode and unit tests."""
+        seg_start, seg_end = seg[0]["n"], seg[-1]["n"]
+        mid = (seg_start + seg_end) // 2
+        if seg_end - seg_start >= 10:
+            raw = [
+                {
+                    "start_line": seg_start, "end_line": mid,
+                    "title": f"{cell['label']} setup & inputs",
+                    "core_purpose": f"Initializes variables, imports, and configuration for {cell['title']}.",
+                    "how": "Sets up environment state and parameters before execution.",
+                    "inputs": ["runtime env"], "outputs": ["configured state"],
+                    "output_evidence": "", "hue": HUES[cell["index"] % len(HUES)], "sub_blocks": [],
+                },
+                {
+                    "start_line": mid + 1, "end_line": seg_end,
+                    "title": f"{cell['label']} core execution",
+                    "core_purpose": f"Runs the core logic and produces outputs for {cell['title']}.",
+                    "how": "Executes the primary computation and logs observable results.",
+                    "inputs": ["configured state"], "outputs": ["cell result"],
+                    "output_evidence": (cell.get("output") or "").splitlines()[0][:140] if cell.get("output") else "",
+                    "hue": HUES[(cell["index"] + 1) % len(HUES)], "sub_blocks": [],
+                },
+            ]
+        else:
+            raw = [{
+                "start_line": seg_start, "end_line": seg_end,
+                "title": cell["title"][:64] or f"{cell['label']} block",
+                "core_purpose": f"Performs the self-contained functional step in {cell['label']}.",
+                "how": "Runs directly with immediate output.",
+                "inputs": [], "outputs": ["cell result"],
+                "output_evidence": (cell.get("output") or "").splitlines()[0][:140] if cell.get("output") else "",
+                "hue": HUES[cell["index"] % len(HUES)], "sub_blocks": [],
+            }]
+        return self._normalize_pass1({"blocks": raw, "state_update": cell["title"]}, cell, seg)
+
+    async def _run_pass2(self, art: dict, model: dict | None, demo: bool) -> None:
+        blocks = art["blocks"]
+        if not blocks:
+            return
+        inv_lines = []
+        for b in blocks:
+            ins = ", ".join(b.get("inputs") or []) or "-"
+            outs = ", ".join(b.get("outputs") or []) or "-"
+            ev = f" | out: {b['output_evidence'][:90]}" if b.get("output_evidence") else ""
+            inv_lines.append(
+                f"{b['id']} ({b['cell_label']} L{b['start_line']}-{b['end_line']}): {b['title']} — "
+                f"{b['core_purpose'][:160]} [in: {ins} -> out: {outs}]{ev}"
+            )
+        inventory = "\n".join(inv_lines)
+        all_ids = [b["id"] for b in blocks]
+        max_mb = max(2, min(10, (len(blocks) + 2) // 3))
+        target_rels = max(4, min(30, len(blocks)))
+
+        if demo:
+            parsed = self._demo_pass2(art, blocks)
+        else:
+            prompt = PASS2_PROMPT.format(
+                doc_context=(art["doc"].get("doc_context") or art["title"])[:1600],
+                n_blocks=len(blocks),
+                n_cells=art["doc"]["stats"]["cells"],
+                block_inventory=inventory[:24000],
+                all_block_ids=", ".join(all_ids),
+                max_mb=max_mb,
+                target_rels=target_rels,
+            )
+            parsed = await self._llm_json(model, PASS2_SYSTEM, prompt, max_tokens=4096)
+
+        valid_bids = set(all_ids)
+        assigned: set[str] = set()
+        multiblocks: list[dict] = []
+
+        if isinstance(parsed, dict) and isinstance(parsed.get("multiblocks"), list):
+            for idx, mb in enumerate(parsed["multiblocks"], start=1):
+                if not isinstance(mb, dict):
+                    continue
+                bids = [str(x) for x in (mb.get("block_ids") or []) if str(x) in valid_bids and str(x) not in assigned]
+                if not bids:
+                    continue
+                assigned.update(bids)
+                mid = f"MB{len(multiblocks) + 1:02d}"
+                hue = str(mb.get("hue") or "").lower()
+                if hue not in HUES:
+                    hue = HUES[(idx - 1) % len(HUES)]
+                rels = []
+                for r in mb.get("relations") or []:
+                    if isinstance(r, dict) and r.get("target"):
+                        k = str(r.get("kind") or "feeds").lower()
+                        rels.append({
+                            "target": str(r["target"]),
+                            "kind": k if k in REL_KINDS else "feeds",
+                            "why": str(r.get("why") or "")[:240],
+                        })
+                multiblocks.append({
+                    "id": mid,
+                    "title": str(mb.get("title") or f"Stage {idx}")[:100],
+                    "core_purpose": str(mb.get("core_purpose") or "")[:500],
+                    "architecture_role": str(mb.get("architecture_role") or "")[:400],
+                    "block_ids": bids,
+                    "key_outcomes": str(mb.get("key_outcomes") or "")[:400],
+                    "hue": hue,
+                    "relations": rels,
+                })
+
+        # Ensure EVERY Pass-1 block belongs to a Multi-Block (zero orphans)
+        unassigned = [bid for bid in all_ids if bid not in assigned]
+        if unassigned:
+            if multiblocks:
+                multiblocks[-1]["block_ids"].extend(unassigned)
+            else:
+                # Partition cleanly into ~3-5 block groups
+                chunk_sz = max(2, (len(all_ids) + 3) // 4)
+                for i in range(0, len(all_ids), chunk_sz):
+                    grp = all_ids[i : i + chunk_sz]
+                    mid = f"MB{len(multiblocks) + 1:02d}"
+                    first_b = next(b for b in blocks if b["id"] == grp[0])
+                    multiblocks.append({
+                        "id": mid,
+                        "title": f"Stage {len(multiblocks) + 1}: {first_b['title'][:50]}",
+                        "core_purpose": f"Groups blocks {grp[0]}–{grp[-1]} spanning sequential pipeline steps.",
+                        "architecture_role": "Forms a cohesive execution phase of the codebase.",
+                        "block_ids": grp,
+                        "key_outcomes": "",
+                        "hue": HUES[len(multiblocks) % len(HUES)],
+                        "relations": [],
+                    })
+
+        # Compute line/cell spans for each Multi-Block
+        by_id = {b["id"]: b for b in blocks}
+        for mb in multiblocks:
+            childs = [by_id[bid] for bid in mb["block_ids"] if bid in by_id]
+            mb["start_line"] = min(c["start_line"] for c in childs) if childs else 1
+            mb["end_line"] = max(c["end_line"] for c in childs) if childs else 1
+            cidxs = sorted({c["cell_index"] for c in childs})
+            mb["cell_indices"] = cidxs
+            for c in childs:
+                c["multiblock_id"] = mb["id"]
+
+        # Relations
+        rels_out: list[dict] = []
+        seen_rel: set[tuple[str, str, str]] = set()
+        for r in (parsed.get("relations") or []) if isinstance(parsed, dict) else []:
+            if not isinstance(r, dict):
+                continue
+            fr, to = str(r.get("from") or ""), str(r.get("to") or "")
+            if fr not in valid_bids or to not in valid_bids or fr == to:
+                continue
+            k = str(r.get("kind") or "feeds").lower()
+            if k not in REL_KINDS:
+                k = "feeds"
+            key = (fr, to, k)
+            if key in seen_rel:
+                continue
+            seen_rel.add(key)
+            rels_out.append({"from": fr, "to": to, "kind": k, "why": str(r.get("why") or "")[:280]})
+
+        # Block roles from Pass 2
+        if isinstance(parsed, dict) and isinstance(parsed.get("block_roles"), dict):
+            for bid, role_txt in parsed["block_roles"].items():
+                if bid in by_id and str(role_txt or "").strip():
+                    by_id[bid]["codebase_role"] = str(role_txt).strip()[:400]
+
+        # Architecture overview
+        arch = (parsed.get("architecture") or {}) if isinstance(parsed, dict) else {}
+        if not isinstance(arch, dict):
+            arch = {}
+        art["architecture"] = {
+            "headline": str(arch.get("headline") or f"Hierarchical analysis of {art['title']}")[:240],
+            "summary": str(arch.get("summary") or f"Organizes {len(blocks)} functional brackets across {len(multiblocks)} architectural multi-blocks.")[:1500],
+            "layers": arch.get("layers") if isinstance(arch.get("layers"), list) else [],
+        }
+        art["multiblocks"] = multiblocks
+        art["relations"] = rels_out
+
+    def _demo_pass2(self, art: dict, blocks: list[dict]) -> dict:
+        mid_i = max(1, len(blocks) // 2)
+        g1 = [b["id"] for b in blocks[:mid_i]]
+        g2 = [b["id"] for b in blocks[mid_i:]]
+        mbs = [{
+            "id": "MB01", "title": "Foundation & Environment Pipeline",
+            "core_purpose": "Prepares runtime resources, dependencies, and primary state.",
+            "architecture_role": "Establishes the substrate consumed by downstream execution blocks.",
+            "block_ids": g1, "key_outcomes": "Initialized environment and artifacts.", "hue": "sky",
+            "relations": [{"target": "MB02", "kind": "feeds", "why": "passes initialized objects & paths"}] if g2 else [],
+        }]
+        if g2:
+            mbs.append({
+                "id": "MB02", "title": "Execution, Analysis & Verification",
+                "core_purpose": "Runs the main workflow and verifies empirical outputs.",
+                "architecture_role": "Produces the final observables grounded in cell outputs.",
+                "block_ids": g2, "key_outcomes": "Verified execution results.", "hue": "mint", "relations": [],
+            })
+        rels = []
+        for i in range(len(blocks) - 1):
+            rels.append({
+                "from": blocks[i]["id"], "to": blocks[i + 1]["id"],
+                "kind": "feeds", "why": f"passes outputs from {blocks[i]['title']} into {blocks[i + 1]['title']}",
+            })
+        return {
+            "architecture": {
+                "headline": f"Two-stage modular pipeline for {art['title']}",
+                "summary": f"Spans {len(blocks)} functional brackets organized into {len(mbs)} multi-blocks.",
+                "layers": [{"id": "L1", "title": "End-to-End Pipeline", "multiblock_ids": [m["id"] for m in mbs]}],
+            },
+            "multiblocks": mbs,
+            "relations": rels[:12],
+            "block_roles": {b["id"]: f"Contributes `{b['title']}` within the overall pipeline." for b in blocks},
+        }
+
+    async def _run_pass3(self, art: dict, model: dict | None, demo: bool) -> None:
+        """Pass 3: Revisit each Multi-Block with global hindsight to deepen block roles & cross-links."""
+        blocks = art["blocks"]
+        mbs = art["multiblocks"]
+        if not blocks or not mbs or demo:
+            return
+        by_id = {b["id"]: b for b in blocks}
+        valid_bids = set(by_id.keys())
+        arch_sum = f"{(art.get('architecture') or {}).get('headline', '')} — {(art.get('architecture') or {}).get('summary', '')}"
+        mb_list = "\n".join(f"- {m['id']} ({m['title']}): blocks {', '.join(m['block_ids'])}" for m in mbs)
+        seen_rel = {(r["from"], r["to"], r["kind"]) for r in art["relations"]}
+
+        sem = asyncio.Semaphore(2)
+
+        async def refine_mb(mb: dict) -> None:
+            if art["id"] in self.cancel_flags:
+                return
+            async with sem:
+                if art["id"] in self.cancel_flags:
+                    return
+                childs = [by_id[bid] for bid in mb["block_ids"] if bid in by_id]
+                if not childs:
+                    return
+                child_txt = "\n".join(
+                    f"  - {b['id']} ({b['cell_label']} L{b['start_line']}-{b['end_line']}): {b['title']} — {b['core_purpose'][:160]}"
+                    for b in childs
+                )
+                touching = [
+                    f"  - {r['from']} --[{r['kind']}]--> {r['to']}: {r['why']}"
+                    for r in art["relations"]
+                    if r["from"] in mb["block_ids"] or r["to"] in mb["block_ids"]
+                ]
+                prompt = PASS3_PROMPT.format(
+                    arch_summary=arch_sum[:900],
+                    mb_list=mb_list[:2000],
+                    mb_id=mb["id"],
+                    mb_title=mb["title"],
+                    mb_purpose=mb["core_purpose"],
+                    child_blocks=child_txt[:3500],
+                    existing_rels="\n".join(touching[:20]) or "(none yet)",
+                    valid_ids=", ".join(sorted(valid_bids)),
+                )
+                parsed = await self._llm_json(model, PASS3_SYSTEM, prompt, max_tokens=1600)
+                if not isinstance(parsed, dict):
+                    return
+                if isinstance(parsed.get("block_roles"), dict):
+                    for bid, txt in parsed["block_roles"].items():
+                        if bid in by_id and str(txt or "").strip():
+                            by_id[bid]["codebase_role"] = str(txt).strip()[:450]
+                for r in parsed.get("extra_relations") or []:
+                    if not isinstance(r, dict):
+                        continue
+                    fr, to = str(r.get("from") or ""), str(r.get("to") or "")
+                    if fr not in valid_bids or to not in valid_bids or fr == to:
+                        continue
+                    k = str(r.get("kind") or "feeds").lower()
+                    if k not in REL_KINDS:
+                        k = "feeds"
+                    key = (fr, to, k)
+                    if key in seen_rel:
+                        continue
+                    seen_rel.add(key)
+                    art["relations"].append({"from": fr, "to": to, "kind": k, "why": str(r.get("why") or "")[:280]})
+
+        await asyncio.gather(*(refine_mb(mb) for mb in mbs))
+
+    def _attach_backlinks(self, art: dict) -> None:
+        by_id = {b["id"]: b for b in art.get("blocks") or []}
+        for b in by_id.values():
+            b["upstream"] = []
+            b["downstream"] = []
+        for r in art.get("relations") or []:
+            fr, to = by_id.get(r["from"]), by_id.get(r["to"])
+            if fr and to:
+                fr["downstream"].append({"id": to["id"], "title": to["title"], "cell": to["cell_label"], "kind": r["kind"], "why": r["why"]})
+                to["upstream"].append({"id": fr["id"], "title": fr["title"], "cell": fr["cell_label"], "kind": r["kind"], "why": r["why"]})
+
+
+# ---------------------------------------------------------------- REST routes
+
+
+def add_routes(router, hub_of, body_of) -> None:
+    def cx(request) -> CodexManager:
+        return hub_of(request).codex
+
+    async def codex_list(request):
+        return web.json_response(cx(request).list())
+
+    async def codex_upload(request):
+        """Accept either raw file body (?name=report.pdf) or multipart/form-data."""
+        ctype = (request.headers.get("Content-Type") or "").lower()
+        if ctype.startswith("multipart/"):
+            reader = await request.multipart()
+            field = await reader.next()
+            if field is None:
+                raise ApiError(400, "no file in multipart upload")
+            name = field.filename or request.query.get("name") or "upload.pdf"
+            chunks = []
+            total = 0
+            while True:
+                chunk = await field.read_chunk(1 << 20)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_UPLOAD_BYTES:
+                    raise ApiError(413, f"file too large (max {MAX_UPLOAD_BYTES // 2**20} MB)")
+                chunks.append(chunk)
+            data = b"".join(chunks)
+        else:
+            name = request.query.get("name") or "upload.pdf"
+            data = await request.read()
+        out = await asyncio.to_thread(cx(request).save_upload, name, data)
+        return web.json_response(out, status=201)
+
+    async def codex_create(request):
+        b = await body_of(request)
+        mgr = cx(request)
+        out = await asyncio.to_thread(mgr.create, b, start=False)
+        mgr._launch(out["id"])
+        return web.json_response(out, status=201)
+
+    async def codex_get(request):
+        return web.json_response(cx(request).get(request.match_info["id"]))
+
+    async def codex_stop(request):
+        return web.json_response(cx(request).stop(request.match_info["id"]))
+
+    async def codex_resume(request):
+        return web.json_response(cx(request).resume(request.match_info["id"]))
+
+    async def codex_delete(request):
+        await cx(request).delete(request.match_info["id"])
+        return web.json_response({"ok": True})
+
+    async def codex_html(request):
+        mgr = cx(request)
+        cid = request.match_info["id"]
+        art = mgr.get(cid)
+        p = mgr._html_path(cid)
+        # Always re-render fresh if still running or missing so partial artifacts are exportable anytime!
+        html = render_html(art)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(html, "utf-8")
+        safe_title = re.sub(r"[^A-Za-z0-9._\-]+", "_", art.get("title") or cid).strip("_") or cid
+        dl = request.query.get("download") == "1"
+        headers = {"Cache-Control": "no-cache"}
+        if dl:
+            headers["Content-Disposition"] = f'attachment; filename="{safe_title}-codex.html"'
+        return web.Response(text=html, content_type="text/html", charset="utf-8", headers=headers)
+
+    async def codex_json(request):
+        art = cx(request).get(request.match_info["id"])
+        safe_title = re.sub(r"[^A-Za-z0-9._\-]+", "_", art.get("title") or art["id"]).strip("_") or art["id"]
+        return web.Response(
+            text=json.dumps(art, indent=2, ensure_ascii=False),
+            content_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{safe_title}-codex.json"'},
+        )
+
+    router.add_get("/api/codex", codex_list)
+    router.add_post("/api/codex/upload", codex_upload)
+    router.add_post("/api/codex", codex_create)
+    router.add_get("/api/codex/{id}", codex_get)
+    router.add_post("/api/codex/{id}/stop", codex_stop)
+    router.add_post("/api/codex/{id}/resume", codex_resume)
+    router.add_delete("/api/codex/{id}", codex_delete)
+    router.add_get("/api/codex/{id}/artifact.html", codex_html)
+    router.add_get("/api/codex/{id}/artifact.json", codex_json)

@@ -8,9 +8,9 @@ import { currentTheme, toggleTheme } from './theme.js';
 import { openProfile, initials } from './profile.js';
 import { get } from './api.js';
 
-export const MODES = ['research', 'desk', 'watch', 'talk', 'work', 'council', 'nirmana'];
-const LABEL = { research: 'Research', desk: 'Desk', watch: 'Watch', talk: 'Talk', work: 'Work', council: 'Council', nirmana: 'Nirmana' };
-const TAB_ICON = { research: 'flask', desk: 'desk', watch: 'orbit', talk: 'chat', work: 'board', council: 'crew', nirmana: 'loom' };
+export const MODES = ['codex', 'research', 'desk', 'watch', 'talk', 'work', 'council', 'nirmana'];
+const LABEL = { codex: 'Code', research: 'Research', desk: 'Desk', watch: 'Watch', talk: 'Talk', work: 'Work', council: 'Council', nirmana: 'Nirmana' };
+const TAB_ICON = { codex: 'braces', research: 'flask', desk: 'desk', watch: 'orbit', talk: 'chat', work: 'board', council: 'crew', nirmana: 'loom' };
 
 function shortGpu(name) {
   const s = String(name || 'GPU').replace(/NVIDIA|Tesla|GeForce|Corporation/gi, '').trim();

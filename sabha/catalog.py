@@ -37,6 +37,8 @@ BAD_REPO = re.compile(r"gguf|mlx|exl2|exl3|nvfp4|-onnx|openvino|tiny-random|\bbn
 # family -> serving flags. Parsers only where they are known to work (an unknown parser name stops vLLM).
 FAMILIES = {
     "qwen3.5": {"tool_parser": "qwen3_xml", "reasoning_parser": "qwen3", "mm": True, "no_think": True},
+    "qwen3": {"tool_parser": "hermes", "reasoning_parser": "qwen3", "mm": False, "no_think": True},
+    "qwen2.5": {"tool_parser": "hermes", "reasoning_parser": "", "mm": False, "no_think": False},
     "gemma4": {"tool_parser": "", "reasoning_parser": "", "mm": True, "no_think": False},
     "llama3": {"tool_parser": "llama3_json", "reasoning_parser": "", "mm": False, "no_think": False},
     "mistral": {"tool_parser": "mistral", "reasoning_parser": "", "mm": False, "no_think": False},
@@ -52,8 +54,12 @@ CATALOG = [
     ("Qwen/Qwen3.5-4B", "Qwen3.5 4B", "qwen3.5", 8.7, 32, 75, 32768, "the default reader: reads papers fast"),
     ("cyankiwi/Qwen3.5-9B-AWQ-4bit", "Qwen3.5 9B (4-bit)", "qwen3.5", 8.4, 32, 75, 32768, "the default deep model on a T4"),
     ("Qwen/Qwen3.5-9B", "Qwen3.5 9B", "qwen3.5", 18.0, 32, 75, 32768, "full precision 9B: better than 4-bit, needs 20+ GB"),
+    ("Qwen/Qwen2.5-Coder-14B-Instruct-AWQ", "Qwen2.5 Coder 14B (4-bit)", "qwen2.5", 9.3, 48, 75, 32768,
+     "dedicated 14B code specialist; fits on one T4"),
+    ("Qwen/Qwen3-14B-AWQ", "Qwen3 14B (4-bit)", "qwen3", 9.3, 48, 75, 32768,
+     "strong 14B architect & reasoner; fits on one T4"),
     ("cyankiwi/Qwen3.5-27B-AWQ-4bit", "Qwen3.5 27B (4-bit)", "qwen3.5", 18.7, 64, 75, 32768,
-     "much stronger agent; on 2x T4 it takes both GPUs"),
+     "default on 2x T4: strong 27B model across both GPUs via TP=2"),
     ("Qwen/Qwen3.5-27B-GPTQ-Int4", "Qwen3.5 27B (GPTQ 4-bit)", "qwen3.5", 28.2, 64, 80, 32768, "official 4-bit 27B"),
     ("Qwen/Qwen3.5-27B-FP8", "Qwen3.5 27B (FP8)", "qwen3.5", 28.7, 64, 80, 32768, "near full quality at half the memory"),
     ("Qwen/Qwen3.5-27B", "Qwen3.5 27B", "qwen3.5", 51.7, 64, 80, 32768, "full precision; scored 7/7 on our agent probes"),
@@ -85,6 +91,10 @@ def family_of(hf: str, arch: str = "") -> str:
     s = f"{hf} {arch}".lower()
     if "qwen3.5" in s or "qwen3_5" in s or "qwen3next" in s:
         return "qwen3.5"
+    if "qwen3" in s:
+        return "qwen3"
+    if "qwen2.5" in s or "qwen2" in s:
+        return "qwen2.5"
     if "gemma-4" in s or "gemma4" in s:
         return "gemma4"
     if "llama" in s:
@@ -177,10 +187,12 @@ def presets(gpus: list[dict]) -> list[dict]:
         out.append({"id": re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-"), "title": title, "why": why, "servers": servers})
 
     if n >= 2 and mem < 30:  # Kaggle 2x T4 (or 2x L4)
-        lay("Balanced (default)", "a deep model and a fast reader, one per GPU: the most papers per hour",
-            [("deep", "cyankiwi/Qwen3.5-9B-AWQ-4bit", [gpus[0]["index"]], 1.0), ("reader", "Qwen/Qwen3.5-4B", [gpus[1]["index"]], 1.0)])
-        lay("One strong model", "Qwen3.5 27B across both GPUs serves every role: better judgement, fewer papers per hour",
+        lay("Strong 27B (default)", "Qwen3.5 27B (4-bit) across both GPUs (TP=2): deeper code & multi-pass reasoning, serves both agents concurrently",
             [("deep", "cyankiwi/Qwen3.5-27B-AWQ-4bit", [g["index"] for g in gpus[:2]], 1.0)])
+        lay("Dual 14B (Coder + Architect)", "Qwen3 14B (4-bit) on GPU 0 + Qwen2.5 Coder 14B (4-bit) on GPU 1: two dedicated 14B models in parallel",
+            [("deep", "Qwen/Qwen3-14B-AWQ", [gpus[0]["index"]], 1.0), ("reader", "Qwen/Qwen2.5-Coder-14B-Instruct-AWQ", [gpus[1]["index"]], 1.0)])
+        lay("Balanced 9B + 4B", "Qwen3.5 9B (4-bit) deep + Qwen3.5 4B reader, one per GPU: fastest throughput for long literature runs",
+            [("deep", "cyankiwi/Qwen3.5-9B-AWQ-4bit", [gpus[0]["index"]], 1.0), ("reader", "Qwen/Qwen3.5-4B", [gpus[1]["index"]], 1.0)])
     elif mem >= 70:  # A100 80 GB / H100
         lay("Big (default)", "Qwen3.5 27B in full precision serves every role: 7/7 on our agent probes",
             [("deep", "Qwen/Qwen3.5-27B", [gpus[0]["index"]], 1.0)])

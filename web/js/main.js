@@ -12,6 +12,7 @@ import { createCouncil } from './council.js';
 import { createResearch, researchAvailable } from './research.js';
 import { createNirmana } from './nirmana.js';
 import { createDesk } from './desk.js';
+import { createCodex } from './codex.js';
 import { createBoot } from './boot.js';
 import { openDrawer } from './drawer.js';
 import { openCrew } from './crew.js';
@@ -41,7 +42,7 @@ let helloHead = 0, helloSeen = false, pongSeen = false, conn = null, gateEl = nu
 initToken();
 
 // ---------- views ----------
-const views = { research: createResearch(), desk: createDesk(), watch: createWatch(), talk: createTalk(), work: createWork(), council: createCouncil(), nirmana: createNirmana() };
+const views = { codex: createCodex(), research: createResearch(), desk: createDesk(), watch: createWatch(), talk: createTalk(), work: createWork(), council: createCouncil(), nirmana: createNirmana() };
 const topbar = createTopbar({ onMode: (m) => setMode(m), onCrew: () => openCrew(), onPalette: () => openPalette() });
 const viewsEl = h('main.views', null, Object.values(views).map((v) => v.el));
 const bootStrip = createBoot();
@@ -68,7 +69,7 @@ function setMode(next) {
   inEl.classList.remove('entering'); void inEl.offsetWidth; inEl.classList.add('entering');
   views[mode].setActive(true);
 }
-const modeFromHash = () => { const m = location.hash.match(/^#\/(research|desk|watch|talk|work|council|nirmana)\b/); return m ? m[1] : null; };
+const modeFromHash = () => { const m = location.hash.match(/^#\/(codex|research|desk|watch|talk|work|council|nirmana)\b/); return m ? m[1] : null; };
 addEventListener('hashchange', () => { const m = modeFromHash(); if (m) setMode(m); });
 
 nav.go = setMode;
@@ -88,7 +89,7 @@ addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
   if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
   if (document.querySelector('.modal, .drawer, .slideover, .r-sheet')) return;
-  const i = ['1', '2', '3', '4', '5', '6', '7'].indexOf(e.key);
+  const i = ['1', '2', '3', '4', '5', '6', '7', '8'].indexOf(e.key);
   if (i >= 0) { e.preventDefault(); setMode(MODES[i]); }
 });
 
@@ -162,7 +163,7 @@ async function preferResearch() {
   const has = await researchAvailable();
   try { localStorage.setItem('sabha.research', has ? '1' : '0'); } catch { /* ignore */ }
   if (has && !routed) { routed = true; setMode('research'); }
-  else if (!has && !routed && mode === 'research') setMode('watch');
+  else if (!has && !routed && mode === 'research') setMode('codex');
 }
 async function boot() {
   initToken();
@@ -171,7 +172,7 @@ async function boot() {
   let initial = modeFromHash();
   routed = !!initial;
   if (!initial) { try { initial = localStorage.getItem('sabha.research') === '1' ? 'research' : localStorage.getItem('sabha.mode'); } catch { /* ignore */ } }
-  setMode(initial || 'watch');
+  setMode(initial || 'codex');
   try {
     const snap = await get('/api/state');
     store.reset(snap);

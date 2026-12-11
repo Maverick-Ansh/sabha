@@ -385,10 +385,17 @@ def _as_model(srv: dict) -> dict:
 
 
 def default_servers(ok: list[dict]) -> list[dict]:
-    """First boot: the catalog's default preset for these GPUs. Measured on Kaggle 2x T4: the 9B AWQ needs a GPU to
-    itself, the reader shares GPU 1 with the embedding index (util 0.85). Context 32768: a Work run filled 20480."""
+    """First boot: the catalog's default preset for these GPUs (or SABHA_PRESET=27b|dual14b|balanced)."""
     pre = catalog.presets(ok)
-    servers = [dict(x) for x in pre[0]["servers"]] if pre else []
+    pick = pre[0] if pre else None
+    want = (os.environ.get("SABHA_PRESET") or "").strip().lower()
+    if want and pre:
+        for p in pre:
+            pid = (p.get("id") or "").lower()
+            if want in pid or (want in ("27b", "strong") and "27b" in pid) or (want in ("dual14b", "14b", "coder") and "14b" in pid) or (want == "balanced" and "balanced" in pid):
+                pick = p
+                break
+    servers = [dict(x) for x in pick["servers"]] if pick else []
     for srv in servers:
         hf = os.environ.get("SABHA_DEEP_MODEL" if srv["role"] == "deep" else "SABHA_READER_MODEL")
         if hf and hf != srv["hf"]:
