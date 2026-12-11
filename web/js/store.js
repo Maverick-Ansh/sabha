@@ -118,10 +118,11 @@ export function apply(ev, live) {
   if (t === 'model.log') return emit('modellog', ev);
   if (t === 'council.delta') return emit('cdelta', ev);
   if (t.startsWith('nirmana.')) return emit('nirmana', ev);
-  if (t.startsWith('codex.')) return emit('codex', ev);
+  if (t.startsWith('codex.')) { emit('codex', ev); synthCodexEvents(ev); return; }
   if (t === 'box.updated') return emit('box', ev);
 
   if (t.startsWith('run.') || t.startsWith('plan.') || t.startsWith('human.')) {
+    if (String(ev.agent_id || '').startsWith('cx:')) nativeCodexSeen = true;
     if (noteActivity(ev)) emit('activity', ev);
     emit('run', { ev, live });
     return;
@@ -178,10 +179,81 @@ export function remove(kind, id) {
 // Helpers
 export const agents = () => Object.values(state.agents);
 export const missions = () => Object.values(state.missions);
-// research agents ('r:<track>', 'r:team') are not crew: watch.js registers their names and hues for the stream
+// research & task agents ('r:<track>', 'cx:vyakhya', 'cx:rachana', 'dk:<job>', 'co:<id>')
 const researchAgents = {};
+const extraAgents = {};
 export function setResearchAgents(map) { for (const k in researchAgents) delete researchAgents[k]; Object.assign(researchAgents, map); }
-export const agentById = (id) => state.agents[id] || researchAgents[id];
+export function setExtraAgents(prefix, map) {
+  for (const k in extraAgents) if (k.startsWith(prefix)) delete extraAgents[k];
+  Object.assign(extraAgents, map);
+}
+export const agentById = (id) => state.agents[id] || researchAgents[id] || extraAgents[id];
+
+// Synthesize live Watch run.* events from codex.updated when the hub isn't emitting native cx: run.* events yet
+let nativeCodexSeen = false;
+const codexPrev = new Map();
+function fireLiveRun(ev) {
+  if (noteActivity(ev)) emit('activity', ev);
+  emit('run', { ev, live: true });
+}
+export function synthCodexJob(j) {
+  if (!j || !j.id || nativeCodexSeen) return;
+  const ts = Date.now() / 1000;
+  const ag = j.agents || {};
+  const a1 = ag.line_explainer || {};
+  const a2 = ag.architect || {};
+  const c = j.counts || {};
+  const prev = codexPrev.get(j.id);
+  const cur = {
+    status: j.status,
+    d1: a1.detail || '', n1: c.lines_done || 0, s1: a1.status || '',
+    d2: a2.detail || '', b2: c.blocks || 0, m2: c.multiblocks || 0, r2: c.relations || 0, p2: a2.pass || 0, s2: a2.status || '',
+  };
+  codexPrev.set(j.id, cur);
+  // Ensure agent metadata exists for stream & orbit before firing events
+  setExtraAgents('cx:', {
+    'cx:vyakhya': { id: 'cx:vyakhya', name: a1.name || 'Vyakhya', hue: 'sky', role: 'LOC Explainer' },
+    'cx:rachana': { id: 'cx:rachana', name: a2.name || 'Rachana', hue: 'lilac', role: 'Multi-Pass Architect' },
+  });
+  const mid = `codex:${j.id}`;
+  if (!prev) {
+    if (j.status === 'running') {
+      fireLiveRun({ seq: 0, ts, type: 'run.thinking', agent_id: 'cx:vyakhya', mission_id: mid,
+        data: { text: `[${j.title}] ${cur.d1 || 'Explaining lines'} (${cur.n1}/${c.lines_total || 0} LOC)` } });
+      fireLiveRun({ seq: 0, ts, type: 'run.thinking', agent_id: 'cx:rachana', mission_id: mid,
+        data: { text: `[${j.title}] ${cur.d2 || 'Bracketing blocks'} (${cur.b2} blocks · ${cur.m2} multi-blocks)` } });
+    }
+    return;
+  }
+  if (cur.n1 > prev.n1) {
+    fireLiveRun({ seq: 0, ts, type: 'run.text', agent_id: 'cx:vyakhya', mission_id: mid,
+      data: { text: `Explained +${cur.n1 - prev.n1} LOC (${cur.n1}/${c.lines_total || 0}) · ${cur.d1}` } });
+  } else if (cur.d1 && cur.d1 !== prev.d1) {
+    fireLiveRun({ seq: 0, ts, type: 'run.thinking', agent_id: 'cx:vyakhya', mission_id: mid,
+      data: { text: `[LOC] ${cur.d1}` } });
+  }
+  if (cur.s1 === 'done' && prev.s1 !== 'done') {
+    fireLiveRun({ seq: 0, ts, type: 'run.final', agent_id: 'cx:vyakhya', mission_id: mid,
+      data: { text: `Finished line-by-line explanations for ${j.title} (${cur.n1} LOC).` } });
+  }
+  if (cur.b2 > prev.b2) {
+    fireLiveRun({ seq: 0, ts, type: 'run.text', agent_id: 'cx:rachana', mission_id: mid,
+      data: { text: `Pass ${cur.p2 || 1}/3: bracketed +${cur.b2 - prev.b2} functional block(s) (total ${cur.b2}) · ${cur.d2}` } });
+  } else if (cur.m2 > prev.m2 || cur.r2 > prev.r2) {
+    fireLiveRun({ seq: 0, ts, type: 'run.text', agent_id: 'cx:rachana', mission_id: mid,
+      data: { text: `Pass ${cur.p2 || 2}/3: synthesized ${cur.m2} multi-blocks & ${cur.r2} cross-bracket relations` } });
+  } else if (cur.d2 && cur.d2 !== prev.d2) {
+    fireLiveRun({ seq: 0, ts, type: 'run.thinking', agent_id: 'cx:rachana', mission_id: mid,
+      data: { text: `[Pass ${cur.p2 || 1}/3] ${cur.d2}` } });
+  }
+  if (cur.s2 === 'done' && prev.s2 !== 'done') {
+    fireLiveRun({ seq: 0, ts, type: 'run.final', agent_id: 'cx:rachana', mission_id: mid,
+      data: { text: `Finished 3-pass hierarchy for ${j.title}: ${cur.b2} brackets, ${cur.m2} multi-blocks, ${cur.r2} relations.` } });
+  }
+}
+function synthCodexEvents(ev) {
+  if (ev && ev.type === 'codex.updated' && ev.data && ev.data.job) synthCodexJob(ev.data.job);
+}
 export function defaultAgent() {
   const list = agents();
   return list.find((a) => /^lead$/i.test(a.name)) || list[0] || null;

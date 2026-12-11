@@ -586,6 +586,9 @@ class CodexManager:
             self.cancel_flags.add(cid)
             t.cancel()
 
+    def _emit_run(self, art: dict, agent_id: str, ev_type: str, data: dict) -> None:
+        self.hub.bus.emit(ev_type, data, agent_id=agent_id, mission_id=f"codex:{art['id']}")
+
     # ---------------------------------------------------------------- LLM helper
 
     async def _llm_json(self, model: dict, system: str, prompt: str, max_tokens: int = 3200) -> dict | None:
@@ -666,6 +669,7 @@ class CodexManager:
         ag["status"] = "running"
         ag["detail"] = "Scanning code cells..."
         self._save(art)
+        self._emit_run(art, "cx:vyakhya", "run.thinking", {"text": f"[{art['title']}] Starting line-by-line walkthrough ({art['doc']['stats']['code_lines']} LOC)"})
 
         cells = art["doc"]["cells"]
         explained: dict = art["line_explanations"]
@@ -693,6 +697,7 @@ class CodexManager:
                     return
                 ag["detail"] = f"{c['label']} · L{batch[0]['n']}–L{batch[-1]['n']}"
                 self._save(art)
+                self._emit_run(art, "cx:vyakhya", "run.thinking", {"text": f"Explaining {c['label']} L{batch[0]['n']}–L{batch[-1]['n']} ({c['title'][:60]})"})
 
                 if demo:
                     await asyncio.sleep(0.08)
@@ -741,6 +746,7 @@ class CodexManager:
 
                 ag["done"] = len(explained)
                 self._save(art)
+                self._emit_run(art, "cx:vyakhya", "run.text", {"text": f"Explained {c['label']} L{batch[0]['n']}–L{batch[-1]['n']} ({len(explained)}/{art['doc']['stats']['code_lines']} LOC)"})
 
         await asyncio.gather(*(do_chunk(*ch) for ch in chunks))
         if art["id"] in self.cancel_flags:
@@ -749,6 +755,7 @@ class CodexManager:
         ag["status"] = "done"
         ag["detail"] = f"Explained all {len(explained)} lines"
         self._save(art)
+        self._emit_run(art, "cx:vyakhya", "run.final", {"text": f"Completed line-by-line explanations for {art['title']} ({len(explained)} LOC)."})
 
     # ---------------------------------------------------------------- Agent 2: Multi-Pass Block & Multi-Block Architect
 
@@ -776,6 +783,7 @@ class CodexManager:
 
             ag["detail"] = f"Pass 1/3 (Forward): {c['label']} ({c['index'] + 1}/{len(cells)})"
             self._save(art)
+            self._emit_run(art, "cx:rachana", "run.thinking", {"text": f"[Pass 1/3] Bracketing {c['label']} ({c['index'] + 1}/{len(cells)}): {c['title'][:60]}"})
 
             lines = c["lines"]
             # Split very large cells (> BLOCK_CHUNK lines) into sequential forward windows
@@ -822,6 +830,7 @@ class CodexManager:
             art["pass1_state"] = state_so_far
             ag["done"] = len(done_cells)
             self._save(art)
+            self._emit_run(art, "cx:rachana", "run.text", {"text": f"[Pass 1/3] {c['label']} bracketed — {len(blocks)} functional blocks so far"})
 
         if art["id"] in self.cancel_flags:
             return
@@ -831,17 +840,20 @@ class CodexManager:
             ag["pass"] = 2
             ag["detail"] = f"Pass 2/3 (Global): relating {len(blocks)} blocks & building multi-blocks"
             self._save(art)
+            self._emit_run(art, "cx:rachana", "run.thinking", {"text": f"[Pass 2/3] Synthesizing global Multi-Blocks & cross-bracket relations across {len(blocks)} blocks"})
             await self._run_pass2(art, model, demo)
             if art["id"] in self.cancel_flags:
                 return
             art["pass2_done"] = True
             self._save(art)
+            self._emit_run(art, "cx:rachana", "run.text", {"text": f"[Pass 2/3] Built {len(art['multiblocks'])} Multi-Blocks & {len(art['relations'])} cross-bracket relations"})
 
         # ---------- PASS 3: Cross-Link Refinement & Contextual Enrichment ----------
         if not art.get("pass3_done"):
             ag["pass"] = 3
             ag["detail"] = f"Pass 3/3 (Refine): enriching {len(art['multiblocks'])} multi-blocks & back-links"
             self._save(art)
+            self._emit_run(art, "cx:rachana", "run.thinking", {"text": f"[Pass 3/3] Refining {len(art['multiblocks'])} Multi-Blocks & cross-bracket links"})
             await self._run_pass3(art, model, demo)
             if art["id"] in self.cancel_flags:
                 return
@@ -853,6 +865,7 @@ class CodexManager:
         ag["status"] = "done"
         ag["detail"] = f"{len(art['blocks'])} brackets · {len(art['multiblocks'])} multi-blocks · {len(art['relations'])} links"
         self._save(art)
+        self._emit_run(art, "cx:rachana", "run.final", {"text": f"Completed 3-pass hierarchy for {art['title']}: {len(art['blocks'])} brackets, {len(art['multiblocks'])} multi-blocks, {len(art['relations'])} links."})
 
     def _normalize_pass1(self, parsed: dict | None, cell: dict, seg: list[dict]) -> tuple[list[dict], str]:
         seg_start, seg_end = seg[0]["n"], seg[-1]["n"]

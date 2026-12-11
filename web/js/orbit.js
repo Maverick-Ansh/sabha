@@ -24,9 +24,9 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
   addEventListener('sabha-theme', () => { INK = rgbOf('ink'); PAPER = rgbOf('paper'); DISC = rgbOf('disc'); BLEND = blendNow(); hues(); });
   let W = 0, H = 0, dpr = 1, cx = 0, cy = 0, R = 0, sunR = 30;
   let active = false, raf = 0, last = 0, clock = 0, sunFlare = -9, bloomAt = -1;
-  const orbs = new Map();         // agent_id -> orb state ('r:<track>' for a research agent)
-  const research = new Map();     // 'r:<track>' -> { name, working, now, station } from GET /api/research (watch.js)
-  const isR = (id) => typeof id === 'string' && id.startsWith('r:');
+  const orbs = new Map();         // agent_id -> orb state ('r:', 'cx:', 'dk:', 'co:' for non-crew task agents)
+  const research = new Map();     // external agent id -> { name, working, now, station, kind, mode }
+  const isR = (id) => typeof id === 'string' && /^(r|cx|dk|co):/.test(id);
   const particles = [], ripples = [];
   const pulses = {};              // station -> { t, rgb }
   const callStation = new Map();  // call_id -> station
@@ -52,21 +52,28 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     });
     for (const id of Array.from(orbs.keys())) if (!seen.has(id) && !isR(id)) orbs.delete(id);
   }
-  // Research agents ride an outer band of the orbit, so they read apart from the crew.
-  function setResearch(list) {
+  // Non-crew task agents (Research, Code Codex, Desk, Council) ride an outer band of the orbit.
+  function setExternal(prefix, list) {
     const seen = new Set();
     list.forEach((x, i) => {
       seen.add(x.id);
       research.set(x.id, x);
       let o = orbs.get(x.id);
-      if (!o) { o = { id: x.id, angle: (i * 2.399 + 1.1) % TAU, energy: 0, kick: 0, lastThink: 0, lastTalk: 0, lastSpark: -9, x: cx, y: cy, r: 6 }; orbs.set(x.id, o); }
+      if (!o) {
+        const seed = prefix === 'cx:' ? 0.4 : prefix === 'dk:' ? 2.1 : prefix === 'co:' ? 3.8 : 1.1;
+        o = { id: x.id, angle: (i * 2.399 + seed) % TAU, energy: 0, kick: 0, lastThink: 0, lastTalk: 0, lastSpark: -9, x: cx, y: cy, r: 6 };
+        orbs.set(x.id, o);
+      }
       o.band = 0.9 - 0.05 * (i % 3);  // a share of R, applied each frame (R changes on resize)
       o.speed = 0.045 + 0.012 * (i % 3);
       o.rgb = rgbOf(x.hue || 'sky');
     });
-    for (const id of Array.from(orbs.keys())) if (isR(id) && !seen.has(id)) { orbs.delete(id); research.delete(id); }
+    for (const id of Array.from(orbs.keys())) {
+      if (id.startsWith(prefix) && !seen.has(id)) { orbs.delete(id); research.delete(id); }
+    }
     if (!active) draw();
   }
+  function setResearch(list) { setExternal('r:', list); }
 
   function resize() {
     const box = canvas.parentElement.getBoundingClientRect();
@@ -451,9 +458,11 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     if (!o) { hideTip(); return; }
     if (isR(o.id)) {
       const x = research.get(o.id) || {};
+      const tag = x.kind || (o.id.startsWith('cx:') ? 'code codex' : o.id.startsWith('dk:') ? 'desk' : o.id.startsWith('co:') ? 'council' : 'research');
+      const hint = o.id.startsWith('r:') ? 'click to open Research' : 'click to focus stream';
       showTip(e.clientX, e.clientY,
-        h('div', { class: 'tip-title', 'data-hue': x.hue || 'sky' }, h('span.dot'), x.name || 'research agent', h('span.faint', { style: { fontWeight: 400 } }, ' · research')),
-        h('div.tip-line', null, x.now || 'idle'), h('div.tip-line', null, 'click to open Research'));
+        h('div', { class: 'tip-title', 'data-hue': x.hue || 'sky' }, h('span.dot'), x.name || 'agent', h('span.faint', { style: { fontWeight: 400 } }, ` · ${tag}`)),
+        h('div.tip-line', null, x.now || 'idle'), h('div.tip-line', null, hint));
       return;
     }
     const a = agentById(o.id) || {};
@@ -471,7 +480,7 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
     const b = canvas.getBoundingClientRect();
     const x = e.clientX - b.left, y = e.clientY - b.top;
     const o = hit(x, y);
-    if (o && isR(o.id)) { if (onResearch) onResearch(o.id.slice(2)); return; }
+    if (o && o.id.startsWith('r:')) { if (onResearch) onResearch(o.id.slice(2)); return; }
     if (o) onFocus && onFocus(getState().ui.focusAgent === o.id ? null : o.id);
     else if (Math.hypot(x - cx, y - cy) < sunR * 1.3) onFocus && onFocus(null);
   });
@@ -491,5 +500,6 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
   return {
     setActive(on) { wantActive = on; setActive(on); },
     setResearch,
+    setExternal,
   };
 }
