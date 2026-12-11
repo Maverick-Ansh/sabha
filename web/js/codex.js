@@ -22,7 +22,11 @@ export function createCodex() {
   let modelsInfo = { deep: '', reader: '' };
   let selectedId = null;
   let art = null; // full artifact JSON for selectedId
-  let subView = 'code'; // 'code' | 'tree' | 'relations'
+  let subView = 'code'; // 'code' | 'tree' | 'relations' | 'see'
+  let seKind = 'all';
+  let seQuiet = false;
+  let seZoom = 1;
+  let sePopEl = null;
   let search = '';
   let showPaste = false;
   let pendingFile = null;
@@ -216,7 +220,12 @@ export function createCodex() {
     }
   }
 
+  function hideSePop() {
+    if (sePopEl) { sePopEl.remove(); sePopEl = null; }
+  }
+
   function jumpToBlock(bid) {
+    hideSePop();
     subView = 'code';
     openBlk.add(bid);
     renderWorkspace();
@@ -310,7 +319,8 @@ export function createCodex() {
       h('div.cx-toolbar-g', null,
         viewBtn('code', `Code + Brackets (${stats.cells || 0})`),
         viewBtn('tree', `Multi-Blocks (${(art.multiblocks || []).length})`),
-        viewBtn('relations', `Relations (${(art.relations || []).length})`)),
+        viewBtn('relations', `Relations (${(art.relations || []).length})`),
+        viewBtn('see', 'SeeEverything')),
       h('div.cx-toolbar-g', null,
         searchInput,
         h('button.btn.ghost', {
@@ -322,11 +332,14 @@ export function createCodex() {
     workspace.appendChild(bodyHost);
 
     function renderBody() {
+      hideSePop();
       clear(bodyHost);
       if (subView === 'tree') {
         bodyHost.appendChild(renderTreeView());
       } else if (subView === 'relations') {
         bodyHost.appendChild(renderRelationsView());
+      } else if (subView === 'see') {
+        bodyHost.appendChild(renderSeeEverything());
       } else {
         bodyHost.appendChild(renderCodeSplit());
       }
@@ -392,6 +405,339 @@ export function createCodex() {
           h('button.cx-rel-pill', { onclick: () => jumpToBlock(r.to) }, h('strong', null, r.to), tb ? ` ${tb.title}` : ''),
           h('span', { style: { color: 'var(--ink-2)', flex: '1 1 240px' } }, r.why)));
       }
+      return wrap;
+    }
+
+    // --- View D: SeeEverything (Interactive Visual Multi-Relations Graph) ---
+    function renderSeeEverything() {
+      const wrap = h('div');
+      const blocks = art.blocks || [];
+      if (!blocks.length) {
+        wrap.appendChild(h('div.cx-empty', null, 'Agent 2 (Rachana) is still building brackets — SeeEverything lights up as soon as blocks arrive.'));
+        return wrap;
+      }
+
+      const allRels = art.relations || [];
+      const kindCounts = new Map();
+      for (const r of allRels) kindCounts.set(r.kind, (kindCounts.get(r.kind) || 0) + 1);
+      if (seKind !== 'all' && !kindCounts.has(seKind)) seKind = 'all';
+      const rels = seKind === 'all' ? allRels : allRels.filter((r) => r.kind === seKind);
+
+      // Build columns: Multi-Blocks if Pass 2 finished, else group Pass-1 blocks by Cell
+      let cols = [];
+      if ((art.multiblocks || []).length) {
+        cols = art.multiblocks.map((mb) => ({
+          id: mb.id, title: mb.title, hue: mb.hue || 'sky',
+          purpose: mb.core_purpose || '', outcomes: mb.key_outcomes || '',
+          span: `L${mb.start_line}–L${mb.end_line}`,
+          blocks: (mb.block_ids || []).map((bid) => blockById.get(bid)).filter(Boolean),
+        }));
+      } else {
+        const byCell = new Map();
+        for (const b of blocks) {
+          if (!byCell.has(b.cell_index)) byCell.set(b.cell_index, []);
+          byCell.get(b.cell_index).push(b);
+        }
+        cols = Array.from(byCell.entries()).map(([ci, list]) => ({
+          id: list[0].cell_label || `Cell ${ci}`,
+          title: (doc.cells[ci] && doc.cells[ci].title) || `Cell ${ci}`,
+          hue: list[0].hue || 'sky',
+          purpose: 'Pass 1 functional brackets (Multi-Blocks assemble in Pass 2)',
+          outcomes: '',
+          span: `L${list[0].start_line}–L${list[list.length - 1].end_line}`,
+          blocks: list,
+        }));
+      }
+
+      const q = search.trim().toLowerCase();
+
+      // Top controls bar
+      const filters = h('div.cx-se-filters', null,
+        h('button', {
+          class: 'cx-se-pill' + (seKind === 'all' ? ' on' : ''),
+          onclick: () => { seKind = 'all'; renderBody(); },
+        }, `All (${allRels.length})`),
+        ...Array.from(kindCounts.entries()).map(([k, cnt]) => h('button', {
+          class: 'cx-se-pill' + (seKind === k ? ' on' : ''),
+          onclick: () => { seKind = k; renderBody(); },
+        }, `${k} (${cnt})`)));
+
+      const rightCtrls = h('div.cx-se-filters', null,
+        h('button', {
+          class: 'cx-se-pill' + (seQuiet ? ' on' : ''),
+          title: 'Show only edges for the hovered block',
+          onclick: () => { seQuiet = !seQuiet; renderBody(); },
+        }, seQuiet ? 'Hover-only edges' : 'All edges'),
+        h('button.cx-se-pill', { onclick: () => { seZoom = Math.max(0.6, +(seZoom - 0.15).toFixed(2)); board.style.transform = `scale(${seZoom})`; } }, '−'),
+        h('button.cx-se-pill', { onclick: () => { seZoom = 1; board.style.transform = 'scale(1)'; } }, 'Fit'),
+        h('button.cx-se-pill', { onclick: () => { seZoom = Math.min(1.45, +(seZoom + 0.15).toFixed(2)); board.style.transform = `scale(${seZoom})`; } }, '+'));
+
+      wrap.appendChild(h('div.cx-se-bar', null,
+        filters,
+        h('div.cx-se-hint', null,
+          h('span', { style: { color: 'var(--mint)' } }, '← upstream'),
+          h('span', { style: { color: 'var(--sky)' } }, '→ downstream'),
+          h('span', null, 'Hover: semi-summary · Click: jump to code cell')),
+        rightCtrls));
+
+      // Board + SVG layer
+      const svg = h('svg.cx-se-svg');
+      const board = h('div', {
+        class: 'cx-se-board' + (seQuiet ? ' quiet-edges' : ''),
+        style: { transform: `scale(${seZoom})` },
+      }, svg);
+      const stage = h('div.cx-se-stage', { onscroll: () => hideSePop() }, board);
+      wrap.appendChild(stage);
+
+      const nodeEls = new Map(); // bid -> button element
+      const edgeEls = [];        // { el, r }
+
+      function placePop(x, y, pinned, ...children) {
+        hideSePop();
+        sePopEl = h('div', { class: 'cx-se-pop' + (pinned ? ' pinned' : '') }, ...children);
+        document.body.appendChild(sePopEl);
+        const rect = sePopEl.getBoundingClientRect();
+        let left = x + 16;
+        let top = y + 14;
+        if (left + rect.width > innerWidth - 12) left = Math.max(12, x - rect.width - 16);
+        if (top + rect.height > innerHeight - 12) top = Math.max(12, innerHeight - rect.height - 12);
+        sePopEl.style.left = left + 'px';
+        sePopEl.style.top = top + 'px';
+      }
+
+      function clearFocus() {
+        board.classList.remove('has-hover');
+        for (const el of nodeEls.values()) el.classList.remove('hot', 'rel-up', 'rel-dn');
+        for (const item of edgeEls) item.el.classList.remove('up', 'dn', 'active-edge');
+        hideSePop();
+      }
+
+      function focusBlock(b, ev, pinned = false) {
+        clearFocus();
+        board.classList.add('has-hover');
+        const selfEl = nodeEls.get(b.id);
+        if (selfEl) selfEl.classList.add('hot');
+        const ups = [];
+        const dns = [];
+        for (const item of edgeEls) {
+          if (item.r.to === b.id) {
+            item.el.classList.add('up');
+            const fr = nodeEls.get(item.r.from);
+            if (fr) fr.classList.add('rel-up');
+            ups.push(item.r);
+          } else if (item.r.from === b.id) {
+            item.el.classList.add('dn');
+            const to = nodeEls.get(item.r.to);
+            if (to) to.classList.add('rel-dn');
+            dns.push(item.r);
+          }
+        }
+        const mb = mbById.get(b.multiblock_id);
+        const relLines = [];
+        for (const r of ups.slice(0, 4)) {
+          const fb = blockById.get(r.from);
+          relLines.push(h('div', null, h('span', { style: { color: 'var(--mint)' } }, `← ${r.kind} `), h('strong', null, r.from), fb ? ` ${fb.title}` : ''));
+        }
+        for (const r of dns.slice(0, 4)) {
+          const tb = blockById.get(r.to);
+          relLines.push(h('div', null, h('span', { style: { color: 'var(--sky)' } }, `→ ${r.kind} `), h('strong', null, r.to), tb ? ` ${tb.title}` : ''));
+        }
+        const foot = pinned
+          ? h('div.cx-se-pop-foot', null,
+              h('span', null, `${b.cell_label} · L${b.start_line}–L${b.end_line}`),
+              h('button.btn.brand.sm', { onclick: () => jumpToBlock(b.id) }, 'Open code cell →'))
+          : h('div.cx-se-pop-foot', null,
+              h('span', null, `${b.cell_label} · L${b.start_line}–L${b.end_line}`),
+              h('span', null, 'Click to open code cell →'));
+
+        placePop(ev.clientX, ev.clientY, pinned,
+          h('div.cx-se-pop-hd', null,
+            h('span.cx-pill', { style: { borderColor: hueOf(b.hue), color: hueOf(b.hue) } }, b.id),
+            mb ? h('span.cx-pill', null, `${mb.id} · ${mb.title}`) : null),
+          h('div.cx-se-pop-title', null, b.title),
+          h('p.cx-se-pop-p', null, b.core_purpose || ''),
+          b.codebase_role ? h('p.cx-se-pop-p', { style: { color: 'var(--ink)' } }, b.codebase_role) : null,
+          b.output_evidence ? h('div', { style: { fontSize: '11.5px', color: 'var(--mint)', marginBottom: '4px' } }, `Output: ${b.output_evidence}`) : null,
+          relLines.length ? h('div.cx-se-pop-rels', null, relLines) : null,
+          foot);
+      }
+
+      function focusEdge(item, ev) {
+        clearFocus();
+        board.classList.add('has-hover');
+        item.el.classList.add('active-edge');
+        const fb = blockById.get(item.r.from);
+        const tb = blockById.get(item.r.to);
+        if (nodeEls.get(item.r.from)) nodeEls.get(item.r.from).classList.add('rel-up');
+        if (nodeEls.get(item.r.to)) nodeEls.get(item.r.to).classList.add('rel-dn');
+        placePop(ev.clientX, ev.clientY, false,
+          h('div.cx-se-pop-hd', null,
+            h('span.cx-pill', { style: { color: 'var(--mint)', borderColor: 'var(--mint)' } }, item.r.from),
+            h('span.cx-pill', { style: { color: 'var(--lilac)', borderColor: 'var(--lilac)' } }, `— ${item.r.kind} →`),
+            h('span.cx-pill', { style: { color: 'var(--sky)', borderColor: 'var(--sky)' } }, item.r.to)),
+          h('div.cx-se-pop-title', null, `${fb ? fb.title : item.r.from} → ${tb ? tb.title : item.r.to}`),
+          h('p.cx-se-pop-p', null, item.r.why || ''),
+          h('div.cx-se-pop-foot', null,
+            h('span', null, `${fb ? fb.cell_label : ''} → ${tb ? tb.cell_label : ''}`),
+            h('span', null, `Click to jump to ${item.r.to} →`)));
+      }
+
+      // Render columns & block nodes
+      for (const col of cols) {
+        const colHd = h('div.cx-se-col-hd', {
+          onmouseenter: (ev) => {
+            clearFocus();
+            board.classList.add('has-hover');
+            const ids = new Set(col.blocks.map((x) => x.id));
+            for (const id of ids) if (nodeEls.get(id)) nodeEls.get(id).classList.add('hot');
+            for (const item of edgeEls) {
+              if (ids.has(item.r.from) && !ids.has(item.r.to)) {
+                item.el.classList.add('dn');
+                if (nodeEls.get(item.r.to)) nodeEls.get(item.r.to).classList.add('rel-dn');
+              } else if (ids.has(item.r.to) && !ids.has(item.r.from)) {
+                item.el.classList.add('up');
+                if (nodeEls.get(item.r.from)) nodeEls.get(item.r.from).classList.add('rel-up');
+              } else if (ids.has(item.r.from) && ids.has(item.r.to)) {
+                item.el.classList.add('active-edge');
+              }
+            }
+            placePop(ev.clientX, ev.clientY, false,
+              h('div.cx-se-pop-hd', null,
+                h('span.cx-pill', { style: { borderColor: hueOf(col.hue), color: hueOf(col.hue) } }, col.id),
+                h('span.cx-blk-span', null, `${col.blocks.length} brackets · ${col.span}`)),
+              h('div.cx-se-pop-title', null, col.title),
+              h('p.cx-se-pop-p', null, col.purpose),
+              col.outcomes ? h('div', { style: { fontSize: '11.5px', color: 'var(--mint)' } }, `Outcomes: ${col.outcomes}`) : null);
+          },
+          onmouseleave: () => clearFocus(),
+        },
+        h('div.cx-se-col-top', null,
+          h('span.cx-pill', { style: { borderColor: hueOf(col.hue), color: hueOf(col.hue) } }, col.id),
+          h('span.cx-blk-span', null, `${col.blocks.length} blk · ${col.span}`)),
+        h('div.cx-se-col-title', null, col.title),
+        col.purpose ? h('div.cx-se-col-sub', null, col.purpose) : null);
+
+        const colEl = h('div.cx-se-col', { style: { '--h': hueOf(col.hue) } }, colHd);
+
+        for (const b of col.blocks) {
+          const upN = rels.filter((r) => r.to === b.id).length;
+          const dnN = rels.filter((r) => r.from === b.id).length;
+          const dimSearch = q && !`${b.id} ${b.title} ${b.core_purpose} ${b.codebase_role}`.toLowerCase().includes(q);
+          const node = h('button.cx-se-node', {
+            style: { '--h': hueOf(b.hue), opacity: dimSearch ? '0.25' : null },
+            onmouseenter: (ev) => focusBlock(b, ev, false),
+            onmousemove: (ev) => {
+              if (sePopEl && !sePopEl.classList.contains('pinned')) {
+                const rect = sePopEl.getBoundingClientRect();
+                let left = ev.clientX + 16;
+                let top = ev.clientY + 14;
+                if (left + rect.width > innerWidth - 12) left = Math.max(12, ev.clientX - rect.width - 16);
+                if (top + rect.height > innerHeight - 12) top = Math.max(12, innerHeight - rect.height - 12);
+                sePopEl.style.left = left + 'px';
+                sePopEl.style.top = top + 'px';
+              }
+            },
+            onmouseleave: () => { if (!sePopEl || !sePopEl.classList.contains('pinned')) clearFocus(); },
+            onclick: (ev) => {
+              // Touch devices: first tap pins the semi-summary card with "Open code cell ->"; desktop: direct jump!
+              if (matchMedia('(pointer: coarse)').matches && (!sePopEl || !sePopEl.classList.contains('pinned'))) {
+                ev.stopPropagation();
+                focusBlock(b, ev, true);
+                return;
+              }
+              jumpToBlock(b.id);
+            },
+          },
+          h('div.cx-se-node-top', null,
+            h('span.cx-pill', { style: { borderColor: hueOf(b.hue), color: hueOf(b.hue) } }, b.id),
+            h('span.cx-blk-span', null, b.cell_label)),
+          h('div.cx-se-node-t', null, b.title),
+          h('div.cx-se-node-m', null,
+            h('span', null, `L${b.start_line}–L${b.end_line}`),
+            h('span', null, `←${upN} · ${dnN}→`)));
+          nodeEls.set(b.id, node);
+          colEl.appendChild(node);
+        }
+        board.appendChild(colEl);
+      }
+
+      // Draw SVG curved Bézier relation edges once DOM layout settles
+      requestAnimationFrame(() => {
+        if (!board.isConnected) return;
+        const bw = board.scrollWidth;
+        const bh = board.scrollHeight;
+        svg.setAttribute('viewBox', `0 0 ${bw} ${bh}`);
+        svg.style.width = bw + 'px';
+        svg.style.height = bh + 'px';
+
+        // Build arrowhead defs
+        const mkMarker = (id, color) => {
+          const m = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+          m.setAttribute('id', id);
+          m.setAttribute('viewBox', '0 0 10 10');
+          m.setAttribute('refX', '8.5');
+          m.setAttribute('refY', '5');
+          m.setAttribute('markerWidth', '6');
+          m.setAttribute('markerHeight', '6');
+          m.setAttribute('orient', 'auto-start-reverse');
+          const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          p.setAttribute('d', 'M 0 1.5 L 9 5 L 0 8.5 z');
+          p.setAttribute('fill', color);
+          m.appendChild(p);
+          return m;
+        };
+        const defs = h('defs', null,
+          mkMarker('cx-arr', 'currentColor'),
+          mkMarker('cx-arr-up', 'var(--mint)'),
+          mkMarker('cx-arr-dn', 'var(--sky)'));
+        svg.appendChild(defs);
+
+        const posOf = (el) => {
+          let x = 0, y = 0, cur = el;
+          while (cur && cur !== board) { x += cur.offsetLeft; y += cur.offsetTop; cur = cur.offsetParent; }
+          return { x, y, w: el.offsetWidth, h: el.offsetHeight };
+        };
+
+        rels.forEach((r, idx) => {
+          const fe = nodeEls.get(r.from);
+          const te = nodeEls.get(r.to);
+          if (!fe || !te) return;
+          const a = posOf(fe);
+          const b = posOf(te);
+          const sameCol = Math.abs(a.x - b.x) < 20;
+          let d = '';
+          if (sameCol) {
+            const side = idx % 2 === 0 ? 1 : -1;
+            const x1 = side > 0 ? a.x + a.w : a.x;
+            const y1 = a.y + a.h * 0.5;
+            const x2 = side > 0 ? b.x + b.w : b.x;
+            const y2 = b.y + b.h * 0.5;
+            const bulge = (26 + Math.min(44, Math.abs(y2 - y1) * 0.16)) * side;
+            d = `M ${x1} ${y1} C ${x1 + bulge} ${y1}, ${x2 + bulge} ${y2}, ${x2} ${y2}`;
+          } else {
+            const right = b.x > a.x;
+            const x1 = right ? a.x + a.w : a.x;
+            const y1 = a.y + a.h * 0.5;
+            const x2 = right ? b.x : b.x + b.w;
+            const y2 = b.y + b.h * 0.5;
+            const dx = Math.max(46, Math.abs(x2 - x1) * 0.42);
+            const c1x = right ? x1 + dx : x1 - dx;
+            const c2x = right ? x2 - dx : x2 + dx;
+            d = `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`;
+          }
+          const path = h('path.cx-se-edge', {
+            d,
+            'marker-end': 'url(#cx-arr)',
+          });
+          const item = { el: path, r };
+          path.addEventListener('mouseenter', (ev) => focusEdge(item, ev));
+          path.addEventListener('mouseleave', () => clearFocus());
+          path.addEventListener('click', () => jumpToBlock(r.to));
+          edgeEls.push(item);
+          svg.appendChild(path);
+        });
+      });
+
       return wrap;
     }
 
@@ -638,8 +984,16 @@ export function createCodex() {
 
   function setActive(on) {
     active = !!on;
+    if (!active) hideSePop();
     if (active) refreshList();
   }
 
-  return { el, setActive };
+  async function openJob(id) {
+    if (!id) return;
+    selectedId = id;
+    await refreshList();
+    await loadJob(id);
+  }
+
+  return { el, setActive, openJob };
 }

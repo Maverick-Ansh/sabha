@@ -13,6 +13,7 @@ import { createResearch, researchAvailable } from './research.js';
 import { createNirmana } from './nirmana.js';
 import { createDesk } from './desk.js';
 import { createCodex } from './codex.js';
+import { createArchive } from './archive.js';
 import { createBoot } from './boot.js';
 import { openDrawer } from './drawer.js';
 import { openCrew } from './crew.js';
@@ -43,10 +44,12 @@ initToken();
 
 // ---------- views ----------
 const views = { codex: createCodex(), research: createResearch(), desk: createDesk(), watch: createWatch(), talk: createTalk(), work: createWork(), council: createCouncil(), nirmana: createNirmana() };
-const topbar = createTopbar({ onMode: (m) => setMode(m), onCrew: () => openCrew(), onPalette: () => openPalette() });
+let topbar = null;
+const archive = createArchive({ onCount: (n) => topbar && topbar.setArchiveCount(n) });
+topbar = createTopbar({ onMode: (m) => setMode(m), onCrew: () => openCrew(), onPalette: () => openPalette(), onArchive: () => archive.toggle() });
 const viewsEl = h('main.views', null, Object.values(views).map((v) => v.el));
 const bootStrip = createBoot();
-root.append(topbar.el, bootStrip.el, viewsEl, topbar.tabbar);
+root.append(topbar.el, bootStrip.el, viewsEl, topbar.tabbar, archive.scrim, archive.drawer);
 for (const [k, v] of Object.entries(views)) { v.el.hidden = true; v.el.dataset.view = k; }
 
 function setMode(next) {
@@ -73,6 +76,7 @@ const modeFromHash = () => { const m = location.hash.match(/^#\/(codex|research|
 addEventListener('hashchange', () => { const m = modeFromHash(); if (m) setMode(m); });
 
 nav.go = setMode;
+nav.openCodex = (id) => { setMode('codex'); views.codex.openJob && views.codex.openJob(id); };
 nav.openMission = (id, tab) => { setMode('work'); openDrawer(id, tab); };
 nav.watchMission = (id) => {
   const m = store.getState().missions[id];

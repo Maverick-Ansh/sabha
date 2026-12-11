@@ -18,7 +18,7 @@ function shortGpu(name) {
   return m ? m[1].replace(/\s+/g, '') : s.slice(0, 8);
 }
 
-export function createTopbar({ onMode, onCrew, onPalette }) {
+export function createTopbar({ onMode, onCrew, onPalette, onArchive }) {
   // mode switch with sliding highlight
   const hl = h('span.seg-hl');
   const btns = MODES.map((m, i) => h('button', { 'aria-pressed': 'false', title: `${LABEL[m]} (${i + 1})`, onclick: () => onMode(m) }, LABEL[m]));
@@ -60,10 +60,20 @@ export function createTopbar({ onMode, onCrew, onPalette }) {
   const meBtn = h('button.me-btn', { title: 'Your profile and keys', 'aria-label': 'Your profile and keys', onclick: () => openProfile(paintMe) }, meFace);
   get('/api/settings').then(paintMe).catch(() => {});
   const demo = h('span.chip.mono.demo-chip', { hidden: true }, 'demo');
+  const arCount = h('span.ar-cnt', { hidden: true }, '0');
+  const arBtn = h('button.ar-btn', {
+    title: 'Past work & cloud archive',
+    'aria-expanded': 'false',
+    onclick: () => onArchive && onArchive(),
+  }, icon('panel', 14), h('span.ar-lbl', null, 'Work'), arCount);
+  addEventListener('sabha-archive-toggle', (e) => {
+    arBtn.setAttribute('aria-expanded', String(!!(e.detail && e.detail.open)));
+  });
 
   const el = h('header.topbar', null,
     h('div.tb-left', null,
-      h('a.wordmark', { href: '#/watch', 'aria-label': 'Sabha' }, lotusGlyph(28), h('span.wm-text', null, 'Sabha')),
+      arBtn,
+      h('a.wordmark', { href: '#/codex', 'aria-label': 'Sabha' }, lotusGlyph(28), h('span.wm-text', null, 'Sabha')),
       demo),
     h('div.tb-center', null, seg),
     h('div.tb-right', null,
@@ -154,5 +164,8 @@ export function createTopbar({ onMode, onCrew, onPalette }) {
   addEventListener('resize', () => setMode(getState().ui.mode));
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => setMode(getState().ui.mode));
   renderMute(); renderConn(getState().conn); renderClock();
-  return { el, tabbar, setMode };
+  return {
+    el, tabbar, setMode,
+    setArchiveCount(n) { arCount.textContent = String(n || 0); arCount.hidden = !n; },
+  };
 }

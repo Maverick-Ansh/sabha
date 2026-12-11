@@ -333,7 +333,15 @@ class CodexManager:
         self.jobs: dict[str, dict] = {}
         self.tasks: dict[str, asyncio.Task] = {}
         self.cancel_flags: set[str] = set()
+        self._remote: dict[str, dict] = {}  # cid -> cloud summary from HF dataset (codex/index.json)
+        self._remote_ts: float = 0.0
+        self._remote_err: str = ""
         self._load_existing()
+
+    def start(self) -> None:
+        """Warm cloud archive index in the background on boot so fresh boxes never start blank."""
+        if not self.hub.cfg.demo and self._sync_token():
+            asyncio.get_running_loop().create_task(asyncio.to_thread(self.refresh_cloud, False))
 
     def _job_dir(self, cid: str) -> Path:
         return self.home / cid
@@ -398,21 +406,187 @@ class CodexManager:
                 "relations": len(art.get("relations") or []),
             },
             "has_html": self._html_path(art["id"]).is_file(),
+            "on_box": True,
+            "in_cloud": art["id"] in self._remote,
         }
 
+    # ---------------------------------------------------------------- HF Cloud Archive (sabha-drive/codex/)
+
+    def _sync(self):
+        return getattr(getattr(self.hub, "drive", None), "sync", None)
+
+    def _sync_token(self) -> str:
+        s = self._sync()
+        return s.token() if s else ""
+
+    def _cloud_status(self) -> dict:
+        s = self._sync()
+        st = s.status() if s else {"linked": False, "repo": "", "has_token": False}
+        return {
+            "linked": bool(st.get("linked")),
+            "repo": st.get("repo") or "",
+            "has_token": bool(st.get("has_token")),
+            "count": len(self._remote),
+            "error": self._remote_err or st.get("error") or "",
+        }
+
+    def _cloud_mirror(self, art: dict) -> None:
+        """Push artifact JSON, HTML, meta, and updated codex/index.json to private HF dataset in one commit."""
+        if self.hub.cfg.demo:
+            return
+        sync = self._sync()
+        if not sync or not sync.token():
+            return
+        cid = art["id"]
+        meta = {**self._summary(art), "in_cloud": True, "on_box": False}
+        self._remote[cid] = meta
+        index_rows = sorted(self._remote.values(), key=lambda x: -(x.get("created") or 0))
+        items: dict[str, object] = {
+            f"codex/{cid}/meta.json": json.dumps(meta, indent=1, ensure_ascii=False).encode("utf-8"),
+            f"codex/{cid}/artifact.json": self._artifact_path(cid),
+            "codex/index.json": json.dumps(index_rows, indent=1, ensure_ascii=False).encode("utf-8"),
+        }
+        hp = self._html_path(cid)
+        if hp.is_file():
+            items[f"codex/{cid}/artifact.html"] = hp
+        sync.mirror_later(items, f"sabha codex: {art.get('title') or cid}")
+
+    def refresh_cloud(self, force: bool = False) -> dict:
+        """Fetch codex/index.json from the owner's private HF dataset (cached 90s)."""
+        if self.hub.cfg.demo:
+            return self._cloud_status()
+        sync = self._sync()
+        if not sync or not sync.token():
+            return self._cloud_status()
+        if not force and time.time() - self._remote_ts < 90 and self._remote:
+            return self._cloud_status()
+        try:
+            from .drive import _hf_symbols
+
+            _, _, hf_hub_download = _hf_symbols()
+            if not sync.state.get("linked"):
+                sync.link()
+            repo = sync.state.get("repo")
+            if not repo:
+                return self._cloud_status()
+            tok = sync.token()
+            cache_dir = self.home / "_cloud_cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            rows = []
+            try:
+                p = hf_hub_download(repo, "codex/index.json", repo_type="dataset", token=tok,
+                                    local_dir=str(cache_dir), force_download=force)
+                data = json.loads(Path(p).read_text("utf-8"))
+                if isinstance(data, list):
+                    rows = data
+            except Exception:
+                # Fallback: scan codex/*/meta.json if index.json has not been written yet
+                api = sync.api()
+                files = [f for f in api.list_repo_files(repo, repo_type="dataset") if re.fullmatch(r"codex/[^/]+/meta\.json", f)]
+                for f in files[:40]:
+                    try:
+                        mp = hf_hub_download(repo, f, repo_type="dataset", token=tok, local_dir=str(cache_dir), force_download=force)
+                        rows.append(json.loads(Path(mp).read_text("utf-8")))
+                    except Exception:
+                        continue
+            next_map: dict[str, dict] = {}
+            for r in rows:
+                if isinstance(r, dict) and r.get("id"):
+                    next_map[r["id"]] = {**r, "in_cloud": True}
+            self._remote = next_map
+            self._remote_ts = time.time()
+            self._remote_err = ""
+        except Exception as e:
+            self._remote_err = str(e)[:220]
+            log.warning("codex cloud refresh: %s", e)
+        return self._cloud_status()
+
+    def pull_from_cloud(self, cid: str) -> dict:
+        """One-tap load: download a cloud Codex artifact straight onto this box and open it."""
+        if cid in self.jobs:
+            return self.get(cid)
+        sync = self._sync()
+        if not sync or not sync.token():
+            raise ApiError(404, "no such codex job (cloud archive not linked)")
+        from .drive import _hf_symbols
+
+        _, _, hf_hub_download = _hf_symbols()
+        if not sync.state.get("linked"):
+            sync.link()
+        repo = sync.state.get("repo")
+        tok = sync.token()
+        dest_dir = self._job_dir(cid)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        cache_dir = self.home / "_cloud_cache"
+        try:
+            ap = hf_hub_download(repo, f"codex/{cid}/artifact.json", repo_type="dataset", token=tok, local_dir=str(cache_dir))
+            shutil.copy2(ap, self._artifact_path(cid))
+        except Exception as e:
+            raise ApiError(404, f"could not pull {cid} from cloud: {str(e)[:160]}") from None
+        try:
+            hp = hf_hub_download(repo, f"codex/{cid}/artifact.html", repo_type="dataset", token=tok, local_dir=str(cache_dir))
+            shutil.copy2(hp, self._html_path(cid))
+        except Exception:
+            pass
+        art = json.loads(self._artifact_path(cid).read_text("utf-8"))
+        self.jobs[cid] = art
+        self.hub.bus.emit("codex.updated", {"job": self._summary(art)}, ephemeral=True)
+        return {**art, "has_html": self._html_path(cid).is_file(), "on_box": True, "in_cloud": True}
+
     def list(self) -> dict:
-        items = [self._summary(a) for a in sorted(self.jobs.values(), key=lambda x: -(x.get("created") or 0))]
+        merged: dict[str, dict] = {}
+        for cid, r in self._remote.items():
+            merged[cid] = {**r, "in_cloud": True, "on_box": False}
+        for cid, a in self.jobs.items():
+            merged[cid] = {**merged.get(cid, {}), **self._summary(a), "on_box": True, "in_cloud": cid in self._remote}
+        items = sorted(merged.values(), key=lambda x: -(x.get("created") or 0))
         models = {
             "deep": (_pick_model(self.hub, "deep") or {}).get("name") or "",
             "reader": (_pick_model(self.hub, "reader") or {}).get("name") or "",
         }
-        return {"jobs": items, "models": models}
+        return {"jobs": items, "models": models, "cloud": self._cloud_status()}
 
     def get(self, cid: str) -> dict:
         art = self.jobs.get(cid)
         if art is None:
             raise ApiError(404, "no such codex job")
-        return {**art, "has_html": self._html_path(cid).is_file()}
+        return {**art, "has_html": self._html_path(cid).is_file(), "on_box": True, "in_cloud": cid in self._remote}
+
+    def get_or_pull(self, cid: str) -> dict:
+        if cid in self.jobs:
+            return self.get(cid)
+        if cid in self._remote or self._sync_token():
+            return self.pull_from_cloud(cid)
+        raise ApiError(404, "no such codex job")
+
+    def archive_overview(self) -> dict:
+        """Unified cross-session work archive for the collapsible sidebar."""
+        codex_list = self.list()
+        desk_jobs = []
+        try:
+            desk_jobs = (self.hub.desk.list() or {}).get("jobs") or []
+        except Exception:
+            pass
+        research_lib = []
+        try:
+            research_lib = (self.hub.library.list() or {}).get("reports") or []
+        except Exception:
+            pass
+        drive_files = []
+        try:
+            drive_files = [
+                f for f in ((self.hub.drive.list() or {}).get("files") or [])
+                if os.path.splitext(f.get("name") or "")[1].lower() in (".pdf", ".ipynb", ".py", ".js", ".ts", ".md")
+            ]
+        except Exception:
+            pass
+        return {
+            "codex": codex_list["jobs"],
+            "desk": desk_jobs,
+            "research": research_lib,
+            "drive": drive_files[:30],
+            "cloud": codex_list["cloud"],
+        }
 
     def save_upload(self, filename: str, data: bytes) -> dict:
         if not data:
@@ -649,11 +823,13 @@ class CodexManager:
                 f"{len(art['relations'])} cross-bracket relations."
             )
             self._save(art)
+            self._cloud_mirror(art)
         except asyncio.CancelledError:
             if art.get("status") == "running":
                 art["status"] = "paused"
                 art["note"] = "Paused."
                 self._save(art)
+                self._cloud_mirror(art)
             raise
         except Exception as e:
             log.exception("codex job %s failed", cid)
@@ -846,6 +1022,7 @@ class CodexManager:
                 return
             art["pass2_done"] = True
             self._save(art)
+            self._cloud_mirror(art)
             self._emit_run(art, "cx:rachana", "run.text", {"text": f"[Pass 2/3] Built {len(art['multiblocks'])} Multi-Blocks & {len(art['relations'])} cross-bracket relations"})
 
         # ---------- PASS 3: Cross-Link Refinement & Contextual Enrichment ----------
@@ -1288,7 +1465,21 @@ def add_routes(router, hub_of, body_of) -> None:
         return web.json_response(out, status=201)
 
     async def codex_get(request):
-        return web.json_response(cx(request).get(request.match_info["id"]))
+        return web.json_response(await asyncio.to_thread(cx(request).get_or_pull, request.match_info["id"]))
+
+    async def codex_pull(request):
+        return web.json_response(await asyncio.to_thread(cx(request).pull_from_cloud, request.match_info["id"]))
+
+    async def codex_sync(request):
+        st = await asyncio.to_thread(cx(request).refresh_cloud, True)
+        return web.json_response({"cloud": st, **cx(request).list()})
+
+    async def archive_get(request):
+        return web.json_response(await asyncio.to_thread(cx(request).archive_overview))
+
+    async def archive_sync(request):
+        await asyncio.to_thread(cx(request).refresh_cloud, True)
+        return web.json_response(await asyncio.to_thread(cx(request).archive_overview))
 
     async def codex_stop(request):
         return web.json_response(cx(request).stop(request.match_info["id"]))
@@ -1327,10 +1518,14 @@ def add_routes(router, hub_of, body_of) -> None:
 
     router.add_get("/api/codex", codex_list)
     router.add_post("/api/codex/upload", codex_upload)
+    router.add_post("/api/codex/sync", codex_sync)
     router.add_post("/api/codex", codex_create)
     router.add_get("/api/codex/{id}", codex_get)
+    router.add_post("/api/codex/{id}/pull", codex_pull)
     router.add_post("/api/codex/{id}/stop", codex_stop)
     router.add_post("/api/codex/{id}/resume", codex_resume)
     router.add_delete("/api/codex/{id}", codex_delete)
     router.add_get("/api/codex/{id}/artifact.html", codex_html)
     router.add_get("/api/codex/{id}/artifact.json", codex_json)
+    router.add_get("/api/archive", archive_get)
+    router.add_post("/api/archive/sync", archive_sync)

@@ -1,0 +1,201 @@
+/* Collapsible global Past-Work Archive sidebar: never start Sabha from a blank slate. */
+
+.ar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color .15s, color .15s, background .15s;
+}
+.ar-btn:hover, .ar-btn[aria-expanded="true"] {
+  border-color: var(--focus-edge);
+  color: var(--ink);
+  background: var(--field-hover);
+}
+.ar-btn .ar-cnt {
+  font: 600 10.5px var(--f-mono);
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--wash);
+  color: var(--ink-2);
+}
+@media (max-width: 520px) {
+  .ar-btn .ar-lbl { display: none; }
+}
+
+.ar-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background: rgba(0, 0, 0, .52);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s ease;
+}
+.ar-scrim.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ar-drawer {
+  position: fixed;
+  top: var(--topbar-h, 54px);
+  bottom: 0;
+  left: 0;
+  width: min(320px, 88vw);
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  background: var(--card-solid, var(--card));
+  border-right: 1px solid var(--line);
+  transform: translateX(-102%);
+  transition: transform .22s cubic-bezier(.22, 1, .36, 1);
+  box-shadow: var(--shadow-lg);
+}
+.ar-drawer.open {
+  transform: translateX(0);
+}
+
+.ar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.ar-title {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -.015em;
+  color: var(--ink);
+}
+.ar-head-acts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ar-cloud {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--line-2);
+  font: 11px var(--f-mono);
+  color: var(--ink-3);
+}
+.ar-cloud-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ink-3);
+}
+.ar-cloud-dot.on {
+  background: var(--mint);
+  box-shadow: 0 0 8px var(--mint-glow);
+}
+
+.ar-search-wrap {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line-2);
+}
+.ar-search {
+  width: 100%;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--field-edge);
+  background: var(--field);
+  color: var(--ink);
+  font-size: 12px;
+  outline: none;
+}
+.ar-search:focus { border-color: var(--sky); }
+
+.ar-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 10px 10px 28px;
+}
+
+.ar-sec {
+  margin-bottom: 14px;
+}
+.ar-sec-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 6px;
+  font: 600 10.5px/1.2 var(--f-mono);
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: var(--ink-3);
+}
+
+.ar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 10px;
+  margin-bottom: 4px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.ar-item:hover {
+  background: var(--wash);
+  border-color: var(--line);
+}
+.ar-item-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.ar-item-name {
+  font-size: 12.5px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.ar-badge {
+  font: 500 9.5px/1.2 var(--f-mono);
+  padding: 2px 6px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  color: var(--ink-3);
+  flex: none;
+}
+.ar-badge.cloud { border-color: rgba(var(--sky-rgb), .45); color: var(--sky); }
+.ar-badge.live { border-color: rgba(var(--mint-rgb), .5); color: var(--mint); }
+.ar-item-meta {
+  font: 11px var(--f-mono);
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ar-empty {
+  padding: 14px 8px;
+  font-size: 12px;
+  color: var(--ink-3);
+  text-align: center;
+}

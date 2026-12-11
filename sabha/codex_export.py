@@ -100,6 +100,21 @@ code,pre,.mono{{font-family:ui-monospace,"SF Mono",Consolas,monospace}}
 .out-box.open .out-pre{{display:block}}
 .flash{{animation:fl 1.4s ease}}
 @keyframes fl{{0%{{box-shadow:0 0 0 2px var(--sky)}}100%{{box-shadow:none}}}}
+.se-stage{{position:relative;background:var(--code-bg);border:1px solid var(--line);border-radius:14px;overflow:auto;min-height:460px;max-height:78vh;padding:20px}}
+.se-board{{position:relative;display:inline-flex;gap:42px;align-items:flex-start;min-width:100%}}
+.se-svg{{position:absolute;inset:0;pointer-events:none;overflow:visible;z-index:2}}
+.se-edge{{fill:none;stroke:var(--ink3);stroke-width:1.4;opacity:.26;transition:opacity .15s,stroke .15s;pointer-events:stroke;cursor:pointer}}
+.se-board.hv .se-edge{{opacity:.05}}
+.se-edge.up{{stroke:var(--mint);stroke-width:2.4;opacity:.95!important;stroke-dasharray:6 4;animation:sefl 1.1s linear infinite}}
+.se-edge.dn{{stroke:var(--sky);stroke-width:2.4;opacity:.95!important;stroke-dasharray:6 4;animation:sefl 1.1s linear infinite}}
+.se-edge.ae{{stroke:var(--lilac);stroke-width:2.8;opacity:1!important}}
+@keyframes sefl{{to{{stroke-dashoffset:-20}}}}
+.se-col{{position:relative;z-index:3;width:248px;flex:none;background:var(--card);border:1px solid var(--line);border-top:3px solid var(--h);border-radius:12px;padding:11px;display:flex;flex-direction:column;gap:8px}}
+.se-node{{position:relative;z-index:4;width:100%;padding:8px 10px;border-radius:10px;border:1px solid var(--line);border-left:3px solid var(--h);background:var(--bg);color:var(--ink);text-align:left;cursor:pointer;transition:opacity .15s,border-color .15s}}
+.se-board.hv .se-node{{opacity:.26}}
+.se-board.hv .se-node.hot,.se-board.hv .se-node.ru,.se-board.hv .se-node.rd{{opacity:1}}
+.se-node.hot{{border-color:var(--h)}}.se-node.ru{{border-color:var(--mint)}}.se-node.rd{{border-color:var(--sky)}}
+.se-pop{{position:fixed;z-index:80;width:min(350px,90vw);padding:12px 14px;border-radius:12px;background:var(--card);border:1px solid var(--ink3);box-shadow:0 18px 50px rgba(0,0,0,.55);pointer-events:none;font-size:12.5px;line-height:1.45}}
 </style>
 </head>
 <body>
@@ -110,6 +125,8 @@ code,pre,.mono{{font-family:ui-monospace,"SF Mono",Consolas,monospace}}
   </div>
   <div class="bar">
     <input class="search" id="q" placeholder="Search code, blocks, LOC...">
+    <button class="btn on" id="b-code">Code</button>
+    <button class="btn" id="b-see">SeeEverything</button>
     <button class="btn" id="b-expand">Expand LOC</button>
     <button class="btn" id="b-collapse">Collapse all</button>
     <button class="btn" id="b-theme">Theme</button>
@@ -129,11 +146,18 @@ const openLoc = new Set();
 const openBlk = new Set();
 const openMb = new Set((ART.multiblocks||[]).map(m => m.id));
 let query = '';
+let mode = 'code';
+let popEl = null;
+const hidePop = () => {{ if (popEl) {{ popEl.remove(); popEl = null; }} }};
 
 const blockById = new Map((ART.blocks||[]).map(b => [b.id, b]));
 const mbById = new Map((ART.multiblocks||[]).map(m => [m.id, m]));
 
 function jumpBlock(bid) {{
+  hidePop();
+  mode = 'code';
+  document.getElementById('b-code').classList.add('on');
+  document.getElementById('b-see').classList.remove('on');
   openBlk.add(bid);
   renderMain();
   const el = document.getElementById('blk-' + bid);
@@ -184,7 +208,66 @@ function renderSide() {{
   side.querySelectorAll('[data-jump]').forEach(el => el.onclick = () => jumpBlock(el.dataset.jump));
 }}
 
+function renderSee() {{
+  hidePop();
+  const main = document.getElementById('main');
+  const mbs = (ART.multiblocks || []).length ? ART.multiblocks : [{{id:'ALL',title:'All Brackets',hue:'sky',core_purpose:'',block_ids:(ART.blocks||[]).map(b=>b.id)}}];
+  const rels = ART.relations || [];
+  let html = '<div class="se-stage" id="se-stage"><div class="se-board" id="se-board"><svg class="se-svg" id="se-svg"></svg>';
+  for (const mb of mbs) {{
+    html += `<div class="se-col" style="--h:${{hueOf(mb.hue)}}"><div style="border-bottom:1px solid var(--line);padding-bottom:6px"><span class="pill" style="border-color:var(--h);color:var(--h)">${{esc(mb.id)}}</span> <strong style="font-size:12.5px">${{esc(mb.title)}}</strong></div>`;
+    for (const bid of (mb.block_ids||[])) {{
+      const b = blockById.get(bid); if (!b) continue;
+      const up = rels.filter(r=>r.to===b.id).length, dn = rels.filter(r=>r.from===b.id).length;
+      html += `<button class="se-node" data-bid="${{esc(b.id)}}" style="--h:${{hueOf(b.hue)}}"><div style="display:flex;justify-content:space-between;font-size:11px"><span class="pill" style="border-color:var(--h);color:var(--h)">${{esc(b.id)}}</span><span class="mono" style="color:var(--ink3)">${{esc(b.cell_label)}}</span></div><div style="font-weight:600;font-size:12px;margin:4px 0 3px">${{esc(b.title)}}</div><div class="mono" style="font-size:10.5px;color:var(--ink3)">L${{b.start_line}}–L${{b.end_line}} · ←${{up}} ${{'·'}} ${{dn}}→</div></button>`;
+    }}
+    html += '</div>';
+  }}
+  html += '</div></div>';
+  main.innerHTML = html;
+  const board = document.getElementById('se-board');
+  const svg = document.getElementById('se-svg');
+  const nodes = new Map();
+  board.querySelectorAll('[data-bid]').forEach(n => nodes.set(n.dataset.bid, n));
+  const edges = [];
+  const showP = (x, y, h) => {{
+    hidePop(); popEl = document.createElement('div'); popEl.className = 'se-pop'; popEl.innerHTML = h; document.body.appendChild(popEl);
+    const rc = popEl.getBoundingClientRect();
+    popEl.style.left = (x + 16 + rc.width > innerWidth - 10 ? Math.max(10, x - rc.width - 16) : x + 16) + 'px';
+    popEl.style.top = Math.min(innerHeight - rc.height - 10, Math.max(10, y + 12)) + 'px';
+  }};
+  const clr = () => {{ board.classList.remove('hv'); nodes.forEach(n=>n.classList.remove('hot','ru','rd')); edges.forEach(e=>e.el.classList.remove('up','dn','ae')); hidePop(); }};
+  const posOf = el => {{ let x=0,y=0,c=el; while(c&&c!==board){{x+=c.offsetLeft;y+=c.offsetTop;c=c.offsetParent;}} return {{x,y,w:el.offsetWidth,h:el.offsetHeight}}; }};
+  requestAnimationFrame(() => {{
+    svg.setAttribute('viewBox', `0 0 ${{board.scrollWidth}} ${{board.scrollHeight}}`);
+    svg.style.width = board.scrollWidth + 'px'; svg.style.height = board.scrollHeight + 'px';
+    rels.forEach((r, idx) => {{
+      const fe = nodes.get(r.from), te = nodes.get(r.to); if (!fe || !te) return;
+      const a = posOf(fe), b = posOf(te), same = Math.abs(a.x - b.x) < 20;
+      let d = '';
+      if (same) {{ const s = idx%2===0?1:-1, x1=s>0?a.x+a.w:a.x, y1=a.y+a.h/2, x2=s>0?b.x+b.w:b.x, y2=b.y+b.h/2, g=(26+Math.min(44,Math.abs(y2-y1)*0.16))*s; d=`M ${{x1}} ${{y1}} C ${{x1+g}} ${{y1}}, ${{x2+g}} ${{y2}}, ${{x2}} ${{y2}}`; }}
+      else {{ const rt = b.x > a.x, x1=rt?a.x+a.w:a.x, y1=a.y+a.h/2, x2=rt?b.x:b.x+b.w, y2=b.y+b.h/2, dx=Math.max(46,Math.abs(x2-x1)*0.42); d=`M ${{x1}} ${{y1}} C ${{rt?x1+dx:x1-dx}} ${{y1}}, ${{rt?x2-dx:x2+dx}} ${{y2}}, ${{x2}} ${{y2}}`; }}
+      const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      p.setAttribute('d', d); p.setAttribute('class', 'se-edge');
+      p.onmouseenter = ev => {{ clr(); board.classList.add('hv'); p.classList.add('ae'); fe.classList.add('ru'); te.classList.add('rd'); showP(ev.clientX, ev.clientY, `<div><strong>${{esc(r.from)}}</strong> — ${{esc(r.kind)}} → <strong>${{esc(r.to)}}</strong></div><div style="color:var(--ink2);margin-top:4px">${{esc(r.why)}}</div>`); }};
+      p.onmouseleave = clr; p.onclick = () => jumpBlock(r.to);
+      edges.push({{el:p, r}}); svg.appendChild(p);
+    }});
+  }});
+  nodes.forEach((n, bid) => {{
+    const b = blockById.get(bid);
+    n.onmouseenter = ev => {{
+      clr(); board.classList.add('hv'); n.classList.add('hot');
+      edges.forEach(it => {{ if (it.r.to===bid){{it.el.classList.add('up'); if(nodes.get(it.r.from)) nodes.get(it.r.from).classList.add('ru');}} else if(it.r.from===bid){{it.el.classList.add('dn'); if(nodes.get(it.r.to)) nodes.get(it.r.to).classList.add('rd');}} }});
+      showP(ev.clientX, ev.clientY, `<div style="font-weight:600;margin-bottom:4px">${{esc(b.id)}} · ${{esc(b.title)}}</div><div style="color:var(--ink2)">${{esc(b.core_purpose)}}</div>${{b.codebase_role?`<div style="margin-top:5px">${{esc(b.codebase_role)}}</div>`:''}}<div style="margin-top:6px;color:var(--sky);font-size:11px">Click to jump to ${{esc(b.cell_label)}} (L${{b.start_line}}–L${{b.end_line}}) →</div>`);
+    }};
+    n.onmouseleave = clr; n.onclick = () => jumpBlock(bid);
+  }});
+}}
+
 function renderMain() {{
+  if (mode === 'see') {{ renderSee(); return; }}
+  hidePop();
   const main = document.getElementById('main');
   const q = query.trim().toLowerCase();
   let html = '';
@@ -298,6 +381,8 @@ function renderMain() {{
 }}
 
 document.getElementById('q').oninput = e => {{ query = e.target.value; renderMain(); }};
+document.getElementById('b-code').onclick = () => {{ mode = 'code'; document.getElementById('b-code').classList.add('on'); document.getElementById('b-see').classList.remove('on'); renderMain(); }};
+document.getElementById('b-see').onclick = () => {{ mode = 'see'; document.getElementById('b-see').classList.add('on'); document.getElementById('b-code').classList.remove('on'); renderMain(); }};
 document.getElementById('b-expand').onclick = () => {{
   for (const k of Object.keys(ART.line_explanations || {{}})) openLoc.add(Number(k));
   renderMain();

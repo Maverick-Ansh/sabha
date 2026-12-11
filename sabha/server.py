@@ -161,6 +161,7 @@ class Hub:
             self.notifier.start()
             self.feed.start()
             self.desk.start()
+            self.codex.start()
             self.provision.start()
             self.specialists.recover()
             self.team.start()

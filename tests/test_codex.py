@@ -87,7 +87,12 @@ async def test_codex_end_to_end() -> None:
             r_html = await cli.get(f"/api/codex/{cid}/artifact.html")
             assert r_html.status == 200
             html = await r_html.text()
-            assert "Sabha Launcher" in html and "codex-data" in html
+            assert "Sabha Launcher" in html and "codex-data" in html and "SeeEverything" in html
+
+            r_arch = await cli.get("/api/archive")
+            assert r_arch.status == 200
+            arch = await r_arch.json()
+            assert any(j["id"] == cid for j in arch["codex"])
 
             r_json = await cli.get(f"/api/codex/{cid}/artifact.json")
             assert r_json.status == 200
