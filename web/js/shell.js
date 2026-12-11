@@ -65,7 +65,7 @@ export function createTopbar({ onMode, onCrew, onPalette, onArchive }) {
     title: 'Past work & cloud archive',
     'aria-expanded': 'false',
     onclick: () => onArchive && onArchive(),
-  }, icon('panel', 14), h('span.ar-lbl', null, 'Work'), arCount);
+  }, icon('panel', 14), h('span.ar-lbl', null, 'Archive'), arCount);
   addEventListener('sabha-archive-toggle', (e) => {
     arBtn.setAttribute('aria-expanded', String(!!(e.detail && e.detail.open)));
   });

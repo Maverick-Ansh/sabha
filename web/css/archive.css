@@ -27,8 +27,9 @@
   background: var(--wash);
   color: var(--ink-2);
 }
-@media (max-width: 520px) {
+@media (max-width: 1440px) {
   .ar-btn .ar-lbl { display: none; }
+  .ar-btn { padding: 0 8px; }
 }
 
 .ar-scrim {

@@ -50,7 +50,7 @@ export function createStream(opts = {}) {
     const row = h('div', { class: 'ev ' + cls, 'data-hue': hueOf(a) },
       h('div.ev-time', null, fmtClock(ev.ts), showWho() && a ? h('span.ev-who', null, a.name) : null),
       h('div.ev-main', null, body), st.raw ? null : peek);
-    row._seqs = [ev.seq]; row._evs = [ev]; row._kind = cls.split(' ')[0]; row._m = ev.mission_id;
+    row._seqs = [ev.seq]; row._evs = [ev]; row._kind = cls.split(' ')[0]; row._m = ev.mission_id; row._a = ev.agent_id;
     return row;
   }
   function togglePeek(row) {
@@ -97,7 +97,7 @@ export function createStream(opts = {}) {
     const d = ev.data || {};
     const prev = prepend ? into.lastChild : (into.lastChild || (into !== rowsEl ? rowsEl.lastChild : null));
     if (st.raw) return add(shell(ev, 'rawrow', h('div.ev-rawhead', null, h('span.chip.mono', null, ev.type), h('span.faint.mono', null, `seq ${ev.seq}`)), h('pre.ev-env.open', null, prettyJSON(ev))));
-    const mergeable = (kind) => prev && prev._kind === kind && prev._m === ev.mission_id && ev.ts - prev._evs[prev._evs.length - 1].ts < 2.5;
+    const mergeable = (kind) => prev && prev._kind === kind && prev._m === ev.mission_id && prev._a === ev.agent_id && ev.ts - prev._evs[prev._evs.length - 1].ts < 2.5;
     switch (ev.type) {
       case 'run.thinking': case 'run.text': {
         const kind = ev.type === 'run.thinking' ? 'think' : 'text';
