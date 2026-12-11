@@ -18,7 +18,7 @@ function shortGpu(name) {
   return m ? m[1].replace(/\s+/g, '') : s.slice(0, 8);
 }
 
-export function createTopbar({ onMode, onCrew, onPalette, onArchive }) {
+export function createTopbar({ onMode, onCrew, onPalette, onArchive, onArchiveHover, onArchiveLeave }) {
   // mode switch with sliding highlight
   const hl = h('span.seg-hl');
   const btns = MODES.map((m, i) => h('button', { 'aria-pressed': 'false', title: `${LABEL[m]} (${i + 1})`, onclick: () => onMode(m) }, LABEL[m]));
@@ -60,20 +60,22 @@ export function createTopbar({ onMode, onCrew, onPalette, onArchive }) {
   const meBtn = h('button.me-btn', { title: 'Your profile and keys', 'aria-label': 'Your profile and keys', onclick: () => openProfile(paintMe) }, meFace);
   get('/api/settings').then(paintMe).catch(() => {});
   const demo = h('span.chip.mono.demo-chip', { hidden: true }, 'demo');
-  const arCount = h('span.ar-cnt', { hidden: true }, '0');
-  const arBtn = h('button.ar-btn', {
-    title: 'Past work & cloud archive',
-    'aria-expanded': 'false',
-    onclick: () => onArchive && onArchive(),
-  }, icon('panel', 14), h('span.ar-lbl', null, 'Archive'), arCount);
+  const arCount = h('span.wm-cnt', { hidden: true }, '0');
+  const wordmark = h('a.wordmark.ar-trigger', {
+    href: '#/codex',
+    'aria-label': 'Sabha — hover or tap to open workspace sidebar',
+    title: 'Hover or tap to browse all Sabha work (Code, Research, Desk, Talk, Work, Council)',
+    onmouseenter: () => onArchiveHover && onArchiveHover(),
+    onmouseleave: () => onArchiveLeave && onArchiveLeave(),
+    onclick: (e) => { e.preventDefault(); onArchive && onArchive(); },
+  }, lotusGlyph(28), h('span.wm-text', null, 'Sabha'), arCount);
   addEventListener('sabha-archive-toggle', (e) => {
-    arBtn.setAttribute('aria-expanded', String(!!(e.detail && e.detail.open)));
+    wordmark.classList.toggle('open', !!(e.detail && e.detail.open));
   });
 
   const el = h('header.topbar', null,
     h('div.tb-left', null,
-      arBtn,
-      h('a.wordmark', { href: '#/codex', 'aria-label': 'Sabha' }, lotusGlyph(28), h('span.wm-text', null, 'Sabha')),
+      wordmark,
       demo),
     h('div.tb-center', null, seg),
     h('div.tb-right', null,

@@ -1,54 +1,83 @@
-// Global collapsible Past-Work Archive sidebar: one-tap load of past Code Codex artifacts
-// (including HF Cloud archive across Kaggle sessions), Research reports, Desk jobs, and Cloud Drive PDFs.
+// Sabha Lotus Hover Sidebar: hover over the Sabha icon (or tap on mobile) to slide out
+// ALL Sabha modes (Code, Research, Desk, Talk, Work, Council, Watch, Nirmana) and their sub-parts
+// (including persistent HF Cloud Codex artifacts, Research Library, Desk jobs, Talk threads, Missions, Councils).
 
 import { h, icon, clear } from './dom.js';
 import { get, post } from './api.js';
-import { subscribe } from './store.js';
+import { subscribe, getState } from './store.js';
 import { nav } from './nav.js';
 
 export function createArchive({ onCount } = {}) {
   let open = false;
+  let pinned = false;
   let syncing = false;
   let filter = '';
+  let closeTimer = 0;
   let data = { codex: [], research: [], desk: [], drive: [], cloud: {} };
+  const expanded = new Set(['codex', 'research', 'talk', 'work', 'desk', 'council']);
 
-  const scrim = h('div.ar-scrim', { onclick: () => setOpen(false) });
+  const scrim = h('div.ar-scrim', { onclick: () => setOpen(false, true) });
   const syncBtn = h('button.btn.ghost.sm', { title: 'Sync cloud archive', onclick: () => doSync() }, icon('refresh', 13), 'Sync');
-  const closeBtn = h('button.btn.ghost.sm.icon', { title: 'Collapse sidebar', onclick: () => setOpen(false) }, icon('x', 14));
+  const pinBtn = h('button.btn.ghost.sm.ar-pin', {
+    title: 'Pin sidebar open',
+    onclick: () => {
+      pinned = !pinned;
+      pinBtn.classList.toggle('on', pinned);
+      pinBtn.textContent = pinned ? 'Pinned' : 'Pin';
+      if (pinned) setOpen(true);
+    },
+  }, 'Pin');
+  const closeBtn = h('button.btn.ghost.sm.icon', { title: 'Close sidebar', onclick: () => { pinned = false; pinBtn.classList.remove('on'); pinBtn.textContent = 'Pin'; setOpen(false, true); } }, icon('x', 14));
+
   const cloudDot = h('span.ar-cloud-dot');
   const cloudText = h('span', null, 'Checking cloud archive…');
   const cloudBar = h('div.ar-cloud', null, cloudDot, cloudText);
 
   const searchIn = h('input.ar-search', {
-    placeholder: 'Filter past work…',
+    placeholder: 'Search Code, Research, Talk, Work…',
     oninput: (e) => { filter = e.target.value; paint(); },
   });
   const body = h('div.ar-body');
 
-  const drawer = h('aside.ar-drawer', { 'aria-label': 'Past work archive' },
-    h('div.ar-head', null,
-      h('span.ar-title', null, 'Past Work'),
-      h('div.ar-head-acts', null, syncBtn, closeBtn)),
-    cloudBar,
-    h('div.ar-search-wrap', null, searchIn),
-    body);
+  const drawer = h('aside.ar-drawer', {
+    'aria-label': 'Sabha workspace explorer',
+    onmouseenter: () => cancelClose(),
+    onmouseleave: () => scheduleClose(),
+  },
+  h('div.ar-head', null,
+    h('span.ar-title', null, 'Sabha Explorer'),
+    h('div.ar-head-acts', null, syncBtn, pinBtn, closeBtn)),
+  cloudBar,
+  h('div.ar-search-wrap', null, searchIn),
+  body);
 
-  function setOpen(next) {
+  function cancelClose() {
+    if (closeTimer) { clearTimeout(closeTimer); closeTimer = 0; }
+  }
+  function scheduleClose() {
+    if (pinned) return;
+    cancelClose();
+    closeTimer = setTimeout(() => { closeTimer = 0; setOpen(false); }, 260);
+  }
+  function setOpen(next, force = false) {
+    cancelClose();
+    if (!next && pinned && !force) return;
     open = !!next;
     drawer.classList.toggle('open', open);
     scrim.classList.toggle('open', open);
-    try { localStorage.setItem('sabha.archive.open', open ? '1' : '0'); } catch { /* ignore */ }
     if (open) refresh();
     window.dispatchEvent(new CustomEvent('sabha-archive-toggle', { detail: { open } }));
   }
-
-  function toggle() { setOpen(!open); }
+  function hoverOpen() {
+    cancelClose();
+    if (!open) setOpen(true);
+  }
+  function toggle() { setOpen(!open, true); }
 
   async function refresh() {
     try {
       data = await get('/api/archive');
     } catch {
-      // Fallback for a running hub started before /api/archive existed: aggregate existing endpoints live!
       const [cx, dk, lb, dr] = await Promise.all([
         get('/api/codex').catch(() => ({ jobs: [], cloud: {} })),
         get('/api/desk').catch(() => ({ jobs: [] })),
@@ -84,11 +113,17 @@ export function createArchive({ onCount } = {}) {
     }
   }
 
-  function totalCount() {
-    return (data.codex || []).length + (data.research || []).length + (data.desk || []).length;
+  function finishTap() {
+    if (!pinned) setOpen(false);
   }
 
   function paint() {
+    const st = getState();
+    const threads = Object.values(st.threads || {}).sort((a, b) => (b.updated_ts || b.created_ts || 0) - (a.updated_ts || a.created_ts || 0));
+    const missions = Object.values(st.missions || {}).sort((a, b) => (b.created_ts || 0) - (a.created_ts || 0));
+    const councils = Object.values(st.councils || {}).sort((a, b) => (b.created_ts || 0) - (a.created_ts || 0));
+    const models = Object.values(st.models || {});
+
     const cl = data.cloud || {};
     cloudDot.classList.toggle('on', !!(cl.linked || cl.repo));
     cloudText.textContent = cl.repo
@@ -97,110 +132,157 @@ export function createArchive({ onCount } = {}) {
         ? 'HF Cloud ready · tap Sync'
         : 'Local box (add HF_TOKEN for cloud memory)';
 
-    if (onCount) onCount(totalCount());
+    const total = (data.codex || []).length + (data.research || []).length + (data.desk || []).length + threads.length + missions.length + councils.length;
+    if (onCount) onCount(total);
 
     const q = filter.trim().toLowerCase();
     const hit = (s) => !q || String(s || '').toLowerCase().includes(q);
     clear(body);
 
-    // 1) Code Codex (on box + cloud)
+    function makeGroup(key, label, ic, hue, modeTarget, count, buildKids) {
+      const isOpen = !!q || expanded.has(key);
+      const kids = isOpen ? buildKids() : [];
+      if (q && !kids.length && !hit(label)) return null;
+      const goBtn = h('span.ar-group-go', {
+        title: `Open ${label}`,
+        onclick: (e) => { e.stopPropagation(); nav.go(modeTarget); finishTap(); },
+      }, 'open →');
+      const hd = h('button.ar-group-hd', {
+        onclick: () => {
+          if (expanded.has(key)) expanded.delete(key); else expanded.add(key);
+          paint();
+        },
+      },
+      h('span.ar-group-tri', null, isOpen ? '▾' : '▸'),
+      h('span.ar-group-ico', { style: { '--g-h': hue } }, icon(ic, 14)),
+      h('span.ar-group-name', null, label),
+      h('span.ar-group-cnt', null, String(count)),
+      goBtn);
+      return h('div.ar-group', null, hd, isOpen ? h('div.ar-group-kids', null, kids.length ? kids : h('div.ar-empty', null, `No ${label.toLowerCase()} items yet.`)) : null);
+    }
+
+    // 1) CODE (Codex artifacts + 1-tap Drive PDFs)
     const cxItems = (data.codex || []).filter((j) => hit(`${j.title} ${j.id} ${j.status}`));
-    const cxSec = h('div.ar-sec', null,
-      h('div.ar-sec-h', null, h('span', null, 'Code Codex'), h('span', null, String(cxItems.length))));
-    if (!cxItems.length) {
-      cxSec.appendChild(h('div.ar-empty', null, 'No Code Codex artifacts yet.'));
-    } else {
+    const drItems = (data.drive || []).filter((f) => hit(f.name));
+    const gCode = makeGroup('codex', 'Code', 'braces', 'var(--sky)', 'codex', cxItems.length, () => {
+      const els = [];
       for (const j of cxItems) {
         const c = j.counts || {};
         const isRun = j.status === 'running' || j.status === 'queued';
         const cloudOnly = j.in_cloud && !j.on_box;
-        const badge = isRun
-          ? h('span.ar-badge.live', null, 'live')
-          : cloudOnly
-            ? h('span.ar-badge.cloud', null, 'cloud · 1-tap')
-            : j.in_cloud
-              ? h('span.ar-badge.cloud', null, 'synced')
-              : h('span.ar-badge', null, 'on box');
+        const badge = isRun ? h('span.ar-badge.live', null, 'live')
+          : cloudOnly ? h('span.ar-badge.cloud', null, 'cloud · 1-tap')
+          : j.in_cloud ? h('span.ar-badge.cloud', null, 'synced')
+          : h('span.ar-badge', null, 'box');
         const dotCls = isRun ? 'running' : j.status === 'done' ? 'done' : j.status === 'failed' ? 'failed' : 'paused';
-        cxSec.appendChild(h('button.ar-item', {
-          onclick: () => {
-            nav.openCodex(j.id);
-            if (innerWidth < 920) setOpen(false);
-          },
+        els.push(h('button.ar-item', {
+          onclick: () => { nav.openCodex(j.id); finishTap(); },
         },
         h('div.ar-item-top', null,
           h('span', { class: 'cx-dot ' + dotCls }),
           h('span.ar-item-name', { title: j.title }, j.title || j.id),
           badge),
-        h('div.ar-item-meta', null,
-          `${c.lines_done || 0}/${c.lines_total || 0} LOC · ${c.blocks || 0} blk · ${c.multiblocks || 0} MB · ${c.relations || 0} rel`)));
+        h('div.ar-item-meta', null, `${c.lines_done || 0}/${c.lines_total || 0} LOC · ${c.blocks || 0} blk · ${c.multiblocks || 0} MB · ${c.relations || 0} rel`)));
       }
-    }
-    body.appendChild(cxSec);
-
-    // 2) Research Library
-    const rItems = (data.research || []).filter((r) => hit(`${r.title} ${r.question} ${r.lid}`));
-    if (rItems.length) {
-      const rSec = h('div.ar-sec', null,
-        h('div.ar-sec-h', null, h('span', null, 'Research Library'), h('span', null, String(rItems.length))));
-      for (const r of rItems.slice(0, 15)) {
-        rSec.appendChild(h('button.ar-item', {
-          onclick: () => { nav.go('research'); if (innerWidth < 920) setOpen(false); },
-        },
-        h('div.ar-item-top', null,
-          h('span.ar-item-name', { title: r.title }, r.title || r.lid),
-          h('span.ar-badge' + (r.in_github ? '.cloud' : ''), null, r.in_github ? 'github' : 'box')),
-        h('div.ar-item-meta', null, `${r.papers || 0} papers · ${r.waves || 0} waves`)));
-      }
-      body.appendChild(rSec);
-    }
-
-    // 3) Desk Jobs
-    const dItems = (data.desk || []).filter((d) => hit(`${d.goal} ${d.id} ${d.status}`));
-    if (dItems.length) {
-      const dSec = h('div.ar-sec', null,
-        h('div.ar-sec-h', null, h('span', null, 'Desk Jobs'), h('span', null, String(dItems.length))));
-      for (const d of dItems.slice(0, 15)) {
-        dSec.appendChild(h('button.ar-item', {
-          onclick: () => { nav.go('desk'); if (innerWidth < 920) setOpen(false); },
-        },
-        h('div.ar-item-top', null,
-          h('span.ar-item-name', { title: d.goal }, d.goal || d.id),
-          h('span.ar-badge' + (d.status === 'running' ? '.live' : ''), null, d.status || '')),
-        h('div.ar-item-meta', null, `${(d.counts && d.counts.findings) || 0} findings`)));
-      }
-      body.appendChild(dSec);
-    }
-
-    // 4) Cloud Drive PDFs / Notebooks (1-tap launch into Code Codex!)
-    const fItems = (data.drive || []).filter((f) => hit(f.name));
-    if (fItems.length) {
-      const fSec = h('div.ar-sec', null,
-        h('div.ar-sec-h', null, h('span', null, 'Drive PDFs & Code (1-tap dissect)'), h('span', null, String(fItems.length))));
-      for (const f of fItems.slice(0, 15)) {
-        fSec.appendChild(h('button.ar-item', {
+      for (const f of drItems.slice(0, 6)) {
+        els.push(h('button.ar-item', {
           onclick: async () => {
             try {
               const job = await post('/api/codex', { drive_file: f.name, title: f.name });
               nav.openCodex(job.id);
-              if (innerWidth < 920) setOpen(false);
+              finishTap();
             } catch (e) {
-              alert('Could not start Codex from Drive file: ' + (e.message || e));
+              alert('Could not dissect Drive file: ' + (e.message || e));
             }
           },
         },
         h('div.ar-item-top', null,
-          icon('file', 13),
+          icon('file', 12),
           h('span.ar-item-name', { title: f.name }, f.name),
           h('span.ar-badge.cloud', null, 'dissect')),
-        h('div.ar-item-meta', null, `${((f.size || 0) / (1024 * 1024)).toFixed(2)} MB`)));
+        h('div.ar-item-meta', null, `Drive · ${((f.size || 0) / (1024 * 1024)).toFixed(2)} MB`)));
       }
-      body.appendChild(fSec);
+      return els;
+    });
+
+    // 2) RESEARCH (Library reports local + GitHub)
+    const rItems = (data.research || []).filter((r) => hit(`${r.title} ${r.question} ${r.lid}`));
+    const gResearch = makeGroup('research', 'Research', 'flask', 'var(--lilac)', 'research', rItems.length, () =>
+      rItems.slice(0, 12).map((r) => h('button.ar-item', {
+        onclick: () => { nav.go('research'); finishTap(); },
+      },
+      h('div.ar-item-top', null,
+        h('span.ar-item-name', { title: r.title }, r.title || r.lid),
+        h('span.ar-badge' + (r.in_github ? '.cloud' : ''), null, r.in_github ? 'github' : 'box')),
+      h('div.ar-item-meta', null, `${r.papers || 0} papers · ${r.waves || 0} waves`))));
+
+    // 3) DESK (Data analysis jobs)
+    const dItems = (data.desk || []).filter((d) => hit(`${d.goal} ${d.id} ${d.status}`));
+    const gDesk = makeGroup('desk', 'Desk', 'desk', 'var(--mint)', 'desk', dItems.length, () =>
+      dItems.slice(0, 10).map((d) => h('button.ar-item', {
+        onclick: () => { nav.go('desk'); finishTap(); },
+      },
+      h('div.ar-item-top', null,
+        h('span.ar-item-name', { title: d.goal }, d.goal || d.id),
+        h('span.ar-badge' + (d.status === 'running' ? '.live' : ''), null, d.status || '')),
+      h('div.ar-item-meta', null, `${(d.counts && d.counts.findings) || 0} findings · ${(d.counts && d.counts.done) || 0} tasks`))));
+
+    // 4) TALK (Threads)
+    const tItems = threads.filter((t) => hit(`${t.title} ${t.id}`));
+    const gTalk = makeGroup('talk', 'Talk', 'chat', 'var(--sky)', 'talk', tItems.length, () =>
+      tItems.slice(0, 10).map((t) => {
+        const ag = st.agents[t.agent_id];
+        return h('button.ar-item', {
+          onclick: () => { nav.go('talk'); finishTap(); },
+        },
+        h('div.ar-item-top', null,
+          h('span.ar-item-name', { title: t.title }, t.title || 'Conversation'),
+          ag ? h('span.ar-badge', null, ag.name) : null),
+        h('div.ar-item-meta', null, `${t.message_count || 0} messages`));
+      }));
+
+    // 5) WORK (Crew Missions)
+    const mItems = missions.filter((m) => hit(`${m.title} ${m.prompt} ${m.status}`));
+    const gWork = makeGroup('work', 'Work', 'board', 'var(--sun)', 'work', mItems.length, () =>
+      mItems.slice(0, 10).map((m) => h('button.ar-item', {
+        onclick: () => { nav.openMission(m.id); finishTap(); },
+      },
+      h('div.ar-item-top', null,
+        h('span.ar-item-name', { title: m.title || m.prompt }, m.title || m.prompt || m.id),
+        h('span.ar-badge' + (m.status === 'running' ? '.live' : ''), null, m.status || '')),
+      h('div.ar-item-meta', null, `${(m.stats && m.stats.steps) || 0} steps · ${(m.stats && m.stats.tool_calls) || 0} tools`))));
+
+    // 6) COUNCIL (Paper discussions)
+    const coItems = councils.filter((c) => hit(`${c.title} ${c.arxiv_id} ${c.status}`));
+    const gCouncil = makeGroup('council', 'Council', 'crew', 'var(--rose)', 'council', coItems.length, () =>
+      coItems.slice(0, 10).map((c) => h('button.ar-item', {
+        onclick: () => { nav.go('council'); finishTap(); },
+      },
+      h('div.ar-item-top', null,
+        h('span.ar-item-name', { title: c.title }, c.title || c.arxiv_id || c.id),
+        h('span.ar-badge' + (c.status === 'running' ? '.live' : ''), null, c.status || '')),
+      h('div.ar-item-meta', null, c.arxiv_id || 'council session'))));
+
+    // 7) WATCH & NIRMANA (Quick jump + active model summary)
+    const gLive = makeGroup('live', 'Watch & Nirmana', 'orbit', 'var(--mint)', 'watch', models.length, () => [
+      h('button.ar-item', { onclick: () => { nav.go('watch'); finishTap(); } },
+        h('div.ar-item-top', null, icon('orbit', 12), h('span.ar-item-name', null, 'Live Orbit & Transcript'), h('span.ar-badge.live', null, 'watch')),
+        h('div.ar-item-meta', null, 'All running agents across Sabha')),
+      ...models.map((m) => h('button.ar-item', { onclick: () => { nav.go('nirmana'); finishTap(); } },
+        h('div.ar-item-top', null, icon('loom', 12), h('span.ar-item-name', null, m.name || m.served_name), h('span.ar-badge', null, 'model')),
+        h('div.ar-item-meta', null, `${m.context_window ? Math.round(m.context_window / 1024) + 'K ctx' : ''}`))),
+    ]);
+
+    for (const g of [gCode, gResearch, gDesk, gTalk, gWork, gCouncil, gLive]) {
+      if (g) body.appendChild(g);
     }
   }
 
   subscribe('reset', () => refresh());
-  subscribe('codex', () => { if (open) refresh(); else refresh(); });
+  subscribe('codex', () => refresh());
+  subscribe('missions', () => { if (open) paint(); });
+  subscribe('threads', () => { if (open) paint(); });
+  subscribe('councils', () => { if (open) paint(); });
 
-  return { drawer, scrim, toggle, setOpen, refresh, isOpen: () => open };
+  return { drawer, scrim, toggle, hoverOpen, scheduleClose, setOpen, refresh, isOpen: () => open };
 }

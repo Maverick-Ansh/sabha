@@ -46,7 +46,14 @@ initToken();
 const views = { codex: createCodex(), research: createResearch(), desk: createDesk(), watch: createWatch(), talk: createTalk(), work: createWork(), council: createCouncil(), nirmana: createNirmana() };
 let topbar = null;
 const archive = createArchive({ onCount: (n) => topbar && topbar.setArchiveCount(n) });
-topbar = createTopbar({ onMode: (m) => setMode(m), onCrew: () => openCrew(), onPalette: () => openPalette(), onArchive: () => archive.toggle() });
+topbar = createTopbar({
+  onMode: (m) => setMode(m),
+  onCrew: () => openCrew(),
+  onPalette: () => openPalette(),
+  onArchive: () => archive.toggle(),
+  onArchiveHover: () => archive.hoverOpen(),
+  onArchiveLeave: () => archive.scheduleClose(),
+});
 const viewsEl = h('main.views', null, Object.values(views).map((v) => v.el));
 const bootStrip = createBoot();
 root.append(topbar.el, bootStrip.el, viewsEl, topbar.tabbar, archive.scrim, archive.drawer);

@@ -1,42 +1,33 @@
-/* Collapsible global Past-Work Archive sidebar: never start Sabha from a blank slate. */
+/* Hover-triggered Sabha Lotus Left Sidebar: all modes (Code, Research, Desk, Talk, Work, Council, Watch, Nirmana)
+   and their sub-parts (cloud + box), with smooth hover-open, pin support, and 1-tap load. */
 
-.ar-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--ink-2);
-  font-size: 12px;
-  font-weight: 500;
+.wordmark.ar-trigger {
+  position: relative;
+  padding: 5px 10px 5px 6px;
+  border-radius: 12px;
+  transition: background .15s ease, box-shadow .15s ease;
   cursor: pointer;
-  transition: border-color .15s, color .15s, background .15s;
 }
-.ar-btn:hover, .ar-btn[aria-expanded="true"] {
-  border-color: var(--focus-edge);
-  color: var(--ink);
-  background: var(--field-hover);
+.wordmark.ar-trigger:hover,
+.wordmark.ar-trigger.open {
+  background: var(--wash);
+  box-shadow: 0 0 0 1px var(--line);
 }
-.ar-btn .ar-cnt {
-  font: 600 10.5px var(--f-mono);
-  padding: 1px 6px;
+.wordmark .wm-cnt {
+  font: 600 10px/1 var(--f-mono);
+  padding: 3px 6px;
   border-radius: 99px;
   background: var(--wash);
+  border: 1px solid var(--line);
   color: var(--ink-2);
-}
-@media (max-width: 1440px) {
-  .ar-btn .ar-lbl { display: none; }
-  .ar-btn { padding: 0 8px; }
+  margin-left: 2px;
 }
 
 .ar-scrim {
   position: fixed;
   inset: 0;
   z-index: 44;
-  background: rgba(0, 0, 0, .52);
+  background: rgba(0, 0, 0, .45);
   opacity: 0;
   pointer-events: none;
   transition: opacity .2s ease;
@@ -45,20 +36,24 @@
   opacity: 1;
   pointer-events: auto;
 }
+/* On desktop hover mode, don't block clicking the page with a dark scrim unless pinned/mobile */
+@media (hover: hover) and (pointer: fine) {
+  .ar-scrim { display: none; }
+}
 
 .ar-drawer {
   position: fixed;
   top: var(--topbar-h, 54px);
   bottom: 0;
   left: 0;
-  width: min(320px, 88vw);
+  width: min(332px, 88vw);
   z-index: 45;
   display: flex;
   flex-direction: column;
   background: var(--card-solid, var(--card));
   border-right: 1px solid var(--line);
   transform: translateX(-102%);
-  transition: transform .22s cubic-bezier(.22, 1, .36, 1);
+  transition: transform .2s cubic-bezier(.22, 1, .36, 1);
   box-shadow: var(--shadow-lg);
 }
 .ar-drawer.open {
@@ -70,11 +65,14 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 14px 10px;
+  padding: 11px 13px 9px;
   border-bottom: 1px solid var(--line);
 }
 .ar-title {
-  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
   font-weight: 600;
   letter-spacing: -.015em;
   color: var(--ink);
@@ -84,12 +82,17 @@
   align-items: center;
   gap: 4px;
 }
+.ar-pin.on {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
 
 .ar-cloud {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 7px 14px;
+  padding: 6px 13px;
   border-bottom: 1px solid var(--line-2);
   font: 11px var(--f-mono);
   color: var(--ink-3);
@@ -107,7 +110,7 @@
 }
 
 .ar-search-wrap {
-  padding: 9px 12px;
+  padding: 8px 11px;
   border-bottom: 1px solid var(--line-2);
 }
 .ar-search {
@@ -127,32 +130,82 @@
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 10px 10px 28px;
+  padding: 8px 9px 28px;
 }
 
-.ar-sec {
-  margin-bottom: 14px;
+/* Collapsible mode groups */
+.ar-group {
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  margin-bottom: 7px;
+  background: var(--paper);
+  overflow: hidden;
 }
-.ar-sec-h {
+.ar-group-hd {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 4px 6px 6px;
-  font: 600 10.5px/1.2 var(--f-mono);
-  text-transform: uppercase;
-  letter-spacing: .08em;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  transition: background .12s;
+}
+.ar-group-hd:hover { background: var(--wash); }
+.ar-group-tri {
+  font-size: 11px;
+  width: 12px;
+  text-align: center;
   color: var(--ink-3);
+  flex: none;
+}
+.ar-group-ico {
+  color: var(--g-h, var(--sky));
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.ar-group-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  flex: 1;
+}
+.ar-group-cnt {
+  font: 500 10.5px var(--f-mono);
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--wash);
+  color: var(--ink-2);
+}
+.ar-group-go {
+  border: none;
+  background: none;
+  color: var(--ink-3);
+  font: 10.5px var(--f-mono);
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.ar-group-go:hover { background: var(--wash); color: var(--ink); }
+
+.ar-group-kids {
+  padding: 2px 6px 7px 14px;
+  border-top: 1px solid var(--line-2);
 }
 
 .ar-item {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   width: 100%;
-  padding: 8px 10px;
-  margin-bottom: 4px;
+  padding: 7px 9px;
+  margin-top: 3px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 9px;
   background: transparent;
   color: var(--ink);
   text-align: left;
@@ -166,11 +219,11 @@
 .ar-item-top {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
 }
 .ar-item-name {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 550;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -188,15 +241,14 @@
 .ar-badge.cloud { border-color: rgba(var(--sky-rgb), .45); color: var(--sky); }
 .ar-badge.live { border-color: rgba(var(--mint-rgb), .5); color: var(--mint); }
 .ar-item-meta {
-  font: 11px var(--f-mono);
+  font: 10.5px var(--f-mono);
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .ar-empty {
-  padding: 14px 8px;
-  font-size: 12px;
+  padding: 7px 8px;
+  font-size: 11.5px;
   color: var(--ink-3);
-  text-align: center;
 }
