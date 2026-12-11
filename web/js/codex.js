@@ -165,8 +165,7 @@ export function createCodex() {
         await loadJob(selectedId);
       } else if (!jobs.length) {
         art = null;
-        if (subView === 'see' && !firstLoad && constellationInst) return;
-      renderWorkspace();
+        renderWorkspace();
       }
     } catch { /* offline or unauth */ }
   }
