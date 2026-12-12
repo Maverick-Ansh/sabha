@@ -1,9 +1,12 @@
 """Code Codex GitHub intake: list a repository's files, then fetch only the files the reader picks.
 
-Listing uses a blobless shallow clone (`git clone --depth 1 --filter=blob:none --no-checkout`). That brings the
-file tree of one commit and no file contents, so even a large repository lists in a few seconds, and no GitHub
-API quota is spent (a Kaggle box shares its address with many users, so the 60-calls-an-hour anonymous API
-quota is often gone). The picked files are then checked out, which downloads just their contents.
+Listing uses a shallow clone that leaves out every file over 400 KB (`git clone --depth 1
+--filter=blob:limit=400k --no-checkout`): one pack with the tree and the text a reader could pick, no history,
+no weights or media. Sizes come from the local objects (`cat-file --batch-all-objects`), so nothing is fetched
+twice, and no GitHub API quota is spent (a Kaggle box shares its address with many users, so the
+60-calls-an-hour anonymous API quota is often gone). Picked files are then checked out from what is already
+on disk. (A fully blobless clone looks cheaper but is a trap: asking it for sizes, `ls-tree -l`, downloads
+every file one request at a time.)
 
 Without git, or when the clone fails, the GitHub REST tree API plus raw.githubusercontent.com do the same job.
 A private repository works when the reader has saved a GitHub token in their profile; the token is only tried
@@ -281,7 +284,7 @@ class RepoCache:
         token = ""
         if dest.exists():
             shutil.rmtree(dest, ignore_errors=True)
-        args = ["clone", "--depth", "1", "--filter=blob:none", "--no-checkout", "--single-branch"]
+        args = ["clone", "--depth", "1", f"--filter=blob:limit={MAX_FILE_BYTES}", "--no-checkout", "--single-branch"]
         if ref and not is_sha:
             args += ["--branch", ref]
         rc, _, err = _git([*args, url, str(dest)], _git_env())
@@ -295,23 +298,29 @@ class RepoCache:
         env = _git_env(token)
         treeish = "HEAD"
         if is_sha:
-            rc, _, err = _git(["fetch", "--depth", "1", "--filter=blob:none", "origin", ref], env, cwd=str(dest))
+            rc, _, err = _git(["fetch", "--depth", "1", f"--filter=blob:limit={MAX_FILE_BYTES}", "origin", ref], env, cwd=str(dest))
             if rc != 0:
                 raise RepoError("That commit was not found in this repository.")
             treeish = "FETCH_HEAD"
-        rc, out, err = _git(["-c", "core.quotepath=off", "ls-tree", "-r", "-l", "--full-tree", treeish], env, cwd=str(dest))
+        rc, out, err = _git(["-c", "core.quotepath=off", "ls-tree", "-r", "--full-tree", treeish], env, cwd=str(dest))
         if rc != 0:
             raise RepoError(_plain_git_error(err))
+        # sizes of the objects on disk only: a blob left out by the filter is over the limit, and asking git for
+        # its size would download it
+        _, objs, _ = _git(["cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
+                          env, cwd=str(dest))
+        size_of = {}
+        for line in objs.splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[1] == "blob":
+                size_of[parts[0]] = int(parts[2])
         entries = []
         for line in out.splitlines():
             meta, _, path = line.partition("\t")
             parts = meta.split()
-            if len(parts) < 4 or parts[1] != "blob" or parts[0] == "120000":
+            if len(parts) < 3 or parts[1] != "blob" or parts[0] == "120000":
                 continue
-            try:
-                entries.append((path, int(parts[3])))
-            except ValueError:
-                continue
+            entries.append((path, size_of.get(parts[2], MAX_FILE_BYTES + 1)))
         sha = _git(["rev-parse", treeish], env, cwd=str(dest))[1].strip()
         branch = ref or _git(["rev-parse", "--abbrev-ref", "HEAD"], env, cwd=str(dest))[1].strip()
         return self._finish(spec, sid, entries, ref=branch, sha=sha, method="git", dir=str(dest),
