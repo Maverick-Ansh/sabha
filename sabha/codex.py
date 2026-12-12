@@ -51,7 +51,7 @@ LINE_CONCURRENCY = 3
 PASS1_FILES = 4          # files bracketed at once in a repository (each file keeps its own forward state)
 SLOTS_PER_MODEL = 6      # requests in flight per model, shared by every job (vLLM batches them)
 SEATS = ("auto", "deep", "reader")
-BIG_PASS2_BLOCKS = 140   # above this, Pass 2 groups files into systems first, then relates blocks per system
+BIG_PASS2_BLOCKS = 90    # above this, Pass 2 groups files into systems first, then relates blocks per system
 MAX_UPLOAD_BYTES = 64 * 2**20
 
 # ---------------------------------------------------------------- Prompts
@@ -167,7 +167,7 @@ Task (Pass 2 — Multi-Block Hierarchy & Cross-Bracket Relations):
 2. List the most insightful cross-block relationships in "relations" (aim for {target_rels} concrete edges connecting brackets across cells/stages).
    - Allowed "kind": feeds | patches | configures | defines | invokes | evaluates | validates | reuses | contrasts
 3. List inter-Multi-Block relationships inside each Multi-Block's "relations" array.
-4. For each block, optionally include a 1-sentence "block_roles" map (`{{"B01": "how B01 fits into the wider codebase"}}`).
+4. {roles_rule}
 
 Return ONLY valid JSON:
 {{
@@ -1446,7 +1446,7 @@ class CodexManager:
         max_mb = max(2, min(10, (len(blocks) + 2) // 3))
         target_rels = max(4, min(30, len(blocks)))
 
-        big = not demo and (len(blocks) > BIG_PASS2_BLOCKS or len(inventory) > 22000)
+        big = not demo and (len(blocks) > BIG_PASS2_BLOCKS or len(inventory) > 18000)
         if demo:
             parsed = self._demo_pass2(art, blocks)
         elif big:
@@ -1462,8 +1462,11 @@ class CodexManager:
                 all_block_ids=", ".join(all_ids),
                 max_mb=max_mb,
                 target_rels=target_rels,
+                roles_rule=('For each block, include a 1-sentence "block_roles" entry (how it fits the wider codebase).'
+                            if len(blocks) <= 40 else
+                            'Leave "block_roles" empty ({}): Pass 3 writes them. Keep the answer short enough to finish.'),
             )
-            parsed = await self._call(art, "architect", PASS2_SYSTEM, prompt, 4096, borrow=False)
+            parsed = await self._call(art, "architect", PASS2_SYSTEM, prompt, 6000, borrow=False)
         self._apply_pass2(art, parsed)
         if big and art["multiblocks"]:
             await self._pass2_relations(art)
