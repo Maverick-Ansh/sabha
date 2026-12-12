@@ -961,3 +961,26 @@ Secrets (box.py `PERSONAL_SECRETS` -> `<data>/personal/personal.json`): CALENDAR
 OWNER_PHONE, OWNER_TZ (default Asia/Kolkata). Email, Twilio and Telegram use the Notifications secrets (SMTP_*, TWILIO_*,
 TELEGRAM_*). Not yet: Google Calendar API (OAuth) for edits, a Telegram user-account call (a bot cannot call), the app panel.
 Test: `python3 tests/test_personal.py` (nothing leaves the box).
+
+## 32. Study: four guides read a paper with you (`sabha/study.py`, `web/js/study.js`)
+
+The Council tab is now a learning tool. A learner gives a paper (arXiv id, link or pasted text) and four guides read it:
+
+| guide | job | runs |
+|---|---|---|
+| **Atlas** | the big picture and a tour of what matters (6 to 8 stops, each on an exact sentence) | ahead, on `deep` |
+| **Vernier** | the numbers: reads the paper in parts, keeps only numbers that appear in the paper, picks the 5 to 8 that show why it matters | ahead, on `reader` |
+| **Lantern** | paragraph by paragraph: explains paragraph i when the learner steps to it, prepares the next two | on demand, on `reader` |
+| **Horizon** | 3 arXiv searches, then new ideas, workarounds for the limits, newer papers to read | ahead, on `deep` |
+
+REST: `GET /api/studies`, `POST /api/studies {source?, text?, question?, guides?}`, `GET /api/studies/{id}`,
+`GET /api/studies/{id}/paper` -> `{sections: [{title, first}], paras: [{i, sec, kind: p|h, text}]}`,
+`POST /api/studies/{id}/explain {i}` -> `{i, text}`, `POST /api/studies/{id}/ask {guide, question, i?, stop?}` -> `{answer}`,
+`POST /api/studies/{id}/guides/{atlas|vernier|horizon}/run`, `POST /api/studies/{id}/stop`, `DELETE /api/studies/{id}`.
+
+A study: `{id, title, source, question, status: fetching|ready|failed, error, paper: {title, authors, url, abstract,
+n_paras, n_words, n_sections}, guides: {<g>: {state: waiting|working|done|failed|stopped|off|ready, note, error, tour, extra}}}`.
+A tour stop: `{kind: text|value|idea|list|fixes|papers, title, say?, at?: {i, s, e}, ...}`; `at` = paragraph i, characters
+s..e, so the app highlights the exact sentence. No events: the app polls `GET /api/studies/{id}` every 2 s while a guide
+works. Model calls are recorded under exchanges scope `study`. Files: `<data>/studies/<id>/{study.json, paper.json, explains.json}`.
+The old council API is still served; the tab no longer shows it. Work is out of the tab bar for now.

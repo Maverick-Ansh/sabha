@@ -8,7 +8,8 @@ import { currentTheme, toggleTheme } from './theme.js';
 import { openProfile, initials } from './profile.js';
 import { get } from './api.js';
 
-export const MODES = ['codex', 'research', 'desk', 'watch', 'talk', 'work', 'council', 'nirmana'];
+// Work is out of the tab bar for now (its view and missions stay; Watch and the drawer still open missions).
+export const MODES = ['codex', 'research', 'desk', 'watch', 'talk', 'council', 'nirmana'];
 const LABEL = { codex: 'Code', research: 'Research', desk: 'Desk', watch: 'Watch', talk: 'Talk', work: 'Work', council: 'Council', nirmana: 'Nirmana' };
 const TAB_ICON = { codex: 'braces', research: 'flask', desk: 'desk', watch: 'orbit', talk: 'chat', work: 'board', council: 'crew', nirmana: 'loom' };
 

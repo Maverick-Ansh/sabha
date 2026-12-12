@@ -24,7 +24,7 @@ RECORD: contextvars.ContextVar = contextvars.ContextVar("sabha_exchange", defaul
 MAX_FULL = 60000
 _lock = threading.Lock()
 _next: dict[str, int] = {}
-SCOPES = ("council", "talk", "desk")
+SCOPES = ("council", "talk", "desk", "study")
 
 
 def path_for(data_dir: str, scope: str, ident: str) -> str:

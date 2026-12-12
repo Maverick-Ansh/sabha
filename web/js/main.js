@@ -8,7 +8,7 @@ import { createTopbar, MODES } from './shell.js';
 import { createWatch } from './watch.js';
 import { createTalk } from './talk.js';
 import { createWork } from './work.js';
-import { createCouncil } from './council.js';
+import { createStudy } from './study.js';
 import { createResearch, researchAvailable } from './research.js';
 import { createNirmana } from './nirmana.js';
 import { createDesk } from './desk.js';
@@ -43,7 +43,7 @@ let helloHead = 0, helloSeen = false, pongSeen = false, conn = null, gateEl = nu
 initToken();
 
 // ---------- views ----------
-const views = { codex: createCodex(), research: createResearch(), desk: createDesk(), watch: createWatch(), talk: createTalk(), work: createWork(), council: createCouncil(), nirmana: createNirmana() };
+const views = { codex: createCodex(), research: createResearch(), desk: createDesk(), watch: createWatch(), talk: createTalk(), work: createWork(), council: createStudy(), nirmana: createNirmana() };
 let topbar = null;
 const archive = createArchive({ onCount: (n) => topbar && topbar.setArchiveCount(n) });
 topbar = createTopbar({

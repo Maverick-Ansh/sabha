@@ -273,7 +273,7 @@ export function createArchive({ onCount } = {}) {
         h('div.ar-item-meta', null, `${m.context_window ? Math.round(m.context_window / 1024) + 'K ctx' : ''}`))),
     ]);
 
-    for (const g of [gCode, gResearch, gDesk, gTalk, gWork, gCouncil, gLive]) {
+    for (const g of [gCode, gResearch, gDesk, gTalk, gCouncil, gLive]) {
       if (g) body.appendChild(g);
     }
   }

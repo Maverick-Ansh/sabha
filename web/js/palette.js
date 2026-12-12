@@ -37,7 +37,6 @@ export function openPalette() {
     const out = [
       { label: 'Go to Watch', hint: '1', ic: 'orbit', kw: 'watch orbit stream mode', run: () => nav.go('watch') },
       { label: 'Go to Talk', hint: '2', ic: 'chat', kw: 'talk chat mode', run: () => nav.go('talk') },
-      { label: 'Go to Work', hint: '3', ic: 'board', kw: 'work board mode missions', run: () => nav.go('work') },
       { label: 'New mission…', hint: 'composer', ic: 'plus', kw: 'new mission dispatch compose', run: () => openComposerModal() },
       { label: 'Open crew', hint: 'agents', ic: 'crew', kw: 'crew agents persona', run: () => nav.openCrew('crew') },
       { label: 'Open models', hint: 'endpoints', ic: 'zap', kw: 'models endpoints vllm launch gpu', run: () => nav.openCrew('models') },
