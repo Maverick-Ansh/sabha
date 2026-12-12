@@ -49,7 +49,7 @@ os.environ["SABHA_KEEPALIVE"] = "0"  # return as soon as the link is printed (Ce
 # os.environ["SABHA_NEW_LINK"] = "1"          # optional: fresh tunnel link (models stay loaded)
 # os.environ["NTFY_TOPIC"] = "sabha-..."      # optional: phone push alerts via ntfy app
 
-BRANCH = os.environ.get("SABHA_BRANCH") or "claudi"
+BRANCH = os.environ.get("SABHA_BRANCH") or "claudi_agy"
 BASE = next((d for d in ("/kaggle/working", "/content") if os.path.isdir(d)), os.path.expanduser("~"))
 APP = os.path.join(BASE, "sabha")
 if os.path.isdir(os.path.join(APP, ".git")):

@@ -8,6 +8,7 @@ import { currentTheme, toggleTheme } from './theme.js';
 import { openProfile, initials } from './profile.js';
 import { get } from './api.js';
 
+// Work is out of the tab bar for now (missions stay reachable from Watch and the drawer).
 export const MODES = ['codex', 'research', 'desk', 'watch', 'talk', 'council', 'nirmana'];
 const LABEL = { codex: 'Code', research: 'Research', desk: 'Desk', watch: 'Watch', talk: 'Talk', council: 'Council', nirmana: 'Nirmana' };
 const TAB_ICON = { codex: 'braces', research: 'flask', desk: 'desk', watch: 'orbit', talk: 'chat', council: 'crew', nirmana: 'loom' };
@@ -18,7 +19,7 @@ function shortGpu(name) {
   return m ? m[1].replace(/\s+/g, '') : s.slice(0, 8);
 }
 
-export function createTopbar({ onMode, onCrew, onPalette, onArchive, onArchiveHover, onArchiveLeave }) {
+export function createTopbar({ onMode, onCrew, onPalette, onArchive, onArchiveHover, onArchiveLeave, onLogo }) {
   // mode switch with sliding highlight
   const hl = h('span.seg-hl');
   const btns = MODES.map((m, i) => h('button', { 'aria-pressed': 'false', title: `${LABEL[m]} (${i + 1})`, onclick: () => onMode(m) }, LABEL[m]));
@@ -60,14 +61,19 @@ export function createTopbar({ onMode, onCrew, onPalette, onArchive, onArchiveHo
   const meBtn = h('button.me-btn', { title: 'Your profile and keys', 'aria-label': 'Your profile and keys', onclick: () => openProfile(paintMe) }, meFace);
   get('/api/settings').then(paintMe).catch(() => {});
   const demo = h('span.chip.mono.demo-chip', { hidden: true }, 'demo');
-  const arCount = h('span.wm-cnt', { hidden: true }, '0');
+  // the count opens the sidebar of all past work; the name itself goes to Watch
+  const arCount = h('span.wm-cnt', {
+    hidden: true,
+    title: 'Browse all your work',
+    onclick: (e) => { e.preventDefault(); e.stopPropagation(); onArchive && onArchive(); },
+  }, '0');
   const wordmark = h('a.wordmark.ar-trigger', {
-    href: '#/codex',
-    'aria-label': 'Sabha — hover or tap to open workspace sidebar',
-    title: 'Hover or tap to browse all Sabha work (Code, Research, Desk, Talk, Council)',
+    href: '#/watch',
+    'aria-label': 'Sabha: go to Watch',
+    title: 'Sabha: go to Watch (hover to browse all your work)',
     onmouseenter: () => onArchiveHover && onArchiveHover(),
     onmouseleave: () => onArchiveLeave && onArchiveLeave(),
-    onclick: (e) => { e.preventDefault(); onArchive && onArchive(); },
+    onclick: (e) => { e.preventDefault(); onLogo ? onLogo() : onArchive && onArchive(); },
   }, lotusGlyph(28), h('span.wm-text', null, 'Sabha'), arCount);
   addEventListener('sabha-archive-toggle', (e) => {
     wordmark.classList.toggle('open', !!(e.detail && e.detail.open));

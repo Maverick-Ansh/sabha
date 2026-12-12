@@ -1,1002 +1,1193 @@
-// SeeEverything: Obsidian-style 60fps Infinite Canvas + 4-Tier Semantic Zoom Constellation.
-// Scales from 10 blocks to 1,000,000+ LOC:
-//   Altitude 1 (Galaxy, zoom < 0.55)       -> Multi-Block nebula planets + bundled inter-MB highways
-//   Altitude 2 (Constellation, 0.55..1.35) -> Obsidian force-clustered functional bracket stars + live drag physics
-//   Altitude 3 (Solar, 1.35..2.35)         -> Nested sub-block moons orbiting parent blocks + rich metadata
-//   Altitude 4 (Code Lens, zoom >= 2.35)   -> Live inline code lines rendered right inside focused block cards
-// Zero hover popups covering the graph: click locks into a clean side Inspector Dock; double-click opens code cell.
+// SeeEverything: the code as a map you can read.
+//
+// Systems (Rachana's multi-blocks) are regions laid out in the order work flows through them, left to right; the
+// blocks inside are cards in reading order. The Files view re-groups the same cards by the file they live in, and
+// the cards glide between the two views. Nothing moves on its own: the layout is computed once, so a block is
+// always where you left it.
+//
+// Zoom works like a map. Far out you read region names and thick arrows that bundle every link between two
+// regions; closer in the block cards and their own links appear; closer still each card shows where it lives and
+// what it does. Every change fades, nothing pops.
+//
+// Lines: the colour says what kind of link it is (data, call, setup, check, use), solid means the code itself
+// shows the link, dashed means it is the model's reading. Click a block to trace what it gets and what it feeds.
+// "Ask the map" sends a plain question to the model and lights up the blocks that answer it.
 
 import { h, icon, clear } from './dom.js';
 
-const HUE_HEX = {
-  sky: '#52A9FF',
-  mint: '#3DD68C',
-  lilac: '#A78BFA',
-  sun: '#FFB224',
-  rose: '#FF6BB5',
-  coral: '#FF6369',
+const HUE = { sky: '#52A9FF', mint: '#3DD68C', lilac: '#A78BFA', sun: '#FFB224', rose: '#FF6BB5', coral: '#FF6369' };
+const HUES = Object.keys(HUE);
+const KIND = {
+  feeds: { group: 'data', verb: 'feeds' },
+  invokes: { group: 'calls', verb: 'calls' },
+  configures: { group: 'setup', verb: 'configures' },
+  defines: { group: 'setup', verb: 'defines for' },
+  patches: { group: 'setup', verb: 'patches' },
+  evaluates: { group: 'checks', verb: 'evaluates' },
+  validates: { group: 'checks', verb: 'validates' },
+  reuses: { group: 'uses', verb: 'uses' },
+  contrasts: { group: 'uses', verb: 'contrasts with' },
 };
-const hexOf = (hue) => HUE_HEX[hue] || HUE_HEX.sky;
+const GROUPS = [
+  { id: 'data', label: 'Data flow', hue: 'sky' },
+  { id: 'calls', label: 'Calls', hue: 'lilac' },
+  { id: 'setup', label: 'Sets up', hue: 'sun' },
+  { id: 'checks', label: 'Checks', hue: 'mint' },
+  { id: 'uses', label: 'Uses', hue: 'rose' },
+];
+const GROUP_HUE = Object.fromEntries(GROUPS.map((g) => [g.id, HUE[g.hue]]));
+const kindColor = (k) => GROUP_HUE[(KIND[k] || KIND.feeds).group];
 
-function hexRgba(hex, a) {
+// world units (1 = one CSS pixel at 100%)
+const CW = 236, CH = 66, GX = 16, GY = 14, PAD = 20, HEAD = 70, LAYER_GAP = 150, STACK_GAP = 64;
+const ZMIN = 0.06, ZMAX = 3.2;
+
+const rgba = (hex, a) => {
   const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+};
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const hash = (s) => { let x = 0; for (let i = 0; i < s.length; i++) x = (x * 31 + s.charCodeAt(i)) | 0; return Math.abs(x); };
+const baseName = (p) => (p || '').split(' · ')[0].split('/').pop();
+const dirName = (p) => { const s = (p || '').split(' · ')[0]; const i = s.lastIndexOf('/'); return i > 0 ? s.slice(0, i) : ''; };
+
+// ---------------------------------------------------------------- layout
+
+// Regions in layers by the direction links mostly point (who feeds whom), isolated regions in a grid below.
+function layoutRegions(regs, weights) {
+  const ids = regs.map((r) => r.id);
+  const byId = new Map(regs.map((r) => [r.id, r]));
+  const out = new Map(ids.map((id) => [id, []]));
+  const seen = new Set();
+  for (const [key, w] of weights) {
+    const [a, b] = key.split('>');
+    if (seen.has(`${b}>${a}`) || a === b) continue;
+    seen.add(key);
+    const back = weights.get(`${b}>${a}`) || 0;
+    if (w > back || (w === back && byId.get(a).order < byId.get(b).order)) out.get(a).push(b);
+    else if (back) out.get(b).push(a);
+  }
+  // break cycles: depth-first in reading order, drop edges back onto the stack
+  const state = new Map();
+  const dag = new Map(ids.map((id) => [id, []]));
+  const visit = (u) => {
+    state.set(u, 1);
+    for (const v of out.get(u)) {
+      if (state.get(v) === 1) continue;
+      dag.get(u).push(v);
+      if (!state.get(v)) visit(v);
+    }
+    state.set(u, 2);
+  };
+  for (const id of ids) if (!state.get(id)) visit(id);
+  const indeg = new Map(ids.map((id) => [id, 0]));
+  for (const [, vs] of dag) for (const v of vs) indeg.set(v, indeg.get(v) + 1);
+  const linked = new Set();
+  for (const [u, vs] of dag) if (vs.length) { linked.add(u); vs.forEach((v) => linked.add(v)); }
+  const layer = new Map(ids.map((id) => [id, 0]));
+  const q = ids.filter((id) => indeg.get(id) === 0);
+  const deg = new Map(indeg);
+  while (q.length) {
+    const u = q.shift();
+    for (const v of dag.get(u)) {
+      layer.set(v, Math.max(layer.get(v), layer.get(u) + 1));
+      deg.set(v, deg.get(v) - 1);
+      if (deg.get(v) === 0) q.push(v);
+    }
+  }
+  const pos = new Map();
+  const main = ids.filter((id) => linked.has(id));
+  const lone = ids.filter((id) => !linked.has(id));
+  let bottom = 0;
+  if (main.length) {
+    const nL = Math.max(...main.map((id) => layer.get(id))) + 1;
+    const cols = Array.from({ length: nL }, () => []);
+    main.forEach((id) => cols[layer.get(id)].push(id));
+    const rank = new Map();
+    let x = 0;
+    cols.forEach((col, li) => {
+      if (li > 0) {
+        const preds = (id) => main.filter((u) => dag.get(u).includes(id) && rank.has(u)).map((u) => rank.get(u));
+        col.sort((a, b) => {
+          const pa = preds(a), pb = preds(b);
+          const ma = pa.length ? pa.reduce((s, v) => s + v, 0) / pa.length : byId.get(a).order;
+          const mb = pb.length ? pb.reduce((s, v) => s + v, 0) / pb.length : byId.get(b).order;
+          return ma - mb || byId.get(a).order - byId.get(b).order;
+        });
+      } else col.sort((a, b) => byId.get(a).order - byId.get(b).order);
+      const width = Math.max(...col.map((id) => byId.get(id).w));
+      const total = col.reduce((s, id) => s + byId.get(id).h, 0) + STACK_GAP * (col.length - 1);
+      let y = -total / 2;
+      col.forEach((id, i) => {
+        const r = byId.get(id);
+        pos.set(id, { x: x + (width - r.w) / 2, y });
+        rank.set(id, i);
+        y += r.h + STACK_GAP;
+        bottom = Math.max(bottom, y);
+      });
+      x += width + LAYER_GAP;
+    });
+  }
+  if (lone.length) {
+    const area = lone.reduce((s, id) => s + (byId.get(id).w + STACK_GAP) * (byId.get(id).h + STACK_GAP), 0);
+    const maxW = Math.max(1400, Math.sqrt(area) * 1.7);
+    let x = 0, y = main.length ? bottom + 140 : 0, rowH = 0;
+    for (const id of lone) {
+      const r = byId.get(id);
+      if (x > 0 && x + r.w > maxW) { x = 0; y += rowH + STACK_GAP; rowH = 0; }
+      pos.set(id, { x, y });
+      x += r.w + STACK_GAP;
+      rowH = Math.max(rowH, r.h);
+    }
+  }
+  return pos;
 }
 
-export function createConstellation({ art, search = '', onJumpBlock, onJumpCell }) {
-  const blocks = art.blocks || [];
-  const doc = art.doc || { cells: [] };
-  const cellsByIdx = new Map((doc.cells || []).map((c) => [c.index, c]));
-  const blockById = new Map(blocks.map((b) => [b.id, b]));
-  const allRels = art.relations || [];
-
-  // Build Multi-Block groups (fallback to cell groups while Pass 1 is still running)
-  let rawMbs = art.multiblocks || [];
-  if (!rawMbs.length && blocks.length) {
-    const byCell = new Map();
-    for (const b of blocks) {
-      if (!byCell.has(b.cell_index)) byCell.set(b.cell_index, []);
-      byCell.get(b.cell_index).push(b);
-    }
-    rawMbs = Array.from(byCell.entries()).map(([ci, list], i) => ({
-      id: `C${String(ci).padStart(2, '0')}`,
-      title: (cellsByIdx.get(ci) && cellsByIdx.get(ci).title) || list[0].cell_label || `Cell ${ci}`,
-      core_purpose: 'Pass 1 brackets (Multi-Blocks synthesize in Pass 2)',
-      key_outcomes: '',
-      hue: list[0].hue || Object.keys(HUE_HEX)[i % 6],
-      block_ids: list.map((x) => x.id),
-      start_line: list[0].start_line,
-      end_line: list[list.length - 1].end_line,
-    }));
-  }
-
-  // Relation kind counts
-  const kindCounts = new Map();
-  for (const r of allRels) kindCounts.set(r.kind, (kindCounts.get(r.kind) || 0) + 1);
-
-  let activeKind = 'all';
-  let hopDepth = 1; // 1 | 2
-  let query = (search || '').trim().toLowerCase();
-  let selectedId = null; // block id or 'MB:...'
-  let hoveredId = null;
-  let dragging = null;   // node being dragged
-  let panning = null;    // { sx, sy, cx, cy }
-  let movedDrag = false;
-  let cam = { x: 0, y: 0, z: 0.92 };
-  let targetCam = null;  // { x, y, z } smooth fly-to animation
-  let destroyed = false;
-  let rafId = 0;
-  let clock = 0;
-
-  // ---------- Build Graph Data & Force Layout ----------
-  const mbNodes = [];
-  const mbById = new Map();
-  const nodes = [];
-  const nodeById = new Map();
-  const subNodes = [];
-
-  // Place Multi-Blocks in a spacious golden-angle / ring layout scaled to cluster sizes
-  const nMb = Math.max(1, rawMbs.length);
-  const ringR = nMb === 1 ? 0 : Math.max(250, 175 * Math.sqrt(nMb) + 95);
-  rawMbs.forEach((mb, i) => {
-    const kids = (mb.block_ids || []).map((id) => blockById.get(id)).filter(Boolean);
-    const loc = kids.reduce((s, b) => s + Math.max(1, (b.end_line || 0) - (b.start_line || 0) + 1), 0);
-    const angle = (i / nMb) * Math.PI * 2 - Math.PI / 2;
-    const spread = nMb > 8 ? ringR * (0.65 + 0.45 * ((i % 2) ? 1 : 0.6)) : ringR;
-    const cx = Math.cos(angle) * spread;
-    const cy = Math.sin(angle) * spread * 0.78;
-    const clusterR = Math.max(108, 48 + Math.sqrt(Math.max(1, kids.length)) * 52);
-    const m = {
-      id: mb.id,
-      raw: mb,
-      x: cx,
-      y: cy,
-      r: clusterR,
-      loc,
-      hue: mb.hue || 'sky',
-      color: hexOf(mb.hue),
-      blockIds: kids.map((k) => k.id),
-    };
-    mbNodes.push(m);
-    mbById.set(mb.id, m);
-
-    // Seed child blocks in phyllotaxis spiral inside their Multi-Block cluster
-    const golden = 2.399963229728653;
-    kids.forEach((b, j) => {
-      const bLoc = Math.max(1, (b.end_line || 0) - (b.start_line || 0) + 1);
-      const frac = kids.length === 1 ? 0 : Math.sqrt((j + 0.6) / kids.length);
-      const rad = frac * (clusterR - 30);
-      const th = j * golden + i * 1.1;
-      const deg = allRels.filter((r) => r.from === b.id || r.to === b.id).length;
-      const nr = Math.min(26, Math.max(9.5, 8.5 + Math.log2(bLoc + 1) * 1.9 + Math.min(6, deg * 0.85)));
-      const n = {
-        id: b.id,
-        raw: b,
-        mbId: mb.id,
-        x: cx + Math.cos(th) * rad,
-        y: cy + Math.sin(th) * rad,
-        vx: 0,
-        vy: 0,
-        r: nr,
-        loc: bLoc,
-        deg,
-        hue: b.hue || mb.hue || 'sky',
-        color: hexOf(b.hue || mb.hue),
-      };
-      nodes.push(n);
-      nodeById.set(b.id, n);
-
-      // Sub-block moons
-      const subs = b.sub_blocks || [];
-      subs.forEach((sb, sj) => {
-        const st = (sj / Math.max(1, subs.length)) * Math.PI * 2 - Math.PI / 3;
-        subNodes.push({
-          id: sb.id || `${b.id}.${sj + 1}`,
-          parentId: b.id,
-          raw: sb,
-          angle: st,
-          orbit: nr + 24,
-          color: n.color,
-        });
-      });
-    });
+function buildLens(groups, rels, blockGroup) {
+  // groups: [{id, title, sub, color, blocks: [block], order}]
+  const regs = groups.map((g) => {
+    const n = g.blocks.length;
+    const cols = n <= 5 ? 1 : n <= 14 ? 2 : n <= 30 ? 3 : Math.ceil(Math.sqrt(n / 3.2));
+    const rows = Math.max(1, Math.ceil(n / cols));
+    return { ...g, cols, rows, w: PAD * 2 + cols * CW + (cols - 1) * GX, h: HEAD + PAD + rows * CH + (rows - 1) * GY };
   });
-
-  // Pre-compute bundled Multi-Block <-> Multi-Block highways for Galaxy altitude
-  function buildMbEdges(rels) {
-    const map = new Map();
-    for (const r of rels) {
-      const fn = nodeById.get(r.from);
-      const tn = nodeById.get(r.to);
-      if (!fn || !tn || fn.mbId === tn.mbId) continue;
-      const key = `${fn.mbId}->${tn.mbId}`;
-      if (!map.has(key)) map.set(key, { from: fn.mbId, to: tn.mbId, count: 0, kinds: new Set(), items: [] });
-      const e = map.get(key);
-      e.count++;
-      e.kinds.add(r.kind);
-      e.items.push(r);
-    }
-    return Array.from(map.values());
+  const weights = new Map();
+  for (const r of rels) {
+    const a = blockGroup.get(r.from), b = blockGroup.get(r.to);
+    if (!a || !b || a === b) continue;
+    weights.set(`${a}>${b}`, (weights.get(`${a}>${b}`) || 0) + 1);
   }
+  const pos = layoutRegions(regs, weights);
+  const place = new Map();
+  for (const r of regs) {
+    const p = pos.get(r.id) || { x: 0, y: 0 };
+    r.x = p.x; r.y = p.y;
+    r.blocks.forEach((b, i) => {
+      const col = Math.floor(i / r.rows), row = i % r.rows;
+      place.set(b.id, { x: r.x + PAD + col * (CW + GX), y: r.y + HEAD + row * (CH + GY) });
+    });
+  }
+  return { regs, place, weights };
+}
 
-  // Fast deterministic Obsidian physics step (settles cleanly in ~90 ticks, then live during drag)
-  let simEnergy = 1;
-  function stepPhysics(iters = 1) {
-    const N = nodes.length;
-    if (!N) return;
-    for (let it = 0; it < iters; it++) {
-      // 1) Gentle cluster gravity toward parent Multi-Block anchor
-      for (let i = 0; i < N; i++) {
-        const a = nodes[i];
-        if (a === dragging) continue;
-        const mb = mbById.get(a.mbId);
-        if (mb) {
-          a.vx += (mb.x - a.x) * 0.022;
-          a.vy += (mb.y - a.y) * 0.022;
-        }
+// ---------------------------------------------------------------- component
+
+export function createConstellation({ art, search = '', onJumpBlock, ask }) {
+  let A = art;
+  let blocks = [], blockById = new Map(), cellsByIdx = new Map(), rels = [], mbs = [], mbById = new Map();
+  let lenses = { systems: null, files: null };
+  let lens = 'systems';
+  let lensT = 0;            // 0 systems, 1 files (animated)
+  let lensAnim = null;
+  let disp = new Map();     // block id -> display {x, y}
+  let blockSys = new Map(), blockFile = new Map(), blockColor = new Map();
+  let userMoved = false;    // until the user moves the map, a resize refits it
+
+  let cam = { x: 0, y: 0, z: 0.6 };
+  let goal = null;          // camera target {x, y, z} eased toward
+  let fly = null;           // timed fly {from, to, t0, dur}
+  let vel = null;           // pan inertia
+  let hover = null;         // {kind:'block'|'region', id}
+  let selected = null;      // {kind, id}
+  let query = (search || '').trim().toLowerCase();
+  let askHits = null;       // Map id -> rank (1..)
+  let groupsOn = new Set(GROUPS.map((g) => g.id));
+  let codeOnly = false;
+  let destroyed = false;
+  let dirty = true;
+  let raf = 0;
+  let last = performance.now();
+  let alphaMap = new Map(); // id -> eased alpha
+  let pulse = 0;
+
+  // ------------------------------------------------------------ data
+
+  function ingest(next) {
+    A = next;
+    blocks = A.blocks || [];
+    blockById = new Map(blocks.map((b) => [b.id, b]));
+    cellsByIdx = new Map(((A.doc && A.doc.cells) || []).map((c) => [c.index, c]));
+    rels = (A.relations || []).filter((r) => blockById.has(r.from) && blockById.has(r.to));
+    mbs = A.multiblocks || [];
+    mbById = new Map(mbs.map((m) => [m.id, m]));
+    const isRepo = A.doc && A.doc.source_type === 'repo';
+    // Systems lens (fallback while Pass 2 runs: one region per file / cell)
+    let sysGroups;
+    blockSys = new Map();
+    if (mbs.length) {
+      sysGroups = mbs.map((m, i) => ({
+        id: 'S:' + m.id, raw: m, title: m.title, sub: m.core_purpose || '', color: HUE[m.hue] || HUE[HUES[i % 6]],
+        blocks: (m.block_ids || []).map((id) => blockById.get(id)).filter(Boolean), order: m.start_line || i, tag: m.id,
+      }));
+      for (const g of sysGroups) for (const b of g.blocks) blockSys.set(b.id, g.id);
+      const stray = blocks.filter((b) => !blockSys.has(b.id));
+      if (stray.length) {
+        sysGroups.push({ id: 'S:other', raw: null, title: 'Not yet in a system', sub: '', color: '#8A8A96', blocks: stray, order: 1e9, tag: '' });
+        for (const b of stray) blockSys.set(b.id, 'S:other');
       }
-      // 2) Node-node repulsion (exact for <= 300 nodes, intra-cluster + sampled for huge graphs)
-      const stride = N > 300 ? Math.ceil(N / 220) : 1;
-      for (let i = 0; i < N; i++) {
-        const a = nodes[i];
-        for (let j = i + 1; j < N; j += stride) {
-          const b = nodes[j];
-          const dx = b.x - a.x || 0.01;
-          const dy = b.y - a.y || 0.01;
-          const d2 = dx * dx + dy * dy;
-          const minSep = (a.r + b.r) * (a.mbId === b.mbId ? 3.2 : 4.4);
-          if (d2 < minSep * minSep) {
-            const d = Math.sqrt(d2) || 1;
-            const f = ((minSep - d) / d) * 0.28;
-            if (a !== dragging) { a.vx -= dx * f; a.vy -= dy * f; }
-            if (b !== dragging) { b.vx += dx * f; b.vy += dy * f; }
-          }
-        }
-      }
-      // 3) Relation spring pull (gentle pull so connected blocks gravitate cleanly)
-      for (const r of allRels) {
-        const a = nodeById.get(r.from);
-        const b = nodeById.get(r.to);
-        if (!a || !b) continue;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const d = Math.hypot(dx, dy) || 1;
-        const ideal = a.mbId === b.mbId ? 76 : 230;
-        const k = a.mbId === b.mbId ? 0.014 : 0.0024;
-        const pull = (d - ideal) * k;
-        const fx = (dx / d) * pull;
-        const fy = (dy / d) * pull;
-        if (a !== dragging) { a.vx += fx; a.vy += fy; }
-        if (b !== dragging) { b.vx -= fx; b.vy -= fy; }
-      }
-      // 4) Integrate + damp
-      let totalV = 0;
-      for (let i = 0; i < N; i++) {
-        const a = nodes[i];
-        if (a === dragging) { a.vx = 0; a.vy = 0; continue; }
-        a.vx *= 0.78;
-        a.vy *= 0.78;
-        a.x += Math.max(-18, Math.min(18, a.vx));
-        a.y += Math.max(-18, Math.min(18, a.vy));
-        totalV += Math.abs(a.vx) + Math.abs(a.vy);
-      }
-      // Re-fit each Multi-Block's aura center/radius softly around its children
-      for (const mb of mbNodes) {
-        const kids = mb.blockIds.map((id) => nodeById.get(id)).filter(Boolean);
-        if (!kids.length) continue;
-        let sx = 0, sy = 0;
-        for (const k of kids) { sx += k.x; sy += k.y; }
-        const mx = sx / kids.length, my = sy / kids.length;
-        mb.cx = mx; mb.cy = my;
-        let maxD = 54;
-        for (const k of kids) maxD = Math.max(maxD, Math.hypot(k.x - mx, k.y - my) + k.r + 28);
-        mb.auraR = maxD;
-      }
-      simEnergy = totalV / Math.max(1, N);
+    } else sysGroups = null;
+    // Files lens: one region per file (repo) or per cell (notebook / PDF)
+    const byFile = new Map();
+    blockFile = new Map();
+    for (const b of blocks) {
+      const key = 'F:' + (b.cell_label || '').split(' · ')[0];
+      if (!byFile.has(key)) byFile.set(key, []);
+      byFile.get(key).push(b);
+      blockFile.set(b.id, key);
     }
-  }
-  stepPhysics(85);
-
-  // ---------- DOM Shell ----------
-  const wrap = h('div.cx-ob-wrap');
-
-  // Top Controls Bar
-  const filterGroup = h('div.cx-se-filters');
-  const altitudePill = h('span.cx-ob-alt', null, 'CONSTELLATION · Brackets');
-  const hopBtn = h('button.cx-se-pill', {
-    title: 'Causal ripple depth when a node is selected',
-    onclick: () => { hopDepth = hopDepth === 1 ? 2 : 1; hopBtn.textContent = `${hopDepth}-hop ripple`; },
-  }, '1-hop ripple');
-
-  function setAltitude(z) {
-    targetCam = { x: cam.x, y: cam.y, z };
-  }
-  function fitCamera(instant = false) {
-    if (!nodes.length) return;
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const mb of mbNodes) {
-      const mx = mb.cx ?? mb.x, my = mb.cy ?? mb.y, r = mb.auraR || mb.r;
-      minX = Math.min(minX, mx - r); maxX = Math.max(maxX, mx + r);
-      minY = Math.min(minY, my - r); maxY = Math.max(maxY, my + r);
+    const fileGroups = Array.from(byFile.entries()).map(([key, bl], i) => {
+      const label = key.slice(2);
+      const sysCol = bl.map((b) => blockSys.get(b.id)).find(Boolean);
+      return {
+        id: key, raw: null, title: isRepo ? baseName(label) : label, sub: isRepo ? dirName(label) : (cellsByIdx.get(bl[0].cell_index) || {}).title || '',
+        color: HUE[HUES[hash(isRepo ? dirName(label) || label : label) % 6]], blocks: bl.sort((a, b) => a.start_line - b.start_line),
+        order: bl[0].start_line || i, tag: isRepo ? '' : label, sysCol,
+      };
+    });
+    if (!sysGroups) {
+      sysGroups = fileGroups.map((g) => ({ ...g, id: 'S:' + g.id }));
+      for (const g of sysGroups) for (const b of g.blocks) blockSys.set(b.id, g.id);
     }
-    const bw = Math.max(320, maxX - minX + 100);
-    const bh = Math.max(320, maxY - minY + 100);
-    const rect = canvasWrap.getBoundingClientRect();
-    const cw = Math.max(320, rect.width || 900);
-    const ch = Math.max(320, rect.height || 540);
-    const z = Math.max(0.24, Math.min(1.25, Math.min(cw / bw, ch / bh) * 0.92));
-    const tx = (minX + maxX) / 2;
-    const ty = (minY + maxY) / 2;
-    if (instant) cam = { x: tx, y: ty, z };
-    else targetCam = { x: tx, y: ty, z };
+    blockColor = new Map();
+    for (const g of sysGroups) for (const b of g.blocks) blockColor.set(b.id, g.color);
+    lenses.systems = buildLens(sysGroups, rels, blockSys);
+    lenses.files = buildLens(fileGroups, rels, blockFile);
+    const fresh = new Map();
+    for (const b of blocks) {
+      const p0 = lenses.systems.place.get(b.id), p1 = lenses.files.place.get(b.id);
+      const old = disp.get(b.id);
+      fresh.set(b.id, old ? { ...old, tx0: p0, tx1: p1 } : { x: p0.x, y: p0.y, tx0: p0, tx1: p1 });
+    }
+    disp = fresh;
+    renderLegend();
+    dirty = true;
   }
 
-  function flyToNode(id, zoomMin = 1.15) {
-    const n = nodeById.get(id);
-    if (n) {
-      targetCam = { x: n.x, y: n.y, z: Math.max(cam.z, zoomMin) };
-      selectEntity(id);
-      return;
-    }
-    const mb = mbById.get(id);
-    if (mb) {
-      targetCam = { x: mb.cx ?? mb.x, y: mb.cy ?? mb.y, z: 0.9 };
-      selectEntity('MB:' + id);
-    }
+  // ------------------------------------------------------------ DOM
+
+  const el = h('div.se-wrap');
+  const canvas = h('canvas.se-canvas', { tabindex: '0', 'aria-label': 'Map of the code: drag to move, scroll to zoom' });
+  const lensBtns = {
+    systems: h('button.se-seg-b', { onclick: () => setLens('systems') }, 'Systems'),
+    files: h('button.se-seg-b', { onclick: () => setLens('files') }, 'Files'),
+  };
+  const askIn = h('input.se-ask-in', {
+    placeholder: 'Ask the map, e.g. which part controls the GPU?',
+    onkeydown: (e) => { if (e.key === 'Enter') runAsk(); if (e.key === 'Escape') clearAsk(); },
+    oninput: () => { askClear.hidden = !askIn.value; },
+  });
+  const askClear = h('button.se-ask-x', { hidden: true, title: 'Clear', onclick: () => clearAsk() }, icon('x', 13));
+  const askGo = h('button.se-ask-go', { title: 'Ask', onclick: () => runAsk() }, icon('spark', 14));
+  const zoomLbl = h('span.se-zoom-l', null, '60%');
+  const bar = h('div.se-bar', null,
+    h('div.se-seg', null, lensBtns.systems, lensBtns.files),
+    h('div.se-ask', null, icon('search', 14), askIn, askClear, askGo),
+    h('div.se-zoom', null,
+      h('button.se-ic', { title: 'Zoom out (-)', onclick: () => zoomBy(1 / 1.5) }, '−'),
+      zoomLbl,
+      h('button.se-ic', { title: 'Zoom in (+)', onclick: () => zoomBy(1.5) }, '+'),
+      h('button.se-ic.wide', { title: 'Fit everything (0)', onclick: () => fitAll() }, 'Fit')));
+  const legend = h('div.se-legend');
+  const hud = h('div.se-hud', null, 'Scroll or pinch to zoom · drag to move · click a block to trace it');
+  const mini = h('canvas.se-mini', { width: 180, height: 120, title: 'Overview: click to move there' });
+  const insp = h('aside.se-insp', { hidden: true });
+  const stage = h('div.se-stage', null, canvas, legend, hud, mini, insp);
+  el.append(bar, stage);
+
+  function renderLegend() {
+    clear(legend);
+    const counts = new Map();
+    for (const r of rels) counts.set((KIND[r.kind] || KIND.feeds).group, (counts.get((KIND[r.kind] || KIND.feeds).group) || 0) + 1);
+    const code = rels.filter((r) => r.src === 'code' || r.src === 'both').length;
+    legend.append(
+      h('div.se-lg-h', null, 'Links'),
+      ...GROUPS.filter((g) => counts.get(g.id)).map((g) => h('button', {
+        class: 'se-lg-k' + (groupsOn.has(g.id) ? '' : ' off'),
+        title: 'Show or hide these links',
+        onclick: () => { if (groupsOn.has(g.id)) groupsOn.delete(g.id); else groupsOn.add(g.id); renderLegend(); dirty = true; },
+      }, h('i', { style: { background: HUE[g.hue] } }), g.label, h('b', null, String(counts.get(g.id))))),
+      h('div.se-lg-sep'),
+      h('button', { class: 'se-lg-k' + (codeOnly ? ' on' : ''), onclick: () => { codeOnly = !codeOnly; renderLegend(); dirty = true; } },
+        h('i.solid'), 'Seen in the code', h('b', null, String(code))),
+      h('div.se-lg-k.static', null, h('i.dash'), "The model's reading", h('b', null, String(rels.length - code))));
   }
 
-  function renderFilterPills() {
-    clear(filterGroup);
-    filterGroup.appendChild(h('button', {
-      class: 'cx-se-pill' + (activeKind === 'all' ? ' on' : ''),
-      onclick: () => { activeKind = 'all'; renderFilterPills(); },
-    }, `All (${allRels.length})`));
-    for (const [k, cnt] of kindCounts.entries()) {
-      filterGroup.appendChild(h('button', {
-        class: 'cx-se-pill' + (activeKind === k ? ' on' : ''),
-        onclick: () => { activeKind = k; renderFilterPills(); },
-      }, `${k} (${cnt})`));
-    }
-  }
-  renderFilterPills();
+  // ------------------------------------------------------------ canvas & camera
 
-  const topBar = h('div.cx-se-bar', null,
-    filterGroup,
-    h('div.cx-se-filters', null,
-      altitudePill,
-      hopBtn,
-      h('button.cx-se-pill', { title: 'Galaxy zoom (Multi-Blocks)', onclick: () => setAltitude(0.42) }, 'Galaxy'),
-      h('button.cx-se-pill', { title: 'Constellation zoom (Brackets)', onclick: () => setAltitude(0.95) }, 'Nodes'),
-      h('button.cx-se-pill', { title: 'Solar zoom (Sub-Blocks)', onclick: () => setAltitude(1.75) }, 'Sub-Blocks'),
-      h('button.cx-se-pill', { title: 'Code Lens zoom (Inline LOC)', onclick: () => setAltitude(2.65) }, 'Code Lens'),
-      h('button.cx-se-pill', { title: 'Fit entire universe', onclick: () => fitCamera(false) }, 'Fit')));
-
-  // Canvas Stage + HUD + Minimap + Side Inspector Dock
-  const canvas = h('canvas.cx-ob-canvas');
-  const hudLine = h('div.cx-ob-hud', null, 'Drag to pan · Scroll to semantic-zoom (Galaxy → Nodes → Sub-Blocks → Code Lens) · Drag any node · Click to inspect · Double-click to open code');
-  const miniCanvas = h('canvas.cx-ob-mini', { width: 154, height: 106, title: 'Galaxy Radar — click to fly' });
-  const canvasWrap = h('div.cx-ob-stage', null, canvas, hudLine, miniCanvas);
-  const dock = h('aside.cx-ob-dock', { hidden: true });
-  const body = h('div.cx-ob-body', null, canvasWrap, dock);
-
-  wrap.append(topBar, body);
-
-  // ---------- Selection & Inspector Dock (ZERO hover popups!) ----------
-  function filteredRels() {
-    return activeKind === 'all' ? allRels : allRels.filter((r) => r.kind === activeKind);
-  }
-
-  function computeRipple(focusId) {
-    const rels = filteredRels();
-    const upNodes = new Set();
-    const dnNodes = new Set();
-    const upEdges = new Set();
-    const dnEdges = new Set();
-    if (!focusId) return { upNodes, dnNodes, upEdges, dnEdges };
-
-    if (focusId.startsWith('MB:')) {
-      const mbId = focusId.slice(3);
-      const mb = mbById.get(mbId);
-      const own = new Set((mb && mb.blockIds) || []);
-      for (const r of rels) {
-        if (own.has(r.from) && !own.has(r.to)) { dnEdges.add(r); dnNodes.add(r.to); }
-        else if (own.has(r.to) && !own.has(r.from)) { upEdges.add(r); upNodes.add(r.from); }
-        else if (own.has(r.from) && own.has(r.to)) { dnEdges.add(r); }
-      }
-      return { upNodes, dnNodes, upEdges, dnEdges, own };
-    }
-
-    // BFS upstream & downstream up to hopDepth
-    let frontUp = new Set([focusId]);
-    let frontDn = new Set([focusId]);
-    for (let h = 0; h < hopDepth; h++) {
-      const nextUp = new Set();
-      const nextDn = new Set();
-      for (const r of rels) {
-        if (frontUp.has(r.to) && !upNodes.has(r.from) && r.from !== focusId) {
-          upNodes.add(r.from); upEdges.add(r); nextUp.add(r.from);
-        }
-        if (frontDn.has(r.from) && !dnNodes.has(r.to) && r.to !== focusId) {
-          dnNodes.add(r.to); dnEdges.add(r); nextDn.add(r.to);
-        }
-      }
-      frontUp = nextUp;
-      frontDn = nextDn;
-    }
-    return { upNodes, dnNodes, upEdges, dnEdges };
-  }
-
-  function selectEntity(id) {
-    selectedId = id;
-    renderDock();
-  }
-
-  function renderDock() {
-    clear(dock);
-    if (!selectedId) {
-      dock.hidden = true;
-      return;
-    }
-    dock.hidden = false;
-
-    const closeBtn = h('button.btn.ghost.sm.icon', { onclick: () => selectEntity(null), title: 'Close inspector' }, icon('x', 14));
-
-    if (selectedId.startsWith('MB:')) {
-      const mb = mbById.get(selectedId.slice(3));
-      if (!mb) { dock.hidden = true; return; }
-      const raw = mb.raw;
-      const kids = mb.blockIds.map((id) => blockById.get(id)).filter(Boolean);
-      dock.append(
-        h('div.cx-ob-dock-hd', null,
-          h('span.cx-pill', { style: { borderColor: mb.color, color: mb.color } }, mb.id),
-          h('span.cx-blk-span', null, `${kids.length} brackets · ${mb.loc} LOC`),
-          closeBtn),
-        h('h3.cx-ob-dock-t', null, raw.title),
-        h('p.cx-ob-dock-p', null, raw.core_purpose || ''),
-        raw.architecture_role ? h('p.cx-ob-dock-p.dim', null, raw.architecture_role) : null,
-        raw.key_outcomes ? h('div.cx-kv', null, h('div.cx-kv-k', null, 'Key Outcomes'), raw.key_outcomes) : null,
-        h('div.cx-ob-dock-acts', null,
-          h('button.btn.brand.sm', { onclick: () => { targetCam = { x: mb.cx ?? mb.x, y: mb.cy ?? mb.y, z: 1.2 }; } }, 'Zoom into cluster')),
-        h('div.cx-kv-k', { style: { marginTop: '12px' } }, `Child Brackets (${kids.length})`),
-        h('div.cx-ob-dock-list', null, kids.map((k) =>
-          h('button.cx-ob-chip', { onclick: () => flyToNode(k.id, 1.35) },
-            h('span.cx-bdot', { style: { background: hexOf(k.hue) } }),
-            h('strong.mono', null, k.id),
-            h('span.ellipsis', null, k.title)))));
-      return;
-    }
-
-    const n = nodeById.get(selectedId);
-    if (!n) { dock.hidden = true; return; }
-    const b = n.raw;
-    const mb = mbById.get(n.mbId);
-    const rels = filteredRels();
-    const ups = rels.filter((r) => r.to === b.id);
-    const dns = rels.filter((r) => r.from === b.id);
-    const cell = cellsByIdx.get(b.cell_index);
-    const codeLines = cell ? cell.lines.filter((l) => l.n >= b.start_line && l.n <= b.end_line) : [];
-
-    dock.append(
-      h('div.cx-ob-dock-hd', null,
-        h('span.cx-pill', { style: { borderColor: n.color, color: n.color } }, b.id),
-        mb ? h('button.cx-pill', { style: { cursor: 'pointer' }, onclick: () => flyToNode(mb.id) }, `${mb.id}`) : null,
-        h('span.cx-blk-span', null, `${b.cell_label} · L${b.start_line}–L${b.end_line}`),
-        closeBtn),
-      h('h3.cx-ob-dock-t', null, b.title),
-      h('p.cx-ob-dock-p', null, b.core_purpose || ''),
-      b.codebase_role ? h('p.cx-ob-dock-p.dim', null, b.codebase_role) : null,
-      b.output_evidence ? h('div.cx-kv', { style: { marginBottom: '8px' } }, h('div.cx-kv-k', null, 'Execution Output Link'), b.output_evidence) : null,
-      h('div.cx-ob-dock-acts', null,
-        h('button.btn.brand.sm', { onclick: () => onJumpBlock && onJumpBlock(b.id) }, 'Open Code Cell →'),
-        h('button.btn.ghost.sm', { onclick: () => { targetCam = { x: n.x, y: n.y, z: 2.65 }; } }, 'Code Lens')),
-      ups.length ? h('div', { style: { marginTop: '12px' } },
-        h('div.cx-kv-k', null, `← Upstream (${ups.length})`),
-        h('div.cx-ob-dock-list', null, ups.map((r) => {
-          const fb = blockById.get(r.from);
-          return h('button.cx-ob-chip.up', { onclick: () => flyToNode(r.from, Math.max(cam.z, 1.15)) },
-            h('span.cx-ob-rk', null, r.kind),
-            h('strong.mono', null, r.from),
-            h('span.ellipsis', null, fb ? fb.title : r.why));
-        }))) : null,
-      dns.length ? h('div', { style: { marginTop: '10px' } },
-        h('div.cx-kv-k', null, `→ Downstream (${dns.length})`),
-        h('div.cx-ob-dock-list', null, dns.map((r) => {
-          const tb = blockById.get(r.to);
-          return h('button.cx-ob-chip.dn', { onclick: () => flyToNode(r.to, Math.max(cam.z, 1.15)) },
-            h('span.cx-ob-rk', null, r.kind),
-            h('strong.mono', null, r.to),
-            h('span.ellipsis', null, tb ? tb.title : r.why));
-        }))) : null,
-      codeLines.length ? h('div', { style: { marginTop: '12px' } },
-        h('div.cx-kv-k', null, `Code Preview (${codeLines.length} lines)`),
-        h('pre.cx-ob-pre', null, codeLines.slice(0, 16).map((l) => `${String(l.n).padStart(4)}  ${l.text}`).join('\n') + (codeLines.length > 16 ? `\n  … +${codeLines.length - 16} more lines` : ''))) : null);
-  }
-
-  // ---------- Coordinate transforms & hit-testing ----------
   const ctx = canvas.getContext('2d');
-  const mctx = miniCanvas.getContext('2d');
-  let W = 800, H = 540, dpr = 1;
-
+  const mctx = mini.getContext('2d');
+  let W = 900, H = 560, dpr = 1;
   function resize() {
-    const r = canvasWrap.getBoundingClientRect();
-    W = Math.max(240, r.width);
-    H = Math.max(320, r.height);
+    const r = stage.getBoundingClientRect();
+    W = Math.max(280, r.width); H = Math.max(300, r.height);
     dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.round(W * dpr);
-    canvas.height = Math.round(H * dpr);
-    canvas.style.width = W + 'px';
-    canvas.style.height = H + 'px';
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+    if (!userMoved && r.width > 0 && lenses.systems) fitAll(true);
+    dirty = true;
   }
-  const w2s = (wx, wy) => ({ x: (wx - cam.x) * cam.z + W / 2, y: (wy - cam.y) * cam.z + H / 2 });
-  const s2w = (sx, sy) => ({ x: (sx - W / 2) / cam.z + cam.x, y: (sy - H / 2) / cam.z + cam.y });
+  const w2s = (x, y) => [(x - cam.x) * cam.z + W / 2, (y - cam.y) * cam.z + H / 2];
+  const s2w = (sx, sy) => [(sx - W / 2) / cam.z + cam.x, (sy - H / 2) / cam.z + cam.y];
 
-  function hitTest(sx, sy) {
-    const p = s2w(sx, sy);
-    // At Galaxy altitude, hit Multi-Block planets first
-    if (cam.z < 0.55) {
-      for (let i = mbNodes.length - 1; i >= 0; i--) {
-        const mb = mbNodes[i];
-        const mx = mb.cx ?? mb.x, my = mb.cy ?? mb.y;
-        const pr = Math.max(36, Math.min(82, 26 + Math.sqrt(mb.loc) * 2.2));
-        if (Math.hypot(p.x - mx, p.y - my) <= pr + 10 / cam.z) return { kind: 'mb', obj: mb, id: 'MB:' + mb.id };
+  function curRegs() {
+    const a = lenses.systems ? lenses.systems.regs : [];
+    const b = lenses.files ? lenses.files.regs : [];
+    return lensT < 0.5 ? a : b;
+  }
+  function boundsOf(rects) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const r of rects) { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h); }
+    return x0 === Infinity ? null : { x0, y0, x1, y1 };
+  }
+  function fitRect(bb, maxZ = 1.1, instant = false) {
+    if (!bb) return;
+    // the inspector covers the right side on wide screens and the bottom half on phones
+    const side = !insp.hidden && W > 760, sheet = !insp.hidden && !side;
+    const padX = side ? 400 : 60, padY = sheet ? H * 0.55 + 40 : 90;
+    const z = clamp(Math.min(Math.max(60, W - padX) / Math.max(80, bb.x1 - bb.x0), Math.max(60, H - padY) / Math.max(80, bb.y1 - bb.y0)), ZMIN, maxZ);
+    const to = { x: (bb.x0 + bb.x1) / 2 + (side ? 170 / z : 0), y: (bb.y0 + bb.y1) / 2 + (sheet ? (H * 0.55) / 2 / z : -10 / z), z };
+    if (instant) { cam = to; goal = null; fly = null; dirty = true; return; }   // instant fits keep userMoved as it was
+    flyTo(to);
+  }
+  function fitAll(instant = false) {
+    const regs = lens === 'systems' ? lenses.systems.regs : lenses.files.regs;
+    fitRect(boundsOf(regs), 1.0, instant);
+  }
+  function fitBlocks(ids, maxZ = 1.25) {
+    const rects = ids.map((id) => {
+      const p = target(id);
+      return p ? { x: p.x, y: p.y, w: CW, h: CH } : null;
+    }).filter(Boolean);
+    fitRect(boundsOf(rects), maxZ);
+  }
+  function flyTo(to, dur = 520) {
+    goal = null; vel = null; userMoved = true;
+    fly = { from: { ...cam }, to, t0: performance.now(), dur };
+    dirty = true;
+  }
+  function zoomBy(f, sx = W / 2, sy = H / 2) {
+    userMoved = true;
+    const base = goal || cam;
+    const z = clamp(base.z * f, ZMIN, ZMAX);
+    // keep the world point under (sx, sy) fixed at the end of the zoom
+    const wx = (sx - W / 2) / base.z + base.x, wy = (sy - H / 2) / base.z + base.y;
+    goal = { x: wx - (sx - W / 2) / z, y: wy - (sy - H / 2) / z, z };
+    fly = null; vel = null; dirty = true;
+  }
+  function target(id) {
+    const d = disp.get(id);
+    if (!d) return null;
+    return lens === 'systems' ? d.tx0 : d.tx1;
+  }
+
+  function setLens(next) {
+    if (next === lens) return;
+    lens = next;
+    lensAnim = { from: lensT, to: next === 'files' ? 1 : 0, t0: performance.now(), dur: 700 };
+    for (const k of Object.keys(lensBtns)) lensBtns[k].classList.toggle('on', k === lens);
+    dirty = true;
+    setTimeout(() => { if (!selected) fitAll(); else if (selected.kind === 'block') fitBlocks(neighbors(selected.id)); }, 60);
+  }
+  lensBtns.systems.classList.add('on');
+
+  // ------------------------------------------------------------ focus sets
+
+  function visibleRel(r) {
+    if (!groupsOn.has((KIND[r.kind] || KIND.feeds).group)) return false;
+    if (codeOnly && r.src !== 'code' && r.src !== 'both') return false;
+    return true;
+  }
+  function neighbors(id) {
+    const s = new Set([id]);
+    for (const r of rels) if (visibleRel(r)) { if (r.from === id) s.add(r.to); if (r.to === id) s.add(r.from); }
+    return Array.from(s);
+  }
+  function regionOf(id) { return (lensT < 0.5 ? blockSys : blockFile).get(id); }
+  function matches(b) {
+    if (!query) return true;
+    return `${b.id} ${b.title} ${b.core_purpose || ''} ${b.codebase_role || ''} ${b.cell_label}`.toLowerCase().includes(query);
+  }
+  function focusState() {
+    // returns {lit: Set|null, edges: Set|null}
+    if (askHits) {
+      const lit = new Set(askHits.keys());
+      return { lit, edges: new Set(rels.filter((r) => lit.has(r.from) && lit.has(r.to))) };
+    }
+    const f = selected || hover;
+    if (f && f.kind === 'block') {
+      const lit = new Set([f.id]);
+      const edges = new Set();
+      for (const r of rels) {
+        if (!visibleRel(r)) continue;
+        if (r.from === f.id || r.to === f.id) { edges.add(r); lit.add(r.from); lit.add(r.to); }
       }
-      return null;
+      return { lit, edges };
     }
-    // At Constellation / Solar / Code Lens, hit Block nodes first
-    for (let i = nodes.length - 1; i >= 0; i--) {
-      const n = nodes[i];
-      const pad = cam.z >= 2.35 ? Math.max(n.r, 56) : n.r + 7 / cam.z;
-      if (Math.hypot(p.x - n.x, p.y - n.y) <= pad) return { kind: 'block', obj: n, id: n.id };
+    if (f && f.kind === 'region') {
+      const own = new Set(blocks.filter((b) => regionOf(b.id) === f.id).map((b) => b.id));
+      const lit = new Set(own);
+      const edges = new Set();
+      for (const r of rels) {
+        if (!visibleRel(r)) continue;
+        if (own.has(r.from) || own.has(r.to)) { edges.add(r); lit.add(r.from); lit.add(r.to); }
+      }
+      return { lit, edges, own };
     }
-    // Then Multi-Block header badges
-    for (const mb of mbNodes) {
-      const mx = mb.cx ?? mb.x, my = (mb.cy ?? mb.y) - (mb.auraR || mb.r) - 10;
-      if (Math.abs(p.x - mx) < 110 / cam.z && Math.abs(p.y - my) < 22 / cam.z) return { kind: 'mb', obj: mb, id: 'MB:' + mb.id };
+    if (query) return { lit: new Set(blocks.filter(matches).map((b) => b.id)), edges: null };
+    return { lit: null, edges: null };
+  }
+
+  // ------------------------------------------------------------ drawing
+
+  const fitCache = new Map();
+  function fitText(text, maxW, font) {
+    const key = font + '|' + maxW + '|' + text;
+    let v = fitCache.get(key);
+    if (v !== undefined) return v;
+    ctx.font = font;
+    if (ctx.measureText(text).width <= maxW) v = text;
+    else {
+      let lo = 0, hi = text.length;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ctx.measureText(text.slice(0, mid) + '…').width <= maxW) lo = mid; else hi = mid - 1; }
+      v = text.slice(0, lo) + '…';
+    }
+    if (fitCache.size > 6000) fitCache.clear();
+    fitCache.set(key, v);
+    return v;
+  }
+  function wrap2(text, maxW, font) {
+    ctx.font = font;
+    const words = (text || '').split(/\s+/);
+    let l1 = '', i = 0;
+    for (; i < words.length; i++) { const t = l1 ? l1 + ' ' + words[i] : words[i]; if (ctx.measureText(t).width > maxW) break; l1 = t; }
+    const rest = words.slice(i).join(' ');
+    return [l1, rest ? fitText(rest, maxW, font) : ''];
+  }
+  function rr(x, y, w, hh, r) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, hh, r);
+  }
+  function edgePath(ax, ay, bx, by) {
+    // from the right edge of a to the left edge of b (or around when b is behind a)
+    const p1 = [ax + CW, ay + CH / 2], p2 = [bx, by + CH / 2];
+    if (bx + CW / 2 < ax + CW / 2 - 10) { p1[0] = ax; p2[0] = bx + CW; }
+    const dx = Math.max(60, Math.abs(p2[0] - p1[0]) * 0.5);
+    const dir = p2[0] >= p1[0] ? 1 : -1;
+    if (Math.abs(bx - ax) < CW * 0.6) { // same column: loop out to the right
+      p1[0] = ax + CW; p2[0] = bx + CW;
+      return [p1, [p1[0] + 70 + Math.abs(by - ay) * 0.15, p1[1]], [p2[0] + 70 + Math.abs(by - ay) * 0.15, p2[1]], p2];
+    }
+    return [p1, [p1[0] + dx * dir, p1[1]], [p2[0] - dx * dir, p2[1]], p2];
+  }
+  const bez = (P, t) => {
+    const u = 1 - t;
+    return [u * u * u * P[0][0] + 3 * u * u * t * P[1][0] + 3 * u * t * t * P[2][0] + t * t * t * P[3][0],
+      u * u * u * P[0][1] + 3 * u * u * t * P[1][1] + 3 * u * t * t * P[2][1] + t * t * t * P[3][1]];
+  };
+
+  function frame(now) {
+    if (destroyed) return;
+    raf = requestAnimationFrame(frame);
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    let animating = false;
+
+    if (fly) {
+      const t = clamp((now - fly.t0) / fly.dur, 0, 1), e = ease(t);
+      // zoom eases in log space so far jumps feel even
+      const lz = Math.log(fly.from.z) + (Math.log(fly.to.z) - Math.log(fly.from.z)) * e;
+      cam = { x: fly.from.x + (fly.to.x - fly.from.x) * e, y: fly.from.y + (fly.to.y - fly.from.y) * e, z: Math.exp(lz) };
+      if (t >= 1) fly = null;
+      animating = true;
+    } else if (goal) {
+      const k = 1 - Math.exp(-dt * 16);
+      cam = { x: cam.x + (goal.x - cam.x) * k, y: cam.y + (goal.y - cam.y) * k, z: Math.exp(Math.log(cam.z) + (Math.log(goal.z) - Math.log(cam.z)) * k) };
+      if (Math.abs(goal.z - cam.z) / goal.z < 0.002 && Math.hypot(goal.x - cam.x, goal.y - cam.y) * cam.z < 0.4) { cam = { ...goal }; goal = null; }
+      animating = true;
+    } else if (vel) {
+      cam.x -= vel.x * dt; cam.y -= vel.y * dt;
+      const k = Math.exp(-dt * 5.5);
+      vel.x *= k; vel.y *= k;
+      if (Math.hypot(vel.x, vel.y) * cam.z < 8) vel = null;
+      animating = true;
+    }
+    if (lensAnim) {
+      const t = clamp((now - lensAnim.t0) / lensAnim.dur, 0, 1);
+      lensT = lensAnim.from + (lensAnim.to - lensAnim.from) * ease(t);
+      if (t >= 1) { lensT = lensAnim.to; lensAnim = null; }
+      animating = true;
+    }
+    // cards glide to their place in the current lens
+    for (const d of disp.values()) {
+      const tx = d.tx0.x + (d.tx1.x - d.tx0.x) * lensT, ty = d.tx0.y + (d.tx1.y - d.tx0.y) * lensT;
+      const k = lensAnim ? 1 : 1 - Math.exp(-dt * 10);
+      const nx = d.x + (tx - d.x) * k, ny = d.y + (ty - d.y) * k;
+      if (Math.abs(nx - d.x) > 0.05 || Math.abs(ny - d.y) > 0.05) animating = true;
+      d.x = nx; d.y = ny;
+    }
+    const fs = focusState();
+    // eased highlight alphas
+    const k = 1 - Math.exp(-dt * 14);
+    for (const b of blocks) {
+      const want = !fs.lit ? 1 : fs.lit.has(b.id) ? 1 : 0.16;
+      const cur = alphaMap.has(b.id) ? alphaMap.get(b.id) : want;
+      const nv = cur + (want - cur) * k;
+      if (Math.abs(nv - want) > 0.004) animating = true;
+      alphaMap.set(b.id, Math.abs(nv - want) < 0.004 ? want : nv);
+    }
+    if (fs.edges && fs.edges.size) { pulse = (pulse + dt * 0.55) % 1; animating = true; }
+
+    if (!dirty && !animating) return;
+    dirty = false;
+    draw(fs);
+    drawMini();
+    const zl = Math.round(cam.z * 100) + '%';
+    if (zoomLbl.textContent !== zl) zoomLbl.textContent = zl;
+  }
+
+  function draw(fs) {
+    const light = document.documentElement.dataset.theme === 'light';
+    const C = light
+      ? { bg: '#F7F7F8', ink: '#0B0B0F', dim: '#5A5A66', faint: 'rgba(9,9,11,.10)', card: '#FFFFFF', cardLine: 'rgba(9,9,11,.12)', region: 'rgba(9,9,11,.025)', dot: 'rgba(9,9,11,.07)' }
+      : { bg: '#060608', ink: '#F4F4F6', dim: '#9C9CA8', faint: 'rgba(255,255,255,.10)', card: '#101015', cardLine: 'rgba(255,255,255,.10)', region: 'rgba(255,255,255,.022)', dot: 'rgba(255,255,255,.05)' };
+    const z = cam.z;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = C.bg;
+    ctx.fillRect(0, 0, W, H);
+    // dot grid, faded by zoom
+    const gs = 48 * z;
+    if (gs > 14) {
+      ctx.fillStyle = C.dot;
+      const ox = ((-cam.x * z + W / 2) % gs + gs) % gs, oy = ((-cam.y * z + H / 2) % gs + gs) % gs;
+      for (let x = ox; x < W; x += gs) for (let y = oy; y < H; y += gs) ctx.fillRect(x, y, 1.3, 1.3);
+    }
+    ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * (W / 2 - cam.x * z), dpr * (H / 2 - cam.y * z));
+    const vx0 = cam.x - W / 2 / z - 40, vx1 = cam.x + W / 2 / z + 40, vy0 = cam.y - H / 2 / z - 40, vy1 = cam.y + H / 2 / z + 40;
+    const inView = (x, y, w, hh) => x + w > vx0 && x < vx1 && y + hh > vy0 && y < vy1;
+
+    const cardA = smooth(0.13, 0.26, z);        // block cards appear
+    const bundleA = 1 - smooth(0.2, 0.42, z);   // region-to-region arrows give way to block links
+    const titleA = smooth(0.3, 0.45, z);        // titles readable
+    const detailA = smooth(0.85, 1.1, z);       // purpose + path
+
+    // regions of both lenses, cross-faded
+    const layers = [[lenses.systems, 1 - lensT], [lenses.files, lensT]];
+    for (const [L, a] of layers) {
+      if (!L || a < 0.02) continue;
+      for (const r of L.regs) {
+        if (!inView(r.x, r.y, r.w, r.h)) continue;
+        const isSel = selected && selected.kind === 'region' && selected.id === r.id;
+        const isHov = hover && hover.kind === 'region' && hover.id === r.id;
+        const dimR = fs.lit && !(fs.own && regionOf(r.blocks[0] && r.blocks[0].id) === r.id) && !r.blocks.some((b) => fs.lit.has(b.id));
+        ctx.globalAlpha = a * (dimR ? 0.45 : 1);
+        rr(r.x, r.y, r.w, r.h, 22);
+        ctx.fillStyle = rgba(r.color, light ? 0.07 : 0.065);
+        ctx.fill();
+        ctx.lineWidth = (isSel ? 2.4 : isHov ? 1.8 : 1.2) / Math.max(0.35, z);
+        ctx.strokeStyle = rgba(r.color, isSel ? 0.95 : isHov ? 0.7 : 0.38);
+        ctx.stroke();
+        // header band
+        ctx.save();
+        ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, HEAD - 14, [22, 22, 0, 0]); ctx.clip();
+        ctx.fillStyle = rgba(r.color, light ? 0.10 : 0.10);
+        ctx.fillRect(r.x, r.y, r.w, HEAD - 14);
+        ctx.restore();
+        // when zoomed far out, a solid fill reads as one shape
+        if (cardA < 1) {
+          ctx.globalAlpha = a * (1 - cardA) * (dimR ? 0.45 : 1);
+          rr(r.x, r.y, r.w, r.h, 22);
+          ctx.fillStyle = rgba(r.color, light ? 0.16 : 0.18);
+          ctx.fill();
+        }
+        ctx.globalAlpha = a * (dimR ? 0.5 : 1);
+        if (z >= 0.3) {
+          ctx.fillStyle = r.color;
+          ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.textBaseline = 'alphabetic';
+          ctx.textAlign = 'left';
+          const tag = (r.tag ? r.tag + ' · ' : '') + `${r.blocks.length} block${r.blocks.length === 1 ? '' : 's'}`;
+          ctx.fillText(tag, r.x + PAD, r.y + 22);
+          ctx.fillStyle = C.ink;
+          const f = '650 19px Inter, -apple-system, Segoe UI, sans-serif';
+          ctx.font = f;
+          ctx.fillText(fitText(r.title, r.w - PAD * 2, f), r.x + PAD, r.y + 46);
+        }
+      }
+    }
+
+    // links
+    const showAll = !fs.edges;
+    const drawEdge = (r, hot) => {
+      const a = disp.get(r.from), b = disp.get(r.to);
+      if (!a || !b) return;
+      const P = edgePath(a.x, a.y, b.x, b.y);
+      const minx = Math.min(P[0][0], P[1][0], P[2][0], P[3][0]), maxx = Math.max(P[0][0], P[1][0], P[2][0], P[3][0]);
+      const miny = Math.min(P[0][1], P[3][1]) - 60, maxy = Math.max(P[0][1], P[3][1]) + 60;
+      if (!inView(minx, miny, maxx - minx, maxy - miny)) return;
+      const col = kindColor(r.kind);
+      const proven = r.src === 'code' || r.src === 'both';
+      ctx.beginPath();
+      ctx.moveTo(P[0][0], P[0][1]);
+      ctx.bezierCurveTo(P[1][0], P[1][1], P[2][0], P[2][1], P[3][0], P[3][1]);
+      ctx.setLineDash(proven ? [] : [7 / Math.max(0.5, z), 6 / Math.max(0.5, z)]);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = (hot ? 2.4 : 1.25) / Math.max(0.45, z);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // arrowhead at the target
+      const q = bez(P, 0.985), tip = P[3];
+      const ang = Math.atan2(tip[1] - q[1], tip[0] - q[0]);
+      const s = (hot ? 9 : 7) / Math.max(0.55, z);
+      ctx.beginPath();
+      ctx.moveTo(tip[0], tip[1]);
+      ctx.lineTo(tip[0] - s * Math.cos(ang - 0.42), tip[1] - s * Math.sin(ang - 0.42));
+      ctx.lineTo(tip[0] - s * Math.cos(ang + 0.42), tip[1] - s * Math.sin(ang + 0.42));
+      ctx.closePath();
+      ctx.fillStyle = col;
+      ctx.fill();
+      if (hot) {
+        const p = bez(P, pulse);
+        ctx.beginPath();
+        ctx.arc(p[0], p[1], 3.4 / Math.max(0.5, z), 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.fill();
+        if (z > 0.42) {
+          const m = bez(P, 0.5);
+          const lab = (KIND[r.kind] || KIND.feeds).verb;
+          ctx.font = '600 10.5px Inter, -apple-system, sans-serif';
+          const tw = ctx.measureText(lab).width + 12;
+          rr(m[0] - tw / 2, m[1] - 9, tw, 18, 9);
+          ctx.fillStyle = C.bg;
+          ctx.fill();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1 / Math.max(0.6, z);
+          ctx.stroke();
+          ctx.fillStyle = col;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(lab, m[0], m[1] + 0.5);
+        }
+      }
+    };
+    if (cardA > 0.02) {
+      if (showAll) {
+        const vis = rels.filter(visibleRel);
+        const crowd = vis.length > 260 ? 0.05 : vis.length > 120 ? 0.09 : 0.16;
+        ctx.globalAlpha = (1 - bundleA) * crowd * 2.4;
+        for (const r of vis) drawEdge(r, false);
+      } else {
+        ctx.globalAlpha = 0.95;
+        for (const r of fs.edges) if (visibleRel(r)) drawEdge(r, true);
+      }
+    }
+    // region-to-region bundles, far out
+    if (bundleA > 0.02) {
+      const L = lensT < 0.5 ? lenses.systems : lenses.files;
+      const byId = new Map(L.regs.map((r) => [r.id, r]));
+      // with something picked, the region pairs its links join stay bright and the rest fade back
+      let hotPairs = null;
+      if (fs.edges) {
+        hotPairs = new Set();
+        for (const r of fs.edges) { const a = regionOf(r.from), b = regionOf(r.to); if (a && b && a !== b) { hotPairs.add(a + '>' + b); hotPairs.add(b + '>' + a); } }
+      }
+      for (const [key, n] of L.weights) {
+        const [ia, ib] = key.split('>');
+        const ra = byId.get(ia), rb = byId.get(ib);
+        if (!ra || !rb) continue;
+        const back = L.weights.get(`${ib}>${ia}`) || 0;
+        if (back > n || (back === n && ia > ib)) continue;
+        ctx.globalAlpha = bundleA * (lensAnim ? 0.4 : 0.85) * (!hotPairs || hotPairs.has(key) ? 1 : 0.12);
+        const ax = ra.x + ra.w, ay = ra.y + ra.h / 2, bx = rb.x, by = rb.y + rb.h / 2;
+        const fwd = bx >= ax;
+        const P = fwd ? [[ax, ay], [ax + (bx - ax) / 2, ay], [bx - (bx - ax) / 2, by], [bx, by]]
+          : [[ra.x + ra.w / 2, ra.y + ra.h], [ra.x + ra.w / 2, ra.y + ra.h + 160], [rb.x + rb.w / 2, rb.y + rb.h + 160], [rb.x + rb.w / 2, rb.y + rb.h]];
+        ctx.beginPath();
+        ctx.moveTo(P[0][0], P[0][1]);
+        ctx.bezierCurveTo(P[1][0], P[1][1], P[2][0], P[2][1], P[3][0], P[3][1]);
+        ctx.strokeStyle = rgba(ra.color, 0.75);
+        ctx.lineWidth = Math.min(16, 2.2 + Math.sqrt(n + back) * 1.6) / z;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        ctx.lineCap = 'butt';
+        const q = bez(P, 0.97), tip = P[3];
+        const ang = Math.atan2(tip[1] - q[1], tip[0] - q[0]);
+        const s = 16 / z;
+        ctx.beginPath();
+        ctx.moveTo(tip[0], tip[1]);
+        ctx.lineTo(tip[0] - s * Math.cos(ang - 0.5), tip[1] - s * Math.sin(ang - 0.5));
+        ctx.lineTo(tip[0] - s * Math.cos(ang + 0.5), tip[1] - s * Math.sin(ang + 0.5));
+        ctx.closePath();
+        ctx.fillStyle = rgba(ra.color, 0.9);
+        ctx.fill();
+        const m = bez(P, 0.5);
+        const lab = String(n + back);
+        ctx.font = `700 ${12 / z}px Inter, -apple-system, sans-serif`;
+        ctx.beginPath();
+        ctx.arc(m[0], m[1], 13 / z, 0, Math.PI * 2);
+        ctx.fillStyle = C.bg;
+        ctx.fill();
+        ctx.lineWidth = 1.5 / z;
+        ctx.strokeStyle = rgba(ra.color, 0.9);
+        ctx.stroke();
+        ctx.fillStyle = C.ink;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lab, m[0], m[1] + 0.5 / z);
+      }
+    }
+
+    // block cards
+    for (const b of blocks) {
+      const d = disp.get(b.id);
+      if (!d || !inView(d.x, d.y, CW, CH)) continue;
+      const al = alphaMap.has(b.id) ? alphaMap.get(b.id) : 1;
+      const isSel = selected && selected.kind === 'block' && selected.id === b.id;
+      const isHov = hover && hover.kind === 'block' && hover.id === b.id;
+      const rank = askHits ? askHits.get(b.id) : 0;
+      const stripe = blockColor.get(b.id) || HUE.sky;   // a block keeps its system's colour in both views
+      if (cardA < 0.98) {
+        // far out: a block is a short coloured bar
+        ctx.globalAlpha = al * (1 - cardA);
+        ctx.fillStyle = stripe;
+        rr(d.x, d.y + CH * 0.3, CW, CH * 0.4, 10);
+        ctx.fill();
+      }
+      if (cardA < 0.02) continue;
+      ctx.globalAlpha = al * cardA;
+      if (rank || isSel) {
+        ctx.save();
+        ctx.shadowColor = rank ? HUE.sun : stripe;
+        ctx.shadowBlur = 22;
+        rr(d.x, d.y, CW, CH, 12);
+        ctx.fillStyle = C.card;
+        ctx.fill();
+        ctx.restore();
+      }
+      rr(d.x, d.y, CW, CH, 12);
+      ctx.fillStyle = C.card;
+      ctx.fill();
+      ctx.lineWidth = (isSel ? 2.2 : isHov ? 1.6 : 1) / Math.max(0.5, z);
+      ctx.strokeStyle = rank ? HUE.sun : isSel ? stripe : isHov ? rgba(stripe, 0.8) : C.cardLine;
+      ctx.stroke();
+      ctx.save();
+      ctx.beginPath(); ctx.roundRect(d.x, d.y, 5, CH, [12, 0, 0, 12]); ctx.clip();
+      ctx.fillStyle = stripe;
+      ctx.fillRect(d.x, d.y, 5, CH);
+      ctx.restore();
+      if (titleA > 0.02) {
+        ctx.globalAlpha = al * cardA * titleA;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = stripe;
+        ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.fillText(b.id, d.x + 15, d.y + 20);
+        const idw = ctx.measureText(b.id).width;
+        ctx.fillStyle = C.ink;
+        const tf = '600 13px Inter, -apple-system, Segoe UI, sans-serif';
+        ctx.font = tf;
+        ctx.fillText(fitText(b.title || '', CW - 30 - idw - 8, tf), d.x + 15 + idw + 8, d.y + 20.5);
+        if (detailA > 0.02) {
+          ctx.globalAlpha = al * cardA * detailA;
+          ctx.fillStyle = C.dim;
+          const pf = '400 9.5px Inter, -apple-system, sans-serif';
+          const [l1, l2] = wrap2(b.core_purpose || '', CW - 30, pf);
+          ctx.font = pf;
+          ctx.fillText(l1, d.x + 15, d.y + 36);
+          ctx.fillText(l2, d.x + 15, d.y + 48.5);
+          ctx.font = '500 8.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.fillStyle = rgba(stripe, 0.85);
+          const cell = cellsByIdx.get(b.cell_index);
+          const off = cell && A.doc.source_type === 'repo' ? cell.start_line - 1 : 0;
+          ctx.fillText(fitText(`${baseName(b.cell_label)} · L${b.start_line - off}–${b.end_line - off}`, CW - 30, ctx.font), d.x + 15, d.y + 60);
+        } else if (z > 0.45) {
+          ctx.fillStyle = C.dim;
+          ctx.font = '400 10px Inter, -apple-system, sans-serif';
+          ctx.fillText(fitText(b.core_purpose || '', CW - 30, ctx.font), d.x + 15, d.y + 42);
+        }
+      }
+      if (rank) {
+        ctx.globalAlpha = 1;
+        const rx = d.x + CW - 4, ry = d.y + 4, rad = 11 / Math.max(0.6, z);
+        ctx.beginPath();
+        ctx.arc(rx, ry, rad, 0, Math.PI * 2);
+        ctx.fillStyle = HUE.sun;
+        ctx.fill();
+        ctx.fillStyle = '#111';
+        ctx.font = `700 ${12 / Math.max(0.6, z)}px Inter, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(rank), rx, ry + 0.5);
+      }
+    }
+
+    // far out: region names in screen space so they stay readable at any zoom
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (z < 0.3) {
+      const L = lensT < 0.5 ? lenses.systems : lenses.files;
+      const a = 1 - smooth(0.2, 0.3, z);
+      ctx.globalAlpha = a * (lensAnim ? 0.5 : 1);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const r of L.regs) {
+        const [sx, sy] = w2s(r.x + r.w / 2, r.y + r.h / 2);
+        const sw = r.w * z;
+        if (sx < -200 || sx > W + 200 || sy < -60 || sy > H + 60) continue;
+        const f = `650 ${clamp(sw / 9, 11, 17)}px Inter, -apple-system, sans-serif`;
+        const t = fitText(r.title, Math.max(70, sw + 60), f);
+        ctx.font = f;
+        const tw = ctx.measureText(t).width;
+        ctx.fillStyle = C.bg;
+        ctx.globalAlpha = a * 0.8;
+        rr(sx - tw / 2 - 8, sy - 13, tw + 16, 26, 13);
+        ctx.fill();
+        ctx.globalAlpha = a;
+        ctx.fillStyle = C.ink;
+        ctx.fillText(t, sx, sy);
+        ctx.font = '500 10.5px ui-monospace, monospace';
+        ctx.fillStyle = r.color;
+        ctx.fillText(`${r.blocks.length} block${r.blocks.length === 1 ? '' : 's'}`, sx, sy + 22);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  let miniView = null;
+  function drawMini() {
+    const L = lensT < 0.5 ? lenses.systems : lenses.files;
+    if (!L || !L.regs.length) return;
+    const bb = boundsOf(L.regs);
+    const mw = mini.width, mh = mini.height;
+    const s = Math.min((mw - 16) / (bb.x1 - bb.x0), (mh - 16) / (bb.y1 - bb.y0));
+    const ox = (mw - (bb.x1 - bb.x0) * s) / 2, oy = (mh - (bb.y1 - bb.y0) * s) / 2;
+    miniView = { bb, s, ox, oy };
+    const light = document.documentElement.dataset.theme === 'light';
+    mctx.clearRect(0, 0, mw, mh);
+    mctx.fillStyle = light ? 'rgba(255,255,255,.9)' : 'rgba(12,12,16,.88)';
+    mctx.fillRect(0, 0, mw, mh);
+    for (const r of L.regs) {
+      mctx.fillStyle = rgba(r.color, 0.55);
+      mctx.fillRect(ox + (r.x - bb.x0) * s, oy + (r.y - bb.y0) * s, Math.max(2, r.w * s), Math.max(2, r.h * s));
+    }
+    const [x0, y0] = s2w(0, 0), [x1, y1] = s2w(W, H);
+    mctx.strokeStyle = light ? '#111' : '#fff';
+    mctx.lineWidth = 1.2;
+    mctx.strokeRect(ox + (x0 - bb.x0) * s, oy + (y0 - bb.y0) * s, (x1 - x0) * s, (y1 - y0) * s);
+  }
+
+  // ------------------------------------------------------------ hit testing
+
+  function hit(sx, sy) {
+    const [wx, wy] = s2w(sx, sy);
+    if (cam.z >= 0.16) {
+      for (let i = blocks.length - 1; i >= 0; i--) {
+        const d = disp.get(blocks[i].id);
+        if (d && wx >= d.x && wx <= d.x + CW && wy >= d.y && wy <= d.y + CH) return { kind: 'block', id: blocks[i].id };
+      }
+    }
+    for (const r of curRegs()) {
+      if (wx >= r.x && wx <= r.x + r.w && wy >= r.y && wy <= r.y + r.h) return { kind: 'region', id: r.id };
     }
     return null;
   }
 
-  // ---------- Pointer & Wheel Controls (Pan, Zoom, Node Drag, Click, Double-Click) ----------
+  // ------------------------------------------------------------ input
+
+  const pointers = new Map();
+  let drag = null;
+  let pinch = null;
+  let moved = false;
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
-    targetCam = null;
-    const rect = canvas.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    const before = s2w(sx, sy);
-    const factor = Math.exp(-e.deltaY * 0.0014);
-    cam.z = Math.max(0.18, Math.min(3.6, cam.z * factor));
-    const after = s2w(sx, sy);
-    cam.x += before.x - after.x;
-    cam.y += before.y - after.y;
+    userMoved = true;
+    const r = canvas.getBoundingClientRect();
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    if (e.ctrlKey || Math.abs(dy) >= Math.abs(e.deltaX)) {
+      // wheel, vertical scroll or pinch: zoom around the pointer
+      zoomBy(Math.exp(-dy * (e.ctrlKey ? 0.012 : 0.0022)), e.clientX - r.left, e.clientY - r.top);
+    } else {
+      // a sideways swipe on a trackpad: pan
+      fly = null; goal = null; vel = null;
+      cam.x += e.deltaX / cam.z; cam.y += dy / cam.z;
+      dirty = true;
+    }
   }, { passive: false });
 
   canvas.addEventListener('pointerdown', (e) => {
-    targetCam = null;
-    movedDrag = false;
-    const rect = canvas.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    const hit = hitTest(sx, sy);
+    canvas.focus({ preventScroll: true });
     canvas.setPointerCapture(e.pointerId);
-    if (hit && hit.kind === 'block') {
-      dragging = hit.obj;
-      simEnergy = 1;
+    userMoved = true;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    fly = null; goal = null; vel = null;
+    moved = false;
+    if (pointers.size === 2) {
+      const [p, q] = Array.from(pointers.values());
+      pinch = { d: Math.hypot(p.x - q.x, p.y - q.y), z: cam.z, cx: (p.x + q.x) / 2, cy: (p.y + q.y) / 2, cam: { ...cam } };
+      drag = null;
     } else {
-      panning = { sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y };
+      drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, t: performance.now(), hist: [] };
     }
   });
-
   canvas.addEventListener('pointermove', (e) => {
-    const rect = canvas.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    if (dragging) {
-      movedDrag = true;
-      const w = s2w(sx, sy);
-      dragging.x = w.x;
-      dragging.y = w.y;
-      simEnergy = 0.8;
+    const r = canvas.getBoundingClientRect();
+    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && pointers.size === 2) {
+      const [p, q] = Array.from(pointers.values());
+      const d = Math.hypot(p.x - q.x, p.y - q.y);
+      const z = clamp(pinch.z * d / Math.max(10, pinch.d), ZMIN, ZMAX);
+      const sx = pinch.cx - r.left, sy = pinch.cy - r.top;
+      const wx = (sx - W / 2) / pinch.cam.z + pinch.cam.x, wy = (sy - H / 2) / pinch.cam.z + pinch.cam.y;
+      const mx = (p.x + q.x) / 2 - pinch.cx, my = (p.y + q.y) / 2 - pinch.cy;
+      cam = { x: wx - (sx - W / 2) / z - mx / z, y: wy - (sy - H / 2) / z - my / z, z };
+      moved = true; dirty = true;
       return;
     }
-    if (panning) {
-      const dx = e.clientX - panning.sx;
-      const dy = e.clientY - panning.sy;
-      if (Math.hypot(dx, dy) > 3) movedDrag = true;
-      cam.x = panning.cx - dx / cam.z;
-      cam.y = panning.cy - dy / cam.z;
+    if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.hypot(dx, dy) > 4) moved = true;
+      if (moved) {
+        cam.x = drag.cx - dx / cam.z; cam.y = drag.cy - dy / cam.z;
+        drag.hist.push({ x: e.clientX, y: e.clientY, t: performance.now() });
+        if (drag.hist.length > 6) drag.hist.shift();
+        canvas.style.cursor = 'grabbing';
+        dirty = true;
+      }
       return;
     }
-    const hit = hitTest(sx, sy);
-    hoveredId = hit ? hit.id : null;
-    canvas.style.cursor = hit ? 'pointer' : 'grab';
-    if (hit && hit.kind === 'block') {
-      const b = hit.obj.raw;
-      hudLine.textContent = `${b.id} · ${b.title} · ${b.cell_label} (L${b.start_line}–L${b.end_line}) · Click to inspect · Double-click to open code`;
-    } else if (hit && hit.kind === 'mb') {
-      const mb = hit.obj;
-      hudLine.textContent = `${mb.id} · ${mb.raw.title} · ${mb.blockIds.length} brackets · ${mb.loc} LOC · Click to inspect · Zoom in to explore`;
-    } else {
-      hudLine.textContent = 'Drag to pan · Scroll to semantic-zoom (Galaxy → Nodes → Sub-Blocks → Code Lens) · Drag any node · Click to inspect';
+    const hv = hit(e.clientX - r.left, e.clientY - r.top);
+    const key = hv ? hv.kind + hv.id : '';
+    if (key !== (hover ? hover.kind + hover.id : '')) {
+      hover = hv && hv.kind === 'block' ? hv : hv && hv.kind === 'region' && cam.z < 0.5 ? hv : hv ? { kind: 'none', id: hv.id } : null;
+      if (hover && hover.kind === 'none') hover = null;
+      dirty = true;
+      canvas.style.cursor = hv ? 'pointer' : 'grab';
+      paintHud(hv);
     }
   });
-
-  canvas.addEventListener('pointerup', (e) => {
-    const wasMoved = movedDrag;
-    dragging = null;
-    panning = null;
-    if (wasMoved) return;
-    const rect = canvas.getBoundingClientRect();
-    const hit = hitTest(e.clientX - rect.left, e.clientY - rect.top);
-    if (hit) {
-      selectEntity(hit.id);
-    } else {
-      selectEntity(null);
+  const end = (e) => {
+    const r = canvas.getBoundingClientRect();
+    pointers.delete(e.pointerId);
+    if (pinch) { if (pointers.size < 2) pinch = null; return; }
+    canvas.style.cursor = 'grab';
+    if (drag && moved && drag.hist.length >= 2) {
+      const a = drag.hist[0], b = drag.hist[drag.hist.length - 1];
+      const dt = Math.max(16, b.t - a.t);
+      if (performance.now() - b.t < 80) vel = { x: ((b.x - a.x) / dt) * 1000 / cam.z, y: ((b.y - a.y) / dt) * 1000 / cam.z };
     }
-  });
-
+    const wasDrag = moved;
+    drag = null;
+    if (wasDrag || e.type === 'pointercancel') return;
+    const hv = hit(e.clientX - r.left, e.clientY - r.top);
+    if (askHits && !hv) { clearAsk(); return; }
+    select(hv);
+  };
+  canvas.addEventListener('pointerup', end);
+  canvas.addEventListener('pointercancel', end);
+  canvas.addEventListener('pointerleave', () => { if (hover) { hover = null; dirty = true; paintHud(null); } });
   canvas.addEventListener('dblclick', (e) => {
-    const rect = canvas.getBoundingClientRect();
-    const hit = hitTest(e.clientX - rect.left, e.clientY - rect.top);
-    if (!hit) { fitCamera(false); return; }
-    if (hit.kind === 'block') {
-      onJumpBlock && onJumpBlock(hit.obj.id);
-    } else if (hit.kind === 'mb') {
-      targetCam = { x: hit.obj.cx ?? hit.obj.x, y: hit.obj.cy ?? hit.obj.y, z: 1.05 };
-      selectEntity(hit.id);
-    }
+    const r = canvas.getBoundingClientRect();
+    const hv = hit(e.clientX - r.left, e.clientY - r.top);
+    if (hv && hv.kind === 'block') fitBlocks(neighbors(hv.id), 1.6);
+    else if (hv && hv.kind === 'region') {
+      const reg = curRegs().find((x) => x.id === hv.id);
+      if (reg) fitRect({ x0: reg.x, y0: reg.y, x1: reg.x + reg.w, y1: reg.y + reg.h }, 1.3);
+    } else zoomBy(1.8, e.clientX - r.left, e.clientY - r.top);
+  });
+  canvas.addEventListener('keydown', (e) => {
+    if (e.key === '+' || e.key === '=') zoomBy(1.4);
+    else if (e.key === '-' || e.key === '_') zoomBy(1 / 1.4);
+    else if (e.key === '0') fitAll();
+    else if (e.key === 'Escape') { if (askHits) clearAsk(); else select(null); }
+    else if (e.key.startsWith('Arrow')) {
+      const s = 120 / cam.z;
+      goal = { ...(goal || cam), x: (goal || cam).x + (e.key === 'ArrowRight' ? s : e.key === 'ArrowLeft' ? -s : 0), y: (goal || cam).y + (e.key === 'ArrowDown' ? s : e.key === 'ArrowUp' ? -s : 0) };
+      dirty = true;
+    } else return;
+    e.preventDefault();
+  });
+  mini.addEventListener('pointerdown', (e) => {
+    const move = (ev) => {
+      if (!miniView) return;
+      const r = mini.getBoundingClientRect();
+      const mx = (ev.clientX - r.left) * (mini.width / r.width), my = (ev.clientY - r.top) * (mini.height / r.height);
+      goal = { x: miniView.bb.x0 + (mx - miniView.ox) / miniView.s, y: miniView.bb.y0 + (my - miniView.oy) / miniView.s, z: cam.z };
+      fly = null; dirty = true;
+    };
+    move(e);
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
   });
 
-  // Minimap click-to-fly
-  miniCanvas.addEventListener('click', (e) => {
-    const r = miniCanvas.getBoundingClientRect();
-    const mx = (e.clientX - r.left) / r.width;
-    const my = (e.clientY - r.top) / r.height;
-    if (miniBounds) {
-      targetCam = {
-        x: miniBounds.minX + mx * (miniBounds.maxX - miniBounds.minX),
-        y: miniBounds.minY + my * (miniBounds.maxY - miniBounds.minY),
-        z: cam.z,
-      };
-    }
-  });
+  function paintHud(hv) {
+    if (hv && hv.kind === 'block') {
+      const b = blockById.get(hv.id);
+      hud.textContent = `${b.id} · ${b.title} — ${b.cell_label}  ·  click to trace, double-click to zoom`;
+    } else if (hv && hv.kind === 'region') {
+      const reg = curRegs().find((x) => x.id === hv.id);
+      hud.textContent = reg ? `${reg.title} · ${reg.blocks.length} block${reg.blocks.length === 1 ? '' : 's'}  ·  click for details, double-click to zoom in` : '';
+    } else hud.textContent = 'Scroll or pinch to zoom · drag to move · click a block to trace it';
+  }
 
-  let miniBounds = null;
+  // ------------------------------------------------------------ inspector
 
-  // ---------- 60fps Canvas Renderer ----------
-  function draw() {
-    if (destroyed) return;
-    rafId = requestAnimationFrame(draw);
-    clock += 0.016;
+  function select(hv) {
+    selected = hv && (hv.kind === 'block' || hv.kind === 'region') ? hv : null;
+    renderInsp();
+    dirty = true;
+  }
 
-    // Smooth camera fly-to
-    if (targetCam) {
-      cam.x += (targetCam.x - cam.x) * 0.14;
-      cam.y += (targetCam.y - cam.y) * 0.14;
-      cam.z += (targetCam.z - cam.z) * 0.14;
-      if (Math.hypot(targetCam.x - cam.x, targetCam.y - cam.y) < 0.8 && Math.abs(targetCam.z - cam.z) < 0.005) {
-        cam = { ...targetCam };
-        targetCam = null;
+  function chipFor(id, extra, kindKey) {
+    const b = blockById.get(id);
+    if (!b) return null;
+    const col = kindKey ? kindColor(kindKey) : HUE[b.hue] || HUE.sky;
+    return h('button.se-chip', {
+      onclick: () => { select({ kind: 'block', id }); fitBlocks(neighbors(id)); },
+    }, h('i', { style: { background: col } }), h('b', null, b.id), h('span', null, b.title), extra ? h('em', null, extra) : null);
+  }
+
+  function renderInsp() {
+    clear(insp);
+    if (askHits && lastAsk) { renderAsk(); return; }
+    if (!selected) { insp.hidden = true; return; }
+    insp.hidden = false;
+    const close = h('button.se-insp-x', { title: 'Close', onclick: () => select(null) }, icon('x', 14));
+    if (selected.kind === 'region') {
+      const reg = curRegs().find((x) => x.id === selected.id);
+      if (!reg) { insp.hidden = true; return; }
+      const own = new Set(reg.blocks.map((b) => b.id));
+      const outs = new Map(), ins = new Map();
+      for (const r of rels) {
+        const a = regionOf(r.from), b = regionOf(r.to);
+        if (own.has(r.from) && !own.has(r.to)) outs.set(b, (outs.get(b) || 0) + 1);
+        if (own.has(r.to) && !own.has(r.from)) ins.set(a, (ins.get(a) || 0) + 1);
       }
-    }
-    if (simEnergy > 0.04) stepPhysics(1);
-
-    // Update altitude pill
-    const altText = cam.z < 0.55
-      ? `GALAXY · ${mbNodes.length} Multi-Blocks (${Math.round(cam.z * 100)}%)`
-      : cam.z < 1.35
-        ? `CONSTELLATION · ${nodes.length} Brackets (${Math.round(cam.z * 100)}%)`
-        : cam.z < 2.35
-          ? `SOLAR · Sub-Blocks (${Math.round(cam.z * 100)}%)`
-          : `CODE LENS · Inline LOC (${Math.round(cam.z * 100)}%)`;
-    if (altitudePill.textContent !== altText) altitudePill.textContent = altText;
-
-    const isLight = document.documentElement.dataset.theme === 'light';
-    const bgColor = isLight ? '#FAFAFA' : '#050507';
-    const inkColor = isLight ? '#09090B' : '#F5F5F7';
-    const dimInk = isLight ? '#52525B' : '#A1A1AA';
-    const faintInk = isLight ? 'rgba(9,9,11,0.16)' : 'rgba(255,255,255,0.14)';
-
-    ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = bgColor;
-    ctx.fillRect(0, 0, W, H);
-
-    // Subtle infinite space dot grid
-    const gridWorld = cam.z < 0.5 ? 120 : cam.z < 1.5 ? 60 : 30;
-    const step = gridWorld * cam.z;
-    if (step >= 16) {
-      const ox = ((-cam.x * cam.z + W / 2) % step + step) % step;
-      const oy = ((-cam.y * cam.z + H / 2) % step + step) % step;
-      ctx.fillStyle = isLight ? 'rgba(9,9,11,0.06)' : 'rgba(255,255,255,0.055)';
-      for (let gx = ox; gx < W; gx += step) {
-        for (let gy = oy; gy < H; gy += step) {
-          ctx.fillRect(gx, gy, 1.4, 1.4);
-        }
-      }
-    }
-
-    const focusId = selectedId || hoveredId;
-    const ripple = computeRipple(focusId);
-    const rels = filteredRels();
-
-    // ---------- ALTITUDE 1: GALAXY VIEW (Multi-Block Planets + Bundled Highways) ----------
-    if (cam.z < 0.55) {
-      const mbEdges = buildMbEdges(rels);
-      for (const e of mbEdges) {
-        const a = mbById.get(e.from), b = mbById.get(e.to);
-        if (!a || !b) continue;
-        const p1 = w2s(a.cx ?? a.x, a.cy ?? a.y);
-        const p2 = w2s(b.cx ?? b.x, b.cy ?? b.y);
-        const mx = (p1.x + p2.x) / 2 - (p2.y - p1.y) * 0.14;
-        const my = (p1.y + p2.y) / 2 + (p2.x - p1.x) * 0.14;
-        const hot = focusId === 'MB:' + e.from || focusId === 'MB:' + e.to;
-        ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y);
-        ctx.quadraticCurveTo(mx, my, p2.x, p2.y);
-        ctx.strokeStyle = hot ? (focusId === 'MB:' + e.to ? HUE_HEX.mint : HUE_HEX.sky) : hexRgba(a.color, focusId ? 0.12 : 0.34);
-        ctx.lineWidth = Math.min(8, 1.5 + e.count * 0.75);
-        ctx.stroke();
-
-        // Flowing photon dot along highway
-        const t = (clock * 0.45 + e.count * 0.17) % 1;
-        const qx = (1 - t) * (1 - t) * p1.x + 2 * (1 - t) * t * mx + t * t * p2.x;
-        const qy = (1 - t) * (1 - t) * p1.y + 2 * (1 - t) * t * my + t * t * p2.y;
-        ctx.beginPath();
-        ctx.arc(qx, qy, hot ? 3.5 : 2.3, 0, Math.PI * 2);
-        ctx.fillStyle = hot ? inkColor : a.color;
-        ctx.fill();
-
-        // Highway count badge
-        ctx.fillStyle = bgColor;
-        ctx.beginPath();
-        ctx.arc(mx, my, 10, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = hot ? HUE_HEX.sky : faintInk;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.fillStyle = inkColor;
-        ctx.font = '600 10px ui-monospace, monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(String(e.count), mx, my);
-      }
-
-      for (const mb of mbNodes) {
-        const p = w2s(mb.cx ?? mb.x, mb.cy ?? mb.y);
-        const pr = Math.max(22, Math.min(54, (22 + Math.sqrt(mb.loc) * 1.9) * cam.z * 1.6));
-        const hot = focusId === 'MB:' + mb.id;
-        // Nebula glow
-        const g = ctx.createRadialGradient(p.x, p.y, pr * 0.2, p.x, p.y, pr * 2.1);
-        g.addColorStop(0, hexRgba(mb.color, hot ? 0.38 : 0.2));
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, pr * 2.1, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, pr, 0, Math.PI * 2);
-        ctx.fillStyle = hexRgba(mb.color, 0.2);
-        ctx.fill();
-        ctx.lineWidth = hot ? 2.6 : 1.5;
-        ctx.strokeStyle = mb.color;
-        ctx.stroke();
-
-        ctx.fillStyle = inkColor;
-        ctx.font = '600 11.5px ui-monospace, monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(mb.id, p.x, p.y - 6);
-        ctx.fillStyle = dimInk;
-        ctx.font = '500 10px -apple-system, Inter, sans-serif';
-        ctx.fillText(`${mb.blockIds.length} blk · ${mb.loc} LOC`, p.x, p.y + 8);
-
-        ctx.fillStyle = inkColor;
-        ctx.font = '600 12px -apple-system, Inter, sans-serif';
-        ctx.fillText(mb.raw.title.slice(0, 34), p.x, p.y + pr + 15);
-      }
-      ctx.restore();
-      drawMinimap();
+      const name = (rid) => { const x = curRegs().find((q) => q.id === rid); return x ? x.title : rid; };
+      const raw = reg.raw;
+      insp.append(
+        h('div.se-insp-hd', null, h('span.se-tag', { style: { color: reg.color, borderColor: reg.color } }, reg.tag || (lens === 'files' ? 'File' : 'Group')), close),
+        h('h3', null, reg.title),
+        reg.sub ? h('p.se-insp-p', null, raw ? raw.core_purpose || reg.sub : reg.sub) : null,
+        raw && raw.architecture_role ? h('p.se-insp-p.dim', null, raw.architecture_role) : null,
+        raw && raw.key_outcomes ? h('div.se-kv', null, h('b', null, 'Produces'), raw.key_outcomes) : null,
+        ins.size ? h('div.se-sec', null, h('div.se-sec-h', null, 'Gets from'),
+          ...Array.from(ins.entries()).sort((a, b) => b[1] - a[1]).map(([rid, n]) => h('button.se-chip.reg', { onclick: () => select({ kind: 'region', id: rid }) }, h('span', null, name(rid)), h('em', null, `${n} link${n > 1 ? 's' : ''}`)))) : null,
+        outs.size ? h('div.se-sec', null, h('div.se-sec-h', null, 'Feeds into'),
+          ...Array.from(outs.entries()).sort((a, b) => b[1] - a[1]).map(([rid, n]) => h('button.se-chip.reg', { onclick: () => select({ kind: 'region', id: rid }) }, h('span', null, name(rid)), h('em', null, `${n} link${n > 1 ? 's' : ''}`)))) : null,
+        h('div.se-sec', null, h('div.se-sec-h', null, `Blocks (${reg.blocks.length})`), ...reg.blocks.map((b) => chipFor(b.id))));
       return;
     }
-
-    // ---------- ALTITUDE 2, 3, 4: CONSTELLATION / SOLAR / CODE LENS ----------
-    // 1) Multi-Block Nebula Auras
-    for (const mb of mbNodes) {
-      const p = w2s(mb.cx ?? mb.x, mb.cy ?? mb.y);
-      const r = (mb.auraR || mb.r) * cam.z;
-      const g = ctx.createRadialGradient(p.x, p.y, r * 0.1, p.x, p.y, r);
-      g.addColorStop(0, hexRgba(mb.color, isLight ? 0.09 : 0.085));
-      g.addColorStop(1, hexRgba(mb.color, 0.01));
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.save();
-      ctx.setLineDash([5, 6]);
-      ctx.strokeStyle = hexRgba(mb.color, focusId === 'MB:' + mb.id ? 0.72 : 0.24);
-      ctx.lineWidth = focusId === 'MB:' + mb.id ? 1.8 : 1;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-
-      // Cluster title crown
-      ctx.fillStyle = mb.color;
-      ctx.font = '600 11px ui-monospace, monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(`${mb.id} · ${mb.raw.title}`, p.x, p.y - r - 6);
-    }
-
-    // 2) Curved Relation Edges
-    for (const r of rels) {
-      const a = nodeById.get(r.from), b = nodeById.get(r.to);
-      if (!a || !b) continue;
-      const isUp = ripple.upEdges.has(r);
-      const isDn = ripple.dnEdges.has(r);
-      const hot = isUp || isDn;
-      if (focusId && !hot && rels.length > 80) continue; // ultra-clean on giant repos
-
-      const p1 = w2s(a.x, a.y);
-      const p2 = w2s(b.x, b.y);
-      if (Math.max(p1.x, p2.x) < -80 || Math.min(p1.x, p2.x) > W + 80 || Math.max(p1.y, p2.y) < -80 || Math.min(p1.y, p2.y) > H + 80) continue;
-
-      const dx = p2.x - p1.x, dy = p2.y - p1.y;
-      const mx = (p1.x + p2.x) / 2 - dy * 0.14;
-      const my = (p1.y + p2.y) / 2 + dx * 0.14;
-
-      ctx.beginPath();
-      ctx.moveTo(p1.x, p1.y);
-      ctx.quadraticCurveTo(mx, my, p2.x, p2.y);
-      if (hot) {
-        ctx.strokeStyle = isUp ? HUE_HEX.mint : HUE_HEX.sky;
-        ctx.lineWidth = 2.1;
-      } else {
-        ctx.strokeStyle = isLight
-          ? `rgba(9,9,11,${focusId ? 0.04 : 0.13})`
-          : `rgba(255,255,255,${focusId ? 0.04 : 0.13})`;
-        ctx.lineWidth = 1.05;
-      }
-      ctx.stroke();
-
-      // Animated directional photon + kind label on active focused edges
-      if (hot) {
-        const t = (clock * 0.72) % 1;
-        const qx = (1 - t) * (1 - t) * p1.x + 2 * (1 - t) * t * mx + t * t * p2.x;
-        const qy = (1 - t) * (1 - t) * p1.y + 2 * (1 - t) * t * my + t * t * p2.y;
-        ctx.beginPath();
-        ctx.arc(qx, qy, 3.2, 0, Math.PI * 2);
-        ctx.fillStyle = isUp ? HUE_HEX.mint : HUE_HEX.sky;
-        ctx.fill();
-
-        if (cam.z >= 0.75) {
-          ctx.fillStyle = isUp ? HUE_HEX.mint : HUE_HEX.sky;
-          ctx.font = '600 9.5px ui-monospace, monospace';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(r.kind, mx, my);
-        }
-      }
-    }
-
-    // 3) Altitude 3 (Solar): Orbiting Sub-Block Moons when zoom >= 1.35
-    if (cam.z >= 1.35) {
-      const alpha = Math.min(1, (cam.z - 1.35) / 0.35);
-      for (const sn of subNodes) {
-        const parent = nodeById.get(sn.parentId);
-        if (!parent) continue;
-        const wx = parent.x + Math.cos(sn.angle) * sn.orbit;
-        const wy = parent.y + Math.sin(sn.angle) * sn.orbit;
-        const p = w2s(wx, wy);
-        const pp = w2s(parent.x, parent.y);
-        if (p.x < -60 || p.x > W + 60 || p.y < -60 || p.y > H + 60) continue;
-
-        ctx.beginPath();
-        ctx.moveTo(pp.x, pp.y);
-        ctx.lineTo(p.x, p.y);
-        ctx.strokeStyle = hexRgba(sn.color, 0.25 * alpha);
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = hexRgba(sn.color, 0.85 * alpha);
-        ctx.fill();
-
-        ctx.fillStyle = isLight ? `rgba(9,9,11,${0.75 * alpha})` : `rgba(245,245,247,${0.78 * alpha})`;
-        ctx.font = '500 10px -apple-system, Inter, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-        ctx.fillText(`${sn.id} ${sn.raw.title.slice(0, 22)}`, p.x, p.y + 7);
-      }
-    }
-
-    // 4) Block Star Nodes (or Altitude 4 Inline Code Lens Cards!)
-    for (const n of nodes) {
-      const p = w2s(n.x, n.y);
-      const sr = Math.max(5, n.r * cam.z);
-      if (p.x < -160 || p.x > W + 160 || p.y < -160 || p.y > H + 160) continue;
-
-      const isSelf = focusId === n.id;
-      const isUp = ripple.upNodes.has(n.id);
-      const isDn = ripple.dnNodes.has(n.id);
-      const isOwnMb = ripple.own && ripple.own.has(n.id);
-      const matchQ = !query || `${n.id} ${n.raw.title} ${n.raw.core_purpose} ${n.raw.codebase_role}`.toLowerCase().includes(query);
-      const bright = isSelf || isUp || isDn || isOwnMb || (!focusId && matchQ);
-      const nodeAlpha = bright ? 1 : (query && !matchQ ? 0.14 : 0.24);
-
-      // Altitude 4: CODE LENS — zoom >= 2.35 transforms focused/visible nodes into crisp live code cards!
-      if (cam.z >= 2.35 && bright) {
-        const cell = cellsByIdx.get(n.raw.cell_index);
-        const lines = cell ? cell.lines.filter((l) => l.n >= n.raw.start_line && l.n <= n.raw.end_line).slice(0, 6) : [];
-        const cw = 270;
-        const ch = 46 + lines.length * 14;
-        const rx = p.x - cw / 2;
-        const ry = p.y - ch / 2;
-        ctx.save();
-        ctx.globalAlpha = Math.min(1, (cam.z - 2.3) / 0.25);
-        ctx.fillStyle = isLight ? '#FFFFFF' : '#0B0B0F';
-        ctx.strokeStyle = isSelf ? n.color : (isUp ? HUE_HEX.mint : isDn ? HUE_HEX.sky : hexRgba(n.color, 0.65));
-        ctx.lineWidth = isSelf ? 2 : 1.2;
-        ctx.beginPath();
-        ctx.roundRect(rx, ry, cw, ch, 10);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = n.color;
-        ctx.font = '600 10.5px ui-monospace, monospace';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.fillText(`${n.id} · ${n.raw.cell_label} (L${n.raw.start_line}–L${n.raw.end_line})`, rx + 10, ry + 8);
-        ctx.fillStyle = inkColor;
-        ctx.font = '600 11.5px -apple-system, Inter, sans-serif';
-        ctx.fillText(n.raw.title.slice(0, 36), rx + 10, ry + 23);
-
-        ctx.fillStyle = dimInk;
-        ctx.font = '400 10px ui-monospace, monospace';
-        lines.forEach((l, li) => {
-          ctx.fillText(`${String(l.n).padStart(3)} ${l.text.slice(0, 36)}`, rx + 10, ry + 42 + li * 14);
-        });
-        ctx.restore();
-        continue;
-      }
-
-      // Standard Obsidian Star Node
-      ctx.save();
-      ctx.globalAlpha = nodeAlpha;
-      if (isSelf || isUp || isDn || n.deg >= 4) {
-        const g = ctx.createRadialGradient(p.x, p.y, sr * 0.2, p.x, p.y, sr * 2.4);
-        const haloC = isUp ? HUE_HEX.mint : isDn ? HUE_HEX.sky : n.color;
-        g.addColorStop(0, hexRgba(haloC, isSelf ? 0.55 : 0.28));
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, sr * 2.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, sr, 0, Math.PI * 2);
-      ctx.fillStyle = isSelf ? n.color : hexRgba(n.color, isLight ? 0.22 : 0.28);
-      ctx.fill();
-      ctx.lineWidth = isSelf ? 2.5 : (isUp || isDn ? 2 : 1.4);
-      ctx.strokeStyle = isUp ? HUE_HEX.mint : isDn ? HUE_HEX.sky : n.color;
-      ctx.stroke();
-
-      // Inner ID inside bigger nodes
-      if (sr >= 11) {
-        ctx.fillStyle = isSelf ? '#000' : inkColor;
-        ctx.font = `600 ${Math.min(11, Math.max(8.5, sr * 0.55))}px ui-monospace, monospace`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(n.id, p.x, p.y);
-      }
-
-      // Smart label de-cluttering (Google Maps style: always show focused/connected, or hub/zoomed-in nodes)
-      const showLabel = isSelf || isUp || isDn || cam.z >= 0.9 || (cam.z >= 0.68 && (nodes.length <= 45 || n.deg >= 3));
-      if (showLabel) {
-        ctx.fillStyle = inkColor;
-        ctx.font = `${isSelf ? '600' : '500'} ${cam.z >= 1.25 ? 11.5 : 10.5}px -apple-system, Inter, sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'top';
-        const txt = sr < 11 ? `${n.id} · ${n.raw.title.slice(0, 22)}` : n.raw.title.slice(0, 26);
-        ctx.fillText(txt, p.x, p.y + sr + 5);
-      }
-      ctx.restore();
-    }
-
-    ctx.restore();
-    drawMinimap();
+    const b = blockById.get(selected.id);
+    if (!b) { insp.hidden = true; return; }
+    const cell = cellsByIdx.get(b.cell_index);
+    const off = cell && A.doc.source_type === 'repo' ? cell.start_line - 1 : 0;
+    const ins = rels.filter((r) => r.to === b.id && visibleRel(r));
+    const outs = rels.filter((r) => r.from === b.id && visibleRel(r));
+    const sys = mbById.get(b.multiblock_id);
+    const code = cell ? cell.lines.filter((l) => l.n >= b.start_line && l.n <= b.end_line) : [];
+    const src = (r) => (r.src === 'code' ? 'in the code' : r.src === 'both' ? 'in the code and the model' : "model's reading");
+    insp.append(
+      h('div.se-insp-hd', null,
+        h('span.se-tag', { style: { color: HUE[b.hue] || HUE.sky, borderColor: HUE[b.hue] || HUE.sky } }, b.id),
+        sys ? h('button.se-tag.link', { onclick: () => { setLens('systems'); select({ kind: 'region', id: 'S:' + sys.id }); } }, sys.title) : null,
+        close),
+      h('h3', null, b.title),
+      h('div.se-where', null, `${b.cell_label} · lines ${b.start_line - off}–${b.end_line - off}`),
+      h('p.se-insp-p', null, b.core_purpose || ''),
+      b.codebase_role ? h('p.se-insp-p.dim', null, b.codebase_role) : null,
+      h('div.se-acts', null,
+        h('button.btn.brand.sm', { onclick: () => onJumpBlock && onJumpBlock(b.id) }, 'Open in code'),
+        h('button.btn.ghost.sm', { onclick: () => fitBlocks(neighbors(b.id), 1.6) }, 'Zoom to its links')),
+      ins.length ? h('div.se-sec', null, h('div.se-sec-h', null, `Gets from (${ins.length})`),
+        ...ins.map((r) => h('div.se-rel', null, chipFor(r.from, (KIND[r.kind] || KIND.feeds).verb, r.kind), r.why ? h('div.se-why', null, r.why, h('span.se-src', null, ' · ' + src(r))) : null))) : null,
+      outs.length ? h('div.se-sec', null, h('div.se-sec-h', null, `Feeds into (${outs.length})`),
+        ...outs.map((r) => h('div.se-rel', null, chipFor(r.to, (KIND[r.kind] || KIND.feeds).verb, r.kind), r.why ? h('div.se-why', null, r.why, h('span.se-src', null, ' · ' + src(r))) : null))) : null,
+      !ins.length && !outs.length ? h('p.se-insp-p.dim', null, 'No links to other blocks were found for this one.') : null,
+      code.length ? h('div.se-sec', null, h('div.se-sec-h', null, `Code (${code.length} lines)`),
+        h('pre.se-code', null, code.slice(0, 18).map((l) => `${String(l.n - off).padStart(4)}  ${l.text}`).join('\n') + (code.length > 18 ? `\n   … ${code.length - 18} more lines` : ''))) : null);
   }
 
-  function drawMinimap() {
-    if (!nodes.length) return;
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const n of nodes) {
-      minX = Math.min(minX, n.x - 80); maxX = Math.max(maxX, n.x + 80);
-      minY = Math.min(minY, n.y - 80); maxY = Math.max(maxY, n.y + 80);
-    }
-    miniBounds = { minX, maxX, minY, maxY };
-    const mw = miniCanvas.width, mh = miniCanvas.height;
-    const isLight = document.documentElement.dataset.theme === 'light';
-    mctx.fillStyle = isLight ? 'rgba(250,250,250,0.92)' : 'rgba(10,10,14,0.9)';
-    mctx.fillRect(0, 0, mw, mh);
+  // ------------------------------------------------------------ ask the map
 
-    const sx = (x) => ((x - minX) / Math.max(1, maxX - minX)) * (mw - 12) + 6;
-    const sy = (y) => ((y - minY) / Math.max(1, maxY - minY)) * (mh - 12) + 6;
-
-    for (const n of nodes) {
-      mctx.fillStyle = selectedId === n.id ? '#FFFFFF' : n.color;
-      mctx.beginPath();
-      mctx.arc(sx(n.x), sy(n.y), selectedId === n.id ? 3 : 1.8, 0, Math.PI * 2);
-      mctx.fill();
+  let lastAsk = null;
+  let asking = false;
+  async function runAsk() {
+    const q = askIn.value.trim();
+    if (!q || asking || !ask) return;
+    asking = true;
+    askGo.classList.add('busy');
+    insp.hidden = false;
+    clear(insp);
+    insp.append(h('div.se-insp-hd', null, h('span.se-tag', { style: { color: HUE.sun, borderColor: HUE.sun } }, 'Ask the map')),
+      h('h3', null, q), h('div.se-thinking', null, h('i'), h('i'), h('i'), ' looking through the blocks'));
+    try {
+      const res = await ask(q);
+      lastAsk = res;
+      askHits = new Map((res.hits || []).map((x, i) => [x.id, i + 1]));
+      selected = null;
+      renderAsk();
+      if (askHits.size) fitBlocks(Array.from(askHits.keys()), 1.15);
+    } catch (e) {
+      clear(insp);
+      insp.append(h('div.se-insp-hd', null, h('span.se-tag', null, 'Ask the map'), h('button.se-insp-x', { onclick: () => clearAsk() }, icon('x', 14))),
+        h('p.se-insp-p', null, (e && e.message) || 'The question could not be answered right now.'));
+    } finally {
+      asking = false;
+      askGo.classList.remove('busy');
+      dirty = true;
     }
-    // Viewport rectangle
-    const tl = s2w(0, 0), br = s2w(W, H);
-    mctx.strokeStyle = HUE_HEX.sky;
-    mctx.lineWidth = 1;
-    mctx.strokeRect(sx(tl.x), sy(tl.y), Math.max(6, sx(br.x) - sx(tl.x)), Math.max(6, sy(br.y) - sy(tl.y)));
+  }
+  function renderAsk() {
+    clear(insp);
+    insp.hidden = false;
+    const res = lastAsk;
+    insp.append(
+      h('div.se-insp-hd', null, h('span.se-tag', { style: { color: HUE.sun, borderColor: HUE.sun } }, res.via === 'model' ? 'Answer' : 'Word matches'),
+        h('button.se-insp-x', { title: 'Clear', onclick: () => clearAsk() }, icon('x', 14))),
+      h('h3', null, res.q),
+      res.answer ? h('p.se-insp-p', null, res.answer) : null,
+      (res.hits || []).length ? h('div.se-sec', null, h('div.se-sec-h', null, `Where to look (${res.hits.length})`),
+        ...res.hits.map((x, i) => h('div.se-rel', null,
+          h('button.se-chip.hit', { onclick: () => { askHits = null; select({ kind: 'block', id: x.id }); fitBlocks(neighbors(x.id)); askIn.value = ''; askClear.hidden = true; } },
+            h('span.se-rank', null, String(i + 1)), h('b', null, x.id), h('span', null, x.title)),
+          h('div.se-why', null, x.why ? x.why + ' · ' : '', h('span.se-src', null, x.where))))) : h('p.se-insp-p.dim', null, 'Nothing in the map matches that. Try other words.'));
+  }
+  function clearAsk() {
+    askHits = null; lastAsk = null;
+    askIn.value = ''; askClear.hidden = true;
+    renderInsp();
+    dirty = true;
   }
 
+  // ------------------------------------------------------------ lifecycle
+
+  ingest(art);
   const ro = new ResizeObserver(() => resize());
-  ro.observe(canvasWrap);
+  ro.observe(stage);
   requestAnimationFrame(() => {
     resize();
-    fitCamera(true);
-    draw();
+    fitAll(true);
+    raf = requestAnimationFrame(frame);
   });
+  const themeObs = new MutationObserver(() => { dirty = true; });
+  themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-  function setSearch(q) {
-    query = (q || '').trim().toLowerCase();
-  }
-  function destroy() {
-    destroyed = true;
-    cancelAnimationFrame(rafId);
-    ro.disconnect();
-  }
-
-  return { el: wrap, setSearch, destroy, flyToNode };
+  return {
+    el,
+    setSearch(q) { query = (q || '').trim().toLowerCase(); dirty = true; },
+    update(next) {
+      const nb = (next.blocks || []).length, nr = (next.relations || []).length, nm = (next.multiblocks || []).length;
+      if (nb === blocks.length && nr === (A.relations || []).length && nm === mbs.length) { A = next; return; }
+      ingest(next);
+      if (selected) renderInsp();
+    },
+    flyToNode(id) { if (blockById.has(id)) { select({ kind: 'block', id }); fitBlocks(neighbors(id)); } },
+    destroy() {
+      destroyed = true;
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      themeObs.disconnect();
+    },
+  };
 }

@@ -7,7 +7,7 @@ import { h, icon } from './dom.js';
 import { createTopbar, MODES } from './shell.js';
 import { createWatch } from './watch.js';
 import { createTalk } from './talk.js';
-import { createCouncil } from './council.js';
+import { createStudy } from './study.js';
 import { createResearch, researchAvailable } from './research.js';
 import { createNirmana } from './nirmana.js';
 import { createDesk } from './desk.js';
@@ -42,7 +42,7 @@ let helloHead = 0, helloSeen = false, pongSeen = false, conn = null, gateEl = nu
 initToken();
 
 // ---------- views ----------
-const views = { codex: createCodex(), research: createResearch(), desk: createDesk(), watch: createWatch(), talk: createTalk(), council: createCouncil(), nirmana: createNirmana() };
+const views = { codex: createCodex(), research: createResearch(), desk: createDesk(), watch: createWatch(), talk: createTalk(), council: createStudy(), nirmana: createNirmana() };
 let topbar = null;
 const archive = createArchive({ onCount: (n) => topbar && topbar.setArchiveCount(n) });
 topbar = createTopbar({
@@ -52,15 +52,24 @@ topbar = createTopbar({
   onArchive: () => archive.toggle(),
   onArchiveHover: () => archive.hoverOpen(),
   onArchiveLeave: () => archive.scheduleClose(),
+  onLogo: () => { archive.setOpen(false, true); if (mode === 'watch') viewToTop(views.watch); else setMode('watch'); },
 });
 const viewsEl = h('main.views', null, Object.values(views).map((v) => v.el));
 const bootStrip = createBoot();
 root.append(topbar.el, bootStrip.el, viewsEl, topbar.tabbar, archive.scrim, archive.drawer);
 for (const [k, v] of Object.entries(views)) { v.el.hidden = true; v.el.dataset.view = k; }
 
+// Pressing the tab you are already on takes that page back to its top (the page and anything scrolled inside it).
+function viewToTop(v) {
+  if (!v) return;
+  if (v.toTop) v.toTop();
+  const scrolled = [v.el, ...v.el.querySelectorAll('*')].filter((e) => e.scrollTop > 0 && e.scrollHeight > e.clientHeight);
+  for (const e of scrolled) e.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 function setMode(next) {
   if (!MODES.includes(next)) next = 'watch';
-  if (next === mode) return;
+  if (next === mode) { viewToTop(views[mode]); return; }
   const prev = mode;
   mode = next;
   store.setUI({ mode });
@@ -82,6 +91,7 @@ const modeFromHash = () => { const m = location.hash.match(/^#\/(codex|research|
 addEventListener('hashchange', () => { const m = modeFromHash(); if (m) setMode(m); });
 
 nav.go = setMode;
+nav.openArchive = () => archive.setOpen(true, true);
 nav.openCodex = (id) => { setMode('codex'); views.codex.openJob && views.codex.openJob(id); };
 nav.openThread = (id) => { setMode('talk'); views.talk.openThreadById && views.talk.openThreadById(id); };
 nav.openMission = (id, tab) => { openDrawer(id, tab); };

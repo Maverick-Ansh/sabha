@@ -1,37 +1,51 @@
-// Code Codex view: 2-agent multi-pass hierarchical code explorer.
-// Agent 1 (Vyakhya) -> tappable disclosure triangle beside EVERY line of code (zero clutter until tapped).
-// Agent 2 (Rachana) -> multi-pass dynamic functional brackets + nested sub-blocks + Multi-Blocks + cross-bracket links.
+// Code Codex: give it a GitHub repo, a file (PDF, notebook, source) or pasted code.
+// Agent 1 (Vyakhya) explains lines: a ▸ beside every line of the files set to "Lines".
+// Agent 2 (Rachana) maps everything picked: blocks, the systems they form, and how they connect.
+// From GitHub you choose, file by file, Off, Overview (mapped) or Lines (mapped and explained line by line).
 
 import { h, icon, clear, replace } from './dom.js';
 import { get, post, del, enc, getToken } from './api.js';
 import { subscribe } from './store.js';
 import { createConstellation } from './constellation.js';
 
-const HUE_VAR = {
-  sky: 'var(--sky)',
-  mint: 'var(--mint)',
-  lilac: 'var(--lilac)',
-  sun: 'var(--sun)',
-  rose: 'var(--rose)',
-  coral: 'var(--coral)',
-};
+const HUE_VAR = { sky: 'var(--sky)', mint: 'var(--mint)', lilac: 'var(--lilac)', sun: 'var(--sun)', rose: 'var(--rose)', coral: 'var(--coral)' };
 const hueOf = (x) => HUE_VAR[x] || 'var(--sky)';
+const LANG_HUE = { python: 'sky', javascript: 'sun', typescript: 'sky', html: 'coral', css: 'lilac', scss: 'lilac', rust: 'coral', go: 'mint', c: 'lilac', cpp: 'lilac', cuda: 'mint', java: 'sun', kotlin: 'lilac', bash: 'mint', verilog: 'rose', markdown: 'rose', json: 'sun', yaml: 'rose', toml: 'rose' };
+const VERB = { feeds: 'feeds', invokes: 'calls', configures: 'configures', defines: 'defines for', patches: 'patches', evaluates: 'evaluates', validates: 'validates', reuses: 'uses', contrasts: 'contrasts with' };
+const LIMIT_TOTAL = 60000, LIMIT_LINES = 12000;
+const fmtN = (n) => Number(n || 0).toLocaleString('en-US');
+const store = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k) || 'null'); localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } return null; };
+
+function fmtSecs(s) {
+  if (s < 90) return 'about a minute';
+  const m = Math.round(s / 60);
+  return m < 60 ? `about ${m} min` : `about ${Math.floor(m / 60)} h ${m % 60} min`;
+}
 
 export function createCodex() {
   let active = false;
   let jobs = [];
-  let modelsInfo = { deep: '', reader: '' };
+  let models = { deep: '', reader: '', same: false, demo: false };
   let selectedId = null;
-  let art = null; // full artifact JSON for selectedId
-  let subView = 'code'; // 'code' | 'tree' | 'relations' | 'see'
+  let art = null;
+  let subView = 'code'; // code | overview | relations | see
   let constellationInst = null;
   let search = '';
-  let showPaste = false;
+  let source = store('sabha.codex.source') || 'github';
+  let seats = store('sabha.codex.seats') || { line_explainer: 'auto', architect: 'auto' };
   let pendingFile = null;
-  let busyUpload = false;
+  let busy = false;
   let refreshTimer = 0;
+  let openFile = null;      // repo code view: path of the open file
+  let relFilter = 'all';    // relations view: all | code | model
+  const openSys = new Set();  // overview: systems showing all their blocks
 
-  // Interactive toggle state (preserved across live updates!)
+  // GitHub picker state
+  let scan = null;
+  let picks = new Map();    // path -> 'lines' | 'map'
+  const openDirs = new Set(['']);
+  let pickFilter = '';
+
   const openLoc = new Set();
   const openBlk = new Set();
   const openMb = new Set();
@@ -39,67 +53,313 @@ export function createCodex() {
 
   const el = h('section.view.cx-view');
 
-  // --- Top bar ---
-  const modelPill = h('span.cx-pill', null, '2 Agents');
+  // ------------------------------------------------------------ header + intake
+
+  const modelPill = h('span.cx-pill', null, '2 agents');
   const header = h('div.cx-top', null,
     h('div', null,
       h('h2', null, 'Code Codex'),
-      h('div.cx-sub', null, 'Drop a PDF, notebook, or code file — Vyakhya explains every LOC (▸) while Rachana dynamically brackets blocks & multi-blocks across passes.')),
+      h('div.cx-sub', null, 'Give it a GitHub repo, a notebook, a PDF or some code. Vyakhya explains the lines you pick; Rachana maps how everything connects.')),
     modelPill);
 
-  // --- Intake / Upload card ---
-  const fileLabel = h('span.cx-drop-name', null, 'Choose PDF, .ipynb, or source file…');
+  const srcBtns = {};
+  const srcSeg = h('div.cx-src', null, ...[['github', 'GitHub repo'], ['file', 'File'], ['paste', 'Paste code']].map(([k, label]) => {
+    srcBtns[k] = h('button', { class: 'cx-src-b', onclick: () => setSource(k) }, label);
+    return srcBtns[k];
+  }));
+
+  // GitHub
+  const ghIn = h('input.cx-gh-in', {
+    placeholder: 'github.com/owner/repo, or a link to a folder or a file in it',
+    value: store('sabha.codex.lastRepo') || '',
+    onkeydown: (e) => { if (e.key === 'Enter') openRepo(); },
+  });
+  const ghBtn = h('button.btn.brand', { onclick: () => openRepo() }, 'Open repo');
+  const ghPanel = h('div.cx-panel', null,
+    h('div.cx-gh-row', null, h('span.cx-gh-ic', null, icon('layers', 16)), ghIn, ghBtn),
+    h('div.cx-hint', null, 'Public repos open straight away. A private one needs a GitHub token saved in your profile.'));
+
+  // File
+  const fileLabel = h('span.cx-drop-name', null, 'Choose a PDF, a .ipynb notebook, or a source file');
   const fileInput = h('input', {
     type: 'file',
-    accept: '.pdf,.ipynb,.py,.js,.ts,.tsx,.jsx,.c,.cpp,.h,.cu,.rs,.go,.java,.sh,.md,.txt',
-    onchange: () => {
-      pendingFile = fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
-      fileLabel.textContent = pendingFile
-        ? `${pendingFile.name} (${(pendingFile.size / (1024 * 1024)).toFixed(2)} MB)`
-        : 'Choose PDF, .ipynb, or source file…';
-    },
+    accept: '.pdf,.ipynb,.py,.js,.ts,.tsx,.jsx,.c,.cpp,.h,.cu,.rs,.go,.java,.sh,.md,.txt,.v,.sv,.kt,.swift,.rb,.php',
+    onchange: () => { pendingFile = fileInput.files && fileInput.files[0] ? fileInput.files[0] : null; paintFile(); },
   });
+  const paintFile = () => {
+    fileLabel.textContent = pendingFile ? `${pendingFile.name} (${(pendingFile.size / 1048576).toFixed(2)} MB)` : 'Choose a PDF, a .ipynb notebook, or a source file';
+  };
   const dropZone = h('label.cx-drop', {
     ondragover: (e) => { e.preventDefault(); dropZone.classList.add('drag'); },
     ondragleave: () => dropZone.classList.remove('drag'),
     ondrop: (e) => {
       e.preventDefault();
       dropZone.classList.remove('drag');
-      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
-        pendingFile = e.dataTransfer.files[0];
-        fileLabel.textContent = `${pendingFile.name} (${(pendingFile.size / (1024 * 1024)).toFixed(2)} MB)`;
-      }
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) { pendingFile = e.dataTransfer.files[0]; paintFile(); }
     },
   }, icon('file', 16), fileLabel, h('span.cx-drop-hint', null, 'PDF · ipynb · code'), fileInput);
+  const cellStartIn = h('input.cx-num', { type: 'number', min: 0, placeholder: '0' });
+  const cellEndIn = h('input.cx-num', { type: 'number', min: 0, placeholder: 'all' });
+  const filePanel = h('div.cx-panel', null, dropZone,
+    h('div.cx-opts', null, h('span', null, 'Only some cells (handy for a 100-page PDF):'), h('span', null, 'from'), cellStartIn, h('span', null, 'to'), cellEndIn));
 
-  const startBtn = h('button.btn.brand', { onclick: () => handleStart() }, icon('spark', 15), 'Analyze with 2 Agents');
-  const pasteToggle = h('button.btn.ghost', {
-    onclick: () => { showPaste = !showPaste; pasteArea.hidden = !showPaste; },
-  }, 'Paste code');
-  const cellStartIn = h('input.cx-num', { type: 'number', min: 0, placeholder: '0', title: 'Optional start cell index' });
-  const cellEndIn = h('input.cx-num', { type: 'number', min: 0, placeholder: 'all', title: 'Optional end cell index' });
-  const pasteArea = h('textarea.cx-paste', { hidden: true, placeholder: 'Paste code or notebook transcript here…' });
-  const intakeErr = h('div', { style: { color: 'var(--coral)', fontSize: '12px', marginTop: '8px' }, hidden: true });
+  // Paste
+  const pasteArea = h('textarea.cx-paste', { placeholder: 'Paste code, a script, or a notebook transcript' });
+  const pastePanel = h('div.cx-panel', null, pasteArea);
 
-  const intakeCard = h('div.cx-intake', null,
-    h('div.cx-intake-row', null, dropZone, pasteToggle, startBtn),
-    h('div.cx-opts', null,
-      h('span', null, 'Cell range (optional, great for sampling 100+ page PDFs):'),
-      h('span', null, 'from'), cellStartIn,
-      h('span', null, 'to'), cellEndIn),
-    pasteArea,
-    intakeErr);
+  // Seats (which model each agent runs on)
+  const seatSel = {};
+  const seatRow = h('div.cx-seats');
+  function paintSeats() {
+    clear(seatRow);
+    if (models.demo) { seatRow.append(h('span.cx-seat-note', null, 'Demo mode: the agents use mock models.')); return; }
+    if (!models.deep && !models.reader) { seatRow.append(h('span.cx-seat-note', null, 'No model is loaded yet. Codex will wait for one.')); return; }
+    if (models.same) { seatRow.append(h('span.cx-seat-note', null, `One model is loaded (${models.deep}); both agents share it.`)); return; }
+    const opts = (agent) => {
+      const s = h('select.cx-seat-s', { onchange: () => { seats[agent] = s.value; store('sabha.codex.seats', seats); } },
+        h('option', { value: 'auto' }, 'Auto: share both'),
+        h('option', { value: 'deep' }, `deep · ${models.deep}`),
+        h('option', { value: 'reader' }, `reader · ${models.reader}`));
+      s.value = seats[agent] || 'auto';
+      seatSel[agent] = s;
+      return s;
+    };
+    seatRow.append(
+      h('label.cx-seat', null, h('span', null, 'Vyakhya (lines) on'), opts('line_explainer')),
+      h('label.cx-seat', null, h('span', null, 'Rachana (map) on'), opts('architect')),
+      h('span.cx-seat-note', { title: 'Auto starts each agent on its own model and lets it borrow the other one whenever that one is idle.' }, 'Auto keeps both models busy.'));
+  }
 
+  const startBtn = h('button.btn.brand', { onclick: () => handleStart() }, icon('spark', 15), 'Analyze');
+  const intakeErr = h('div.cx-err', { hidden: true });
+  const goRow = h('div.cx-go', null, intakeErr, startBtn);
+  const picker = h('div.cx-pick', { hidden: true });
+
+  const intakeCard = h('div.cx-intake', null, srcSeg, ghPanel, filePanel, pastePanel, seatRow, goRow);
   const jobsBar = h('div.cx-jobs');
   const workspace = h('div');
+  el.append(header, intakeCard, picker, jobsBar, workspace);
 
-  el.append(header, intakeCard, jobsBar, workspace);
+  function setSource(k) {
+    source = k;
+    store('sabha.codex.source', k);
+    for (const [key, b] of Object.entries(srcBtns)) b.classList.toggle('on', key === k);
+    ghPanel.hidden = k !== 'github';
+    filePanel.hidden = k !== 'file';
+    pastePanel.hidden = k !== 'paste';
+    goRow.hidden = k === 'github';
+    picker.hidden = k !== 'github' || !scan;
+    setErr('');
+  }
 
-  // --- Helpers ---
   function setErr(msg) {
     intakeErr.textContent = msg || '';
     intakeErr.hidden = !msg;
   }
+
+  // ------------------------------------------------------------ GitHub: open + pick
+
+  async function openRepo() {
+    const url = ghIn.value.trim();
+    if (!url || busy) return;
+    busy = true;
+    setErr('');
+    ghBtn.disabled = true;
+    replace(ghBtn, h('span.cx-spin'), 'Listing files…');
+    try {
+      const res = await post('/api/codex/repo/scan', { url });
+      store('sabha.codex.lastRepo', url);
+      scan = res;
+      picks = new Map();
+      for (const p of res.suggested || []) picks.set(p, 'map');
+      for (const p of res.suggested_lines || []) picks.set(p, 'lines');
+      openDirs.clear();
+      openDirs.add('');
+      autoOpen();
+      pickFilter = '';
+      renderPicker();
+      picker.hidden = false;
+      requestAnimationFrame(() => picker.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    } catch (e) {
+      const m = String((e && e.message) || e);
+      ghPanel.after(intakeErr);
+      setErr(m);
+    } finally {
+      busy = false;
+      ghBtn.disabled = false;
+      replace(ghBtn, 'Open repo');
+    }
+  }
+
+  function autoOpen() {
+    // open the folders that hold picked files, as long as the list stays short
+    const dirs = new Set();
+    for (const p of picks.keys()) {
+      const parts = p.split('/');
+      for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/'));
+    }
+    const top = new Set(scan.files.map((f) => f.path.split('/')[0]));
+    if (top.size + dirs.size * 6 < 260) for (const d of dirs) openDirs.add(d);
+  }
+
+  function tree() {
+    const root = { name: '', path: '', dirs: new Map(), files: [] };
+    for (const f of scan.files) {
+      const parts = f.path.split('/');
+      let node = root;
+      for (let i = 0; i < parts.length - 1; i++) {
+        const p = parts.slice(0, i + 1).join('/');
+        if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { name: parts[i], path: p, dirs: new Map(), files: [] });
+        node = node.dirs.get(parts[i]);
+      }
+      node.files.push(f);
+    }
+    return root;
+  }
+  const allFiles = (node) => [...node.files, ...Array.from(node.dirs.values()).flatMap(allFiles)];
+  const codeLike = (f) => f.ok && ['source', 'notebook', 'test'].includes(f.kind);
+
+  function modeSeg(cur, onSet, disabled) {
+    const b = (m, label, title) => h('button', {
+      class: 'cx-mode-b' + (cur === m ? ' on ' + m : ''),
+      disabled: disabled || null,
+      title,
+      onclick: (e) => { e.stopPropagation(); onSet(m); },
+    }, label);
+    return h('div.cx-mode', null,
+      b('off', 'Off', 'Leave this out'),
+      b('map', 'Overview', 'Rachana maps it into blocks and systems'),
+      b('lines', 'Lines', 'Also explain every line'));
+  }
+
+  function setPick(path, m) {
+    if (m === 'off') picks.delete(path); else picks.set(path, m);
+  }
+
+  function renderPicker() {
+    const oldTree = picker.querySelector('.cx-tree');
+    const keepScroll = oldTree ? oldTree.scrollTop : 0;   // a click on a mode must not throw the list back to the top
+    clear(picker);
+    if (!scan) return;
+    const byPath = new Map(scan.files.map((f) => [f.path, f]));
+    let mapF = 0, mapL = 0, linF = 0, linL = 0;
+    for (const [p, m] of picks) {
+      const f = byPath.get(p);
+      if (!f) continue;
+      if (m === 'lines') { linF++; linL += f.est_lines; } else { mapF++; mapL += f.est_lines; }
+    }
+    const total = mapL + linL;
+    const over = total > LIMIT_TOTAL ? `That is about ${fmtN(total)} lines; keep it under ${fmtN(LIMIT_TOTAL)}.`
+      : linL > LIMIT_LINES ? `About ${fmtN(linL)} lines are set to Lines; keep that under ${fmtN(LIMIT_LINES)} and use Overview for the rest.` : '';
+    // measured on the dual 9B box (nanoGPT, 290 lines explained + 800 mapped: 376 s): both agents run side by side,
+    // so the slower one sets the time. Line by line ~1.2 lines/s, the map ~5 lines/s.
+    const secs = 40 + Math.max(linL / 1.2, total / 5);
+
+    const filterIn = h('input.cx-pick-filter', {
+      placeholder: 'Filter files',
+      value: pickFilter,
+      oninput: (e) => { pickFilter = e.target.value; paintRows(); },
+    });
+    const rows = h('div.cx-tree');
+    const quick = (label, fn, title) => h('button.cx-chip-b', { title, onclick: () => { fn(); renderPicker(); } }, label);
+
+    picker.append(
+      h('div.cx-pick-hd', null,
+        h('div.cx-pick-t', null,
+          h('strong', null, `${scan.owner}/${scan.repo}`),
+          h('span.cx-pick-ref', null, `${scan.ref} · ${String(scan.sha || '').slice(0, 7)}`),
+          scan.prefix ? h('span.cx-pick-ref', null, `${scan.prefix}/`) : null,
+          h('span.cx-pick-meta', null, `${fmtN(scan.files.length)} files${scan.truncated ? ' (list cut short)' : ''} · listed in ${scan.seconds}s`)),
+        h('div.cx-pick-acts', null,
+          quick('Suggested', () => { picks = new Map(); for (const p of scan.suggested || []) picks.set(p, 'map'); for (const p of scan.suggested_lines || []) picks.set(p, 'lines'); }, 'A sensible first pick: the main source files'),
+          quick('All source', () => { for (const f of scan.files) if (f.ok && (f.kind === 'source' || f.kind === 'notebook') && !picks.has(f.path)) picks.set(f.path, 'map'); }, 'Every source file (tests, docs and vendored code stay out)'),
+          quick('Clear', () => { picks = new Map(); }, 'Pick nothing'),
+          filterIn)),
+      h('div.cx-pick-legend', null,
+        h('span', null, h('b.map', null, 'Overview'), ' Rachana maps the file: its blocks, the system each belongs to, and its links.'),
+        h('span', null, h('b.lines', null, 'Lines'), ' the same, and Vyakhya explains every line.')),
+      rows,
+      h('div.cx-pick-ft', null,
+        h('div.cx-pick-sum', null,
+          h('span', null, h('b.map', null, String(mapF)), ` overview · ~${fmtN(mapL)} lines`),
+          h('span', null, h('b.lines', null, String(linF)), ` line by line · ~${fmtN(linL)} lines`),
+          total ? h('span.cx-pick-eta', null, `${fmtSecs(secs)} on this box`) : null,
+          over ? h('span.cx-pick-over', null, over) : null),
+        h('button.btn.brand', {
+          disabled: !picks.size || !!over || busy || null,
+          onclick: () => startRepo(),
+        }, icon('spark', 15), picks.size ? `Analyze ${picks.size} file${picks.size > 1 ? 's' : ''}` : 'Pick some files')));
+
+    function fileRow(f, depth, showPath) {
+      const cur = picks.get(f.path) || 'off';
+      return h('div', { class: 'cx-row file' + (cur !== 'off' ? ' picked ' + cur : '') + (f.ok ? '' : ' na'), style: { '--d': depth } },
+        modeSeg(cur, (m) => { setPick(f.path, m); renderPicker(); }, !f.ok),
+        h('span.cx-ldot', { style: { background: hueOf(LANG_HUE[f.lang] || 'sky') } }),
+        h('span.cx-row-n', { title: f.path }, showPath ? f.path : f.path.split('/').pop()),
+        f.kind !== 'source' ? h('span.cx-kind', null, f.kind) : null,
+        h('span.cx-row-m', null, f.ok ? `~${fmtN(f.est_lines)} lines` : f.why));
+    }
+
+    function paintRows() {
+      clear(rows);
+      const q = pickFilter.trim().toLowerCase();
+      if (q) {
+        const hits = scan.files.filter((f) => f.path.toLowerCase().includes(q)).slice(0, 400);
+        if (!hits.length) rows.append(h('div.cx-row.empty', null, 'No file matches.'));
+        hits.forEach((f) => rows.append(fileRow(f, 0, true)));
+        return;
+      }
+      const walk = (node, depth) => {
+        const dirs = Array.from(node.dirs.values()).sort((a, b) => a.name.localeCompare(b.name));
+        for (const d of dirs) {
+          const files = allFiles(d);
+          const pickedN = files.filter((f) => picks.has(f.path)).length;
+          const targets = files.filter(codeLike).length ? files.filter(codeLike) : files.filter((f) => f.ok);
+          const modes = new Set(targets.map((f) => picks.get(f.path) || 'off'));
+          const cur = modes.size === 1 ? [...modes][0] : 'mixed';
+          const isOpen = openDirs.has(d.path);
+          rows.append(h('div', {
+            class: 'cx-row dir' + (pickedN ? ' has' : ''), style: { '--d': depth },
+            onclick: () => { if (openDirs.has(d.path)) openDirs.delete(d.path); else openDirs.add(d.path); paintRows(); },
+          },
+          modeSeg(cur, (m) => { for (const f of targets) setPick(f.path, m); renderPicker(); }, !targets.length),
+          h('span.cx-caret', null, isOpen ? '▾' : '▸'),
+          h('span.cx-row-n', null, d.name + '/'),
+          h('span.cx-row-m', null, pickedN ? `${pickedN} of ${files.length} picked` : `${files.length} files`)));
+          if (isOpen) walk(d, depth + 1);
+        }
+        for (const f of node.files.sort((a, b) => a.path.localeCompare(b.path))) rows.append(fileRow(f, depth, false));
+      };
+      walk(tree(), 0);
+    }
+    paintRows();
+    rows.scrollTop = keepScroll;
+  }
+
+  async function startRepo() {
+    if (busy || !scan) return;
+    busy = true;
+    setErr('');
+    try {
+      const files = Array.from(picks.entries()).map(([path, mode]) => ({ path, mode }));
+      const created = await post('/api/codex', { repo: { scan_id: scan.id, files }, seats });
+      selectedId = created.id;
+      openFile = null;
+      subView = 'code';
+      scan = null;
+      picker.hidden = true;
+      await refreshList();
+      await loadJob(created.id);
+      requestAnimationFrame(() => jobsBar.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    } catch (e) {
+      picker.append(intakeErr);
+      setErr(String((e && e.message) || e));
+    } finally {
+      busy = false;
+    }
+  }
+
+  // ------------------------------------------------------------ file / paste start
 
   async function uploadFile(file) {
     const headers = { 'Content-Type': 'application/octet-stream' };
@@ -112,85 +372,88 @@ export function createCodex() {
   }
 
   async function handleStart() {
-    if (busyUpload) return;
+    if (busy) return;
+    goRow.prepend(intakeErr);
     setErr('');
     const cs = cellStartIn.value.trim() !== '' ? Number(cellStartIn.value) : null;
     const ce = cellEndIn.value.trim() !== '' ? Number(cellEndIn.value) : null;
     try {
-      busyUpload = true;
+      busy = true;
       startBtn.disabled = true;
-      let payload = {};
-      if (pendingFile) {
-        startBtn.textContent = 'Uploading…';
+      let payload;
+      if (source === 'file') {
+        if (!pendingFile) { setErr('Choose a file first.'); return; }
+        replace(startBtn, h('span.cx-spin'), 'Uploading…');
         const up = await uploadFile(pendingFile);
         payload = { upload_id: up.upload_id, title: pendingFile.name };
-      } else if (pasteArea.value.trim()) {
-        payload = { code: pasteArea.value, title: 'Pasted codebase' };
+        if (cs != null && Number.isFinite(cs)) payload.cell_start = cs;
+        if (ce != null && Number.isFinite(ce)) payload.cell_end = ce;
       } else {
-        setErr('Pick a PDF / .ipynb / code file (or paste code) first.');
-        return;
+        if (!pasteArea.value.trim()) { setErr('Paste some code first.'); return; }
+        payload = { code: pasteArea.value, title: 'Pasted code' };
       }
-      if (cs != null && Number.isFinite(cs)) payload.cell_start = cs;
-      if (ce != null && Number.isFinite(ce)) payload.cell_end = ce;
-      startBtn.textContent = 'Extracting & launching agents…';
+      payload.seats = seats;
+      replace(startBtn, h('span.cx-spin'), 'Starting the agents…');
       const created = await post('/api/codex', payload);
       pendingFile = null;
       fileInput.value = '';
-      fileLabel.textContent = 'Choose PDF, .ipynb, or source file…';
+      paintFile();
       pasteArea.value = '';
-      showPaste = false;
-      pasteArea.hidden = true;
       selectedId = created.id;
+      subView = 'code';
       await refreshList();
       await loadJob(created.id);
     } catch (e) {
-      setErr(e.message || String(e));
+      setErr(String((e && e.message) || e));
     } finally {
-      busyUpload = false;
+      busy = false;
       startBtn.disabled = false;
-      replace(startBtn, icon('spark', 15), 'Analyze with 2 Agents');
+      replace(startBtn, icon('spark', 15), 'Analyze');
     }
   }
+
+  // ------------------------------------------------------------ jobs
 
   async function refreshList() {
     try {
       const res = await get('/api/codex');
       jobs = res.jobs || [];
-      modelsInfo = res.models || modelsInfo;
-      const mLabel = modelsInfo.deep || modelsInfo.reader || 'waiting for models';
-      modelPill.textContent = `2 Agents · ${mLabel}`;
+      models = res.models || models;
+      modelPill.textContent = models.demo ? '2 agents · demo' : models.same ? `2 agents · ${models.deep}` : models.deep ? `2 agents · ${models.deep} + ${models.reader}` : '2 agents · waiting for a model';
+      paintSeats();
       renderJobsBar();
       if (!selectedId && jobs.length) {
-        selectedId = jobs[0].id;
+        const last = store('sabha.codex.job');   // a reload comes back to the job you had open
+        selectedId = jobs.some((j) => j.id === last) ? last : jobs[0].id;
         await loadJob(selectedId);
       } else if (!jobs.length) {
         art = null;
         renderWorkspace();
       }
-    } catch { /* offline or unauth */ }
+    } catch { /* offline or not signed in */ }
   }
 
   async function loadJob(id) {
     if (!id) return;
     selectedId = id;
+    store('sabha.codex.job', id);
     renderJobsBar();
     try {
       const next = await get(`/api/codex/${enc(id)}`);
       const firstLoad = !art || art.id !== next.id;
       art = next;
       if (firstLoad) {
-        openLoc.clear();
-        openBlk.clear();
-        openMb.clear();
-        openOut.clear();
+        openLoc.clear(); openBlk.clear(); openMb.clear(); openOut.clear();
+        openFile = null;
         for (const m of (art.multiblocks || [])) openMb.add(m.id);
-      } else {
-        // Auto-open any newly synthesized multi-blocks
-        for (const m of (art.multiblocks || [])) {
-          if (openMb.size === 0) openMb.add(m.id);
-        }
+      } else if (!openMb.size) {
+        for (const m of (art.multiblocks || [])) openMb.add(m.id);
       }
-      if (subView === 'see' && !firstLoad && constellationInst) return;
+      if (subView === 'see' && !firstLoad && constellationInst) {
+        constellationInst.update(art);
+        paintAgents();
+        return;
+      }
       renderWorkspace();
     } catch { /* ignore */ }
   }
@@ -202,31 +465,40 @@ export function createCodex() {
       if (!active) return;
       await refreshList();
       if (selectedId) await loadJob(selectedId);
-    }, 800);
+    }, 900);
   }
 
   function renderJobsBar() {
     clear(jobsBar);
     for (const j of jobs) {
-      const chip = h('button', {
+      const done = j.counts ? j.counts.lines_done : 0, tot = j.counts ? j.counts.lines_total : 0;
+      jobsBar.appendChild(h('button', {
         class: 'cx-job-chip' + (j.id === selectedId ? ' active' : ''),
+        'data-id': j.id,
+        title: j.note || j.title,
         onclick: () => loadJob(j.id),
       },
       h('span', { class: 'cx-dot ' + (j.status || '') }),
+      j.source_type === 'repo' ? h('span.cx-job-k', null, icon('layers', 12)) : null,
       h('span.cx-jname', null, j.title),
-      h('span.mono', { style: { fontSize: '10.5px', opacity: '.75' } }, `${j.counts ? j.counts.lines_done : 0}/${j.counts ? j.counts.lines_total : 0}`));
-      jobsBar.appendChild(chip);
+      h('span.mono.cx-job-n', null, j.source_type === 'repo' ? `${j.files || 0} files` : `${done}/${tot}`)));
     }
   }
 
-  function hideSePop() {
+  function hideSee() {
     if (constellationInst) { constellationInst.destroy(); constellationInst = null; }
   }
 
+  const isRepo = () => art && art.doc && art.doc.source_type === 'repo';
+  const cellOf = (idx) => ((art && art.doc && art.doc.cells) || []).find((c) => c.index === idx);
+  const fileOfCell = (c) => (c && (c.path || c.label)) || '';
+
   function jumpToBlock(bid) {
-    hideSePop();
+    hideSee();
+    const b = (art.blocks || []).find((x) => x.id === bid);
     subView = 'code';
     openBlk.add(bid);
+    if (b && isRepo()) openFile = fileOfCell(cellOf(b.cell_index));
     renderWorkspace();
     requestAnimationFrame(() => {
       const target = document.getElementById('cx-blk-' + bid);
@@ -244,410 +516,434 @@ export function createCodex() {
     window.open(tok ? `${path}${sep}token=${enc(tok)}` : path, '_blank');
   }
 
-  // --- Workspace renderer ---
+  // ------------------------------------------------------------ workspace
+
+  const agentsHost = h('div');
+  function paintAgents() {
+    clear(agentsHost);
+    if (!art) return;
+    const ag1 = (art.agents && art.agents.line_explainer) || {};
+    const ag2 = (art.agents && art.agents.architect) || {};
+    const p1 = ag1.status === 'off' ? 0 : ag1.total ? Math.min(100, Math.round(((ag1.done || 0) / ag1.total) * 100)) : 0;
+    const p2 = ag2.status === 'done' ? 100 : ag2.pass === 3 ? 90 : ag2.pass === 2 ? 75 : ag2.total ? Math.min(68, Math.round(((ag2.done || 0) / ag2.total) * 68)) : 5;
+    // calls per seat: which GPU's model did the work ("deep" / "reader")
+    const used = (u) => (u && Object.keys(u).length ? Object.entries(u).map(([k, v]) => `${k.replace(/^.*\((deep|reader)\)$/, '$1')} ×${fmtN(v)}`).join(' · ') : '');
+    const card = (hue, name, sub, model, det, pct, u, state) => h('div', { class: 'cx-ag ' + (state || ''), style: { '--ag-h': hue } },
+      h('div.cx-ag-top', null, h('span.cx-ag-name', null, name, h('em', null, sub)), h('span.cx-ag-model', { title: model }, model)),
+      h('div.cx-ag-det', null, det),
+      h('div.cx-bar-track', null, h('div.cx-bar-fill', { style: { width: pct + '%' } })),
+      u ? h('div.cx-ag-used', null, 'calls: ' + u) : null);
+    agentsHost.append(h('div.cx-agents', null,
+      card('var(--sky)', ag1.name || 'Vyakhya', 'explains lines', ag1.model || '',
+        ag1.status === 'off' ? 'No file is set to Lines. Open a file and press "Explain every line" to add one.' : `${ag1.detail || ag1.status || ''} · ${fmtN(ag1.done || 0)}/${fmtN(ag1.total || 0)} lines`, p1, used(ag1.used), ag1.status),
+      card('var(--lilac)', ag2.name || 'Rachana', 'maps the code', ag2.model || '', ag2.detail || ag2.status || '', p2, used(ag2.used), ag2.status)));
+    if (art.status === 'failed' || (art.note && art.status !== 'done' && /wait/i.test(art.note))) {
+      agentsHost.append(h('div', { class: 'cx-note ' + (art.status === 'failed' ? 'bad' : '') }, art.error || art.note));
+    }
+  }
+
   function renderWorkspace() {
     const savedScroll = el.scrollTop;
     const activeSearch = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('cx-search');
     const selStart = activeSearch ? document.activeElement.selectionStart : null;
+    hideSee();
     clear(workspace);
     if (!art) {
       workspace.appendChild(h('div.cx-empty', null,
-        h('div', { style: { fontSize: '15px', fontWeight: '600', color: 'var(--ink)', marginBottom: '6px' } }, 'No Code Codex artifact yet'),
-        h('div', null, 'Upload one of your long PDFs (with code cells & outputs) or a .ipynb notebook above. Vyakhya & Rachana will dissect it into a tappable line → block → multi-block artifact.')));
+        h('div.cx-empty-t', null, 'Nothing analysed yet'),
+        h('div', null, 'Open a GitHub repo above and pick its files, or drop a notebook, a PDF with code, or a source file. You get every picked line explained, the blocks and systems the code forms, and a map of how they connect.')));
       return;
     }
-
     const doc = art.doc || { cells: [], stats: {} };
     const stats = doc.stats || {};
-    const ag1 = (art.agents && art.agents.line_explainer) || {};
-    const ag2 = (art.agents && art.agents.architect) || {};
-    const p1 = ag1.total ? Math.min(100, Math.round(((ag1.done || 0) / ag1.total) * 100)) : 0;
-    const p2 = ag2.status === 'done' ? 100
-      : ag2.pass === 3 ? 90
-      : ag2.pass === 2 ? 75
-      : ag2.total ? Math.min(68, Math.round(((ag2.done || 0) / ag2.total) * 68)) : 5;
+    paintAgents();
+    workspace.appendChild(agentsHost);
 
-    // 1) 2-Agent Live Status Cards
-    workspace.appendChild(h('div.cx-agents', null,
-      h('div.cx-ag', { style: { '--ag-h': 'var(--sky)' } },
-        h('div.cx-ag-top', null,
-          h('span.cx-ag-name', null, `Agent 1 · ${ag1.name || 'Vyakhya'} (LOC Explainer)`),
-          h('span.cx-ag-model', null, ag1.model || '')),
-        h('div.cx-ag-det', null, `${ag1.detail || ag1.status || ''} · ${ag1.done || 0}/${ag1.total || 0} LOC`),
-        h('div.cx-bar-track', null, h('div.cx-bar-fill', { style: { width: p1 + '%' } }))),
-      h('div.cx-ag', { style: { '--ag-h': 'var(--lilac)' } },
-        h('div.cx-ag-top', null,
-          h('span.cx-ag-name', null, `Agent 2 · ${ag2.name || 'Rachana'} (Multi-Pass Architect)`),
-          h('span.cx-ag-model', null, ag2.model || '')),
-        h('div.cx-ag-det', null, ag2.detail || ag2.status || ''),
-        h('div.cx-bar-track', null, h('div.cx-bar-fill', { style: { width: p2 + '%' } })))));
-
-    // 2) Toolbar (View Switch, Search, Expand/Collapse, Pause/Resume, Artifact Export)
     const searchInput = h('input.cx-search', {
       value: search,
-      placeholder: 'Search LOC, blocks, outputs…',
+      placeholder: 'Search code, blocks, explanations',
       oninput: (e) => {
         search = e.target.value;
         if (subView === 'see' && constellationInst) constellationInst.setSearch(search);
         else renderBody();
       },
     });
-    const viewBtn = (id, label) => h('button', {
-      class: 'btn' + (subView === id ? ' brand' : ' ghost'),
-      onclick: () => { subView = id; renderWorkspace(); },
-    }, label);
-
+    const viewBtn = (id, label) => h('button', { class: 'cx-tab' + (subView === id ? ' on' : ''), onclick: () => { subView = id; renderWorkspace(); } }, label);
     const actions = [];
     if (art.status === 'running' || art.status === 'queued') {
-      actions.push(h('button.btn.ghost', { onclick: async () => { await post(`/api/codex/${enc(art.id)}/stop`); await loadJob(art.id); } }, icon('stop', 13), 'Pause'));
+      actions.push(h('button.btn.ghost.sm', { onclick: async () => { await post(`/api/codex/${enc(art.id)}/stop`); await loadJob(art.id); } }, icon('stop', 13), 'Pause'));
     } else if (art.status === 'paused' || art.status === 'failed') {
-      actions.push(h('button.btn.brand', { onclick: async () => { await post(`/api/codex/${enc(art.id)}/resume`); await loadJob(art.id); } }, icon('play', 13), 'Resume'));
+      actions.push(h('button.btn.brand.sm', { onclick: async () => { await post(`/api/codex/${enc(art.id)}/resume`); await loadJob(art.id); } }, icon('play', 13), 'Resume'));
+    }
+    if (['done', 'paused', 'failed'].includes(art.status) && (art.blocks || []).length) {
+      actions.push(h('button.btn.ghost.sm', {
+        title: 'Redo the systems and links over the blocks already found (line explanations stay)',
+        onclick: async () => {
+          if (!confirm('Rebuild the map? The systems and links are made again; the line explanations stay.')) return;
+          await post(`/api/codex/${enc(art.id)}/remap`);
+          await loadJob(art.id);
+        },
+      }, icon('refresh', 13), 'Rebuild map'));
     }
     actions.push(
-      h('button.btn.ghost', { onclick: () => openArtifactUrl(`/api/codex/${enc(art.id)}/artifact.html`) }, icon('eye', 14), 'Open Artifact'),
-      h('button.btn.ghost', { onclick: () => openArtifactUrl(`/api/codex/${enc(art.id)}/artifact.html?download=1`) }, 'HTML'),
-      h('button.btn.ghost', { onclick: () => openArtifactUrl(`/api/codex/${enc(art.id)}/artifact.json`) }, 'JSON'),
-      h('button.btn.ghost', {
-        title: 'Delete artifact',
+      h('button.btn.ghost.sm', { title: 'A single HTML file that works offline', onclick: () => openArtifactUrl(`/api/codex/${enc(art.id)}/artifact.html`) }, icon('eye', 14), 'Artifact'),
+      h('button.btn.ghost.sm', { onclick: () => openArtifactUrl(`/api/codex/${enc(art.id)}/artifact.json`) }, 'JSON'),
+      h('button.btn.ghost.sm.icon', {
+        title: 'Delete this analysis',
         onclick: async () => {
-          if (!confirm(`Delete Codex artifact "${art.title}"?`)) return;
+          if (!confirm(`Delete the Codex analysis "${art.title}"?`)) return;
           await del(`/api/codex/${enc(art.id)}`);
           selectedId = null; art = null;
           await refreshList();
         },
-      }, icon('trash', 14)),
-    );
-
+      }, icon('trash', 14)));
+    const nRel = (art.relations || []).length;
     workspace.appendChild(h('div.cx-toolbar', null,
-      h('div.cx-toolbar-g', null,
-        viewBtn('code', `Code + Brackets (${stats.cells || 0})`),
-        viewBtn('tree', `Multi-Blocks (${(art.multiblocks || []).length})`),
-        viewBtn('relations', `Relations (${(art.relations || []).length})`),
+      h('div.cx-tabs', null,
+        viewBtn('code', isRepo() ? `Code · ${stats.files || 0} files` : `Code · ${stats.cells || 0} cells`),
+        viewBtn('overview', `Overview · ${(art.multiblocks || []).length} systems`),
+        viewBtn('relations', `Relations · ${nRel}`),
         viewBtn('see', 'SeeEverything')),
-      h('div.cx-toolbar-g', null,
-        searchInput,
-        h('button.btn.ghost', {
-          onclick: () => { openLoc.clear(); openBlk.clear(); openOut.clear(); renderBody(); },
-        }, 'Collapse all'),
-        ...actions)));
+      h('div.cx-toolbar-g', null, searchInput, ...actions)));
 
     const bodyHost = h('div');
     workspace.appendChild(bodyHost);
-
-    function renderBody() {
-      hideSePop();
-      clear(bodyHost);
-      if (subView === 'tree') {
-        bodyHost.appendChild(renderTreeView());
-      } else if (subView === 'relations') {
-        bodyHost.appendChild(renderRelationsView());
-      } else if (subView === 'see') {
-        bodyHost.appendChild(renderSeeEverything());
-      } else {
-        bodyHost.appendChild(renderCodeSplit());
-      }
-    }
-
     const blockById = new Map((art.blocks || []).map((b) => [b.id, b]));
     const mbById = new Map((art.multiblocks || []).map((m) => [m.id, m]));
+    const lex = art.line_explanations || {};
+    const q = () => search.trim().toLowerCase();
 
-    // --- View A: Hierarchy Tree (Multi-Blocks -> Blocks) ---
-    function renderTreeView() {
+    function renderBody() {
+      hideSee();
+      clear(bodyHost);
+      if (subView === 'overview') bodyHost.appendChild(renderOverview());
+      else if (subView === 'relations') bodyHost.appendChild(renderRelations());
+      else if (subView === 'see') bodyHost.appendChild(renderSee());
+      else bodyHost.appendChild(isRepo() ? renderRepoCode() : renderCodeSplit());
+    }
+
+    const archCard = () => (art.architecture ? h('div.cx-arch', null,
+      h('div.cx-side-h', null, 'The whole codebase'),
+      h('h3', null, art.architecture.headline || art.title),
+      h('p', null, art.architecture.summary || '')) : null);
+
+    // --- Overview: systems and their blocks
+    const SYS_PEEK = 6;
+    function renderOverview() {
       const wrap = h('div');
-      if (art.architecture) {
-        wrap.appendChild(h('div.cx-arch', null,
-          h('div.cx-side-h', null, 'Global Architecture · Pass 2 Synthesis'),
-          h('h3', null, art.architecture.headline || art.title),
-          h('p', null, art.architecture.summary || '')));
-      }
+      const a = archCard();
+      if (a) wrap.appendChild(a);
       const mbs = art.multiblocks || [];
       if (!mbs.length) {
-        wrap.appendChild(h('div.cx-empty', null, 'Agent 2 (Rachana) is still running Pass 1 / Pass 2 to build Multi-Blocks…'));
+        wrap.appendChild(h('div.cx-empty', null, 'Rachana is still reading the code. The systems appear after its second pass.'));
         return wrap;
       }
+      const grid = h('div.cx-sys-grid');
       for (const mb of mbs) {
         const kids = (mb.block_ids || []).map((bid) => blockById.get(bid)).filter(Boolean);
-        wrap.appendChild(h('div.cx-tree-card', { style: { '--h': hueOf(mb.hue) } },
-          h('div.cx-tree-hd', null,
-            h('span.cx-pill', { style: { borderColor: hueOf(mb.hue), color: hueOf(mb.hue) } }, mb.id),
-            h('strong', { style: { fontSize: '15px' } }, mb.title),
-            h('span.cx-blk-span', { style: { marginLeft: 'auto' } }, `${kids.length} brackets · L${mb.start_line}–L${mb.end_line}`)),
+        const files = Array.from(new Set(kids.map((b) => (b.cell_label || '').split(' · ')[0])));
+        const outs = new Map();
+        for (const r of art.relations || []) {
+          const fb = blockById.get(r.from), tb = blockById.get(r.to);
+          if (fb && tb && fb.multiblock_id === mb.id && tb.multiblock_id !== mb.id) outs.set(tb.multiblock_id, (outs.get(tb.multiblock_id) || 0) + 1);
+        }
+        grid.appendChild(h('div.cx-sys', { style: { '--h': hueOf(mb.hue) } },
+          h('div.cx-sys-hd', null, h('span.cx-pill', { style: { borderColor: hueOf(mb.hue), color: hueOf(mb.hue) } }, mb.id),
+            h('span.cx-blk-span', null, `${kids.length} block${kids.length === 1 ? '' : 's'}${isRepo() ? ` · ${files.length} file${files.length > 1 ? 's' : ''}` : ''}`)),
+          h('h4', null, mb.title),
           h('p.cx-blk-p', null, mb.core_purpose || ''),
           mb.architecture_role ? h('p.cx-blk-p.muted', null, mb.architecture_role) : null,
-          mb.key_outcomes ? h('div.cx-kv', { style: { marginTop: '6px' } }, h('div.cx-kv-k', null, 'Key Outcomes'), mb.key_outcomes) : null,
-          (mb.relations || []).length ? h('div.cx-rels', null, (mb.relations || []).map((r) =>
-            h('span.cx-pill', null, `→ ${r.kind} ${r.target}: ${r.why}`))) : null,
-          h('div.cx-tree-kids', null, kids.map((b) =>
-            h('button.cx-tree-blk', { style: { '--h': hueOf(b.hue) }, onclick: () => jumpToBlock(b.id) },
-              h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '4px' } },
-                h('span.cx-pill', { style: { borderColor: hueOf(b.hue), color: hueOf(b.hue) } }, b.id),
-                h('span.cx-blk-span', null, `${b.cell_label} · L${b.start_line}–L${b.end_line}`)),
-              h('div', { style: { fontWeight: '600', fontSize: '13px', marginBottom: '3px' } }, b.title),
-              h('div', { style: { fontSize: '12px', color: 'var(--ink-2)' } }, b.codebase_role || b.core_purpose))))));
+          mb.key_outcomes ? h('div.cx-kv', null, h('div.cx-kv-k', null, 'Produces'), mb.key_outcomes) : null,
+          outs.size ? h('div.cx-sys-to', null, h('span', null, 'Feeds into'), ...Array.from(outs.entries()).map(([id, n]) => h('span.cx-pill', { style: { color: hueOf((mbById.get(id) || {}).hue) } }, `${(mbById.get(id) || {}).title || id} · ${n}`))) : null,
+          isRepo() ? h('div.cx-sys-files', null, ...files.slice(0, 8).map((f) => h('button.cx-file-chip', { onclick: () => { openFile = f; subView = 'code'; renderWorkspace(); } }, f.split('/').pop())), files.length > 8 ? h('span.cx-blk-span', null, `+${files.length - 8}`) : null) : null,
+          // a big system shows its first blocks; the rest open on request so the grid stays readable
+          h('div.cx-tree-kids', null, (openSys.has(mb.id) ? kids : kids.slice(0, SYS_PEEK)).map((b) => h('button.cx-tree-blk', { style: { '--h': hueOf(b.hue) }, onclick: () => jumpToBlock(b.id) },
+            h('div.cx-tb-hd', null, h('span.cx-bid', null, b.id), h('span.cx-blk-span', null, isRepo() ? (b.cell_label || '').split('/').pop() : b.cell_label)),
+            h('div.cx-tb-t', null, b.title),
+            h('div.cx-tb-p', null, b.codebase_role || b.core_purpose)))),
+          kids.length > SYS_PEEK ? h('button.cx-chip-b.cx-sys-more', {
+            onclick: () => { if (openSys.has(mb.id)) openSys.delete(mb.id); else openSys.add(mb.id); renderBody(); },
+          }, openSys.has(mb.id) ? 'Show fewer' : `Show all ${kids.length} blocks`) : null));
       }
+      wrap.appendChild(grid);
       return wrap;
     }
 
-    // --- View B: Cross-Bracket Relations ---
-    function renderRelationsView() {
+    // --- Relations
+    function renderRelations() {
       const wrap = h('div');
       const rels = art.relations || [];
       if (!rels.length) {
-        wrap.appendChild(h('div.cx-empty', null, 'Cross-bracket relations will appear after Agent 2 finishes Pass 2.'));
+        wrap.appendChild(h('div.cx-empty', null, 'Relations appear when Rachana finishes its second pass.'));
         return wrap;
       }
-      const q = search.trim().toLowerCase();
+      const nCode = rels.filter((r) => r.src === 'code' || r.src === 'both').length;
+      const f = (id, label) => h('button', { class: 'cx-chip-b' + (relFilter === id ? ' on' : ''), onclick: () => { relFilter = id; renderBody(); } }, label);
+      wrap.appendChild(h('div.cx-rel-bar', null,
+        f('all', `All · ${rels.length}`), f('code', `Seen in the code · ${nCode}`), f('model', `The model's reading · ${rels.length - nCode}`),
+        h('span.cx-rel-help', null, 'Solid marks are links the code itself shows (a call, a shared name). Dashed ones are the model\'s reading.')));
+      const qq = q();
+      const list = h('div.cx-rel-list');
       for (const r of rels) {
-        const fb = blockById.get(r.from);
-        const tb = blockById.get(r.to);
+        const proven = r.src === 'code' || r.src === 'both';
+        if (relFilter === 'code' && !proven) continue;
+        if (relFilter === 'model' && proven) continue;
+        const fb = blockById.get(r.from), tb = blockById.get(r.to);
         const text = `${r.from} ${r.to} ${r.kind} ${r.why} ${fb ? fb.title : ''} ${tb ? tb.title : ''}`.toLowerCase();
-        if (q && !text.includes(q)) continue;
-        wrap.appendChild(h('div.cx-rel-row', null,
+        if (qq && !text.includes(qq)) continue;
+        list.appendChild(h('div', { class: 'cx-rel-row' + (proven ? ' proven' : '') },
           h('button.cx-rel-pill', { onclick: () => jumpToBlock(r.from) }, h('strong', null, r.from), fb ? ` ${fb.title}` : ''),
-          h('span.cx-pill', { style: { color: 'var(--sky)', borderColor: 'var(--sky)' } }, `— ${r.kind} →`),
+          h('span', { class: 'cx-rel-k k-' + r.kind }, VERB[r.kind] || r.kind),
           h('button.cx-rel-pill', { onclick: () => jumpToBlock(r.to) }, h('strong', null, r.to), tb ? ` ${tb.title}` : ''),
-          h('span', { style: { color: 'var(--ink-2)', flex: '1 1 240px' } }, r.why)));
+          h('span.cx-rel-why', null, r.why || ''),
+          h('span', { class: 'cx-src ' + (r.src || 'model') }, r.src === 'code' ? 'code' : r.src === 'both' ? 'code + model' : 'model')));
       }
+      wrap.appendChild(list);
       return wrap;
     }
 
-    // --- View D: SeeEverything (Obsidian 60fps Semantic Zoom Constellation) ---
-    function renderSeeEverything() {
-      const blocks = art.blocks || [];
-      if (!blocks.length) {
-        return h('div.cx-empty', null, 'Agent 2 (Rachana) is still building brackets — SeeEverything lights up as soon as blocks arrive.');
+    // --- SeeEverything
+    function renderSee() {
+      if (!(art.blocks || []).length) {
+        return h('div.cx-empty', null, 'The map lights up as soon as Rachana brackets the first blocks.');
       }
       constellationInst = createConstellation({
         art,
         search,
         onJumpBlock: (bid) => jumpToBlock(bid),
+        ask: (question) => post(`/api/codex/${enc(art.id)}/find`, { q: question }),
       });
       return constellationInst.el;
     }
 
-    // --- View C: Code + Tappable LOC Triangles + Dynamic Nested Brackets ---
-    function renderCodeSplit() {
-      const q = search.trim().toLowerCase();
+    // --- Code: a repo, one file at a time
+    function renderRepoCode() {
+      const files = (doc.repo && doc.repo.files) || [];
+      const cellsByPath = new Map();
+      for (const c of doc.cells || []) {
+        const p = fileOfCell(c);
+        if (!cellsByPath.has(p)) cellsByPath.set(p, []);
+        cellsByPath.get(p).push(c);
+      }
+      const blocksByCell = new Map();
+      for (const b of art.blocks || []) {
+        if (!blocksByCell.has(b.cell_index)) blocksByCell.set(b.cell_index, []);
+        blocksByCell.get(b.cell_index).push(b);
+      }
+      const qq = q();
+      const hitFile = (path) => {
+        if (!qq) return true;
+        if (path.toLowerCase().includes(qq)) return true;
+        return (cellsByPath.get(path) || []).some((c) => c.lines.some((l) => l.text.toLowerCase().includes(qq) || ((lex[String(l.n)] || {}).detail || '').toLowerCase().includes(qq))
+          || (blocksByCell.get(c.index) || []).some((b) => `${b.title} ${b.core_purpose}`.toLowerCase().includes(qq)));
+      };
+      const shown = files.filter((f) => hitFile(f.path));
+      if (!openFile || !cellsByPath.has(openFile)) openFile = (shown[0] || files[0] || {}).path;
 
-      // Sidebar: Hierarchy navigator (Multi-Blocks -> Blocks, or Pass-1 blocks while running)
       const side = h('aside.cx-side');
-      side.appendChild(h('div.cx-side-h', null, 'Hierarchy · Multi-Blocks → Brackets'));
+      side.appendChild(h('div.cx-side-h', null, `Files · ${files.length}`));
+      let lastDir = null;
+      for (const f of shown) {
+        const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
+        if (dir !== lastDir) { side.appendChild(h('div.cx-side-dir', null, dir ? dir + '/' : '(top level)')); lastDir = dir; }
+        const cells = cellsByPath.get(f.path) || [];
+        const nb = cells.reduce((s, c) => s + (blocksByCell.get(c.index) || []).length, 0);
+        const explain = cells.some((c) => c.explain);
+        const isOpen = f.path === openFile;
+        side.appendChild(h('button', { class: 'cx-file' + (isOpen ? ' on' : ''), onclick: () => { openFile = f.path; renderBody(); el.scrollTo({ top: bodyHost.offsetTop - 80, behavior: 'smooth' }); } },
+          h('span.cx-ldot', { style: { background: hueOf(LANG_HUE[f.lang] || 'sky') } }),
+          h('span.cx-file-n', null, f.path.split('/').pop()),
+          explain ? h('span.cx-file-b.lines', { title: 'Explained line by line' }, 'lines') : null,
+          h('span.cx-file-c', null, nb ? `${nb}` : '')));
+        if (isOpen) {
+          for (const c of cells) for (const b of blocksByCell.get(c.index) || []) {
+            side.appendChild(h('button.cx-blk-jump', { style: { '--h': hueOf(b.hue) }, onclick: () => jumpToBlock(b.id) },
+              h('span.cx-bdot'), h('span.cx-bid', null, b.id), h('span.cx-bt', null, b.title)));
+          }
+        }
+      }
+      if (!shown.length) side.appendChild(h('div.cx-mb-desc', null, 'No file matches the search.'));
+
+      const main = h('div.cx-main');
+      const cells = cellsByPath.get(openFile) || [];
+      const fmeta = files.find((f) => f.path === openFile) || {};
+      const explain = cells.some((c) => c.explain);
+      const lines = cells.reduce((s, c) => s + c.lines.length, 0);
+      const ghUrl = doc.repo ? `${doc.repo.url}/blob/${doc.repo.sha}/${openFile}` : '';
+      const ag1 = (art.agents && art.agents.line_explainer) || {};
+      const queued = (art.explain_queue || []).some((i) => cells.some((c) => c.index === i));
+      main.appendChild(h('div.cx-file-hd', null,
+        h('div.cx-crumbs', null, ...String(openFile || '').split('/').map((p, i, a) => h('span', { class: i === a.length - 1 ? 'last' : '' }, p))),
+        h('div.cx-file-meta', null,
+          h('span.cx-blk-span', null, `${fmtN(lines)} lines · ${fmeta.lang || ''}`),
+          explain ? h('span.cx-file-b.lines', null, 'explained line by line')
+            : h('button.btn.ghost.sm', {
+              disabled: queued || null,
+              title: 'Ask Vyakhya to explain every line of this file',
+              onclick: async (e) => {
+                e.target.disabled = true;
+                await post(`/api/codex/${enc(art.id)}/explain`, { cells: cells.map((c) => c.index) });
+                await loadJob(art.id);
+              },
+            }, icon('spark', 13), queued || (ag1.status === 'running' && cells.some((c) => c.explain)) ? 'Explaining…' : 'Explain every line'),
+          ghUrl ? h('a.btn.ghost.sm', { href: ghUrl, target: '_blank', rel: 'noopener' }, 'Open on GitHub ↗') : null)));
+      for (const c of cells) main.appendChild(renderCell(c, blocksByCell.get(c.index) || [], true, cells.length > 1));
+      return h('div.cx-split', null, side, main);
+    }
+
+    // --- Code: a notebook / PDF / pasted code, every cell in order
+    function renderCodeSplit() {
+      const qq = q();
+      const side = h('aside.cx-side');
+      side.appendChild(h('div.cx-side-h', null, 'Systems and blocks'));
       const mbs = art.multiblocks || [];
       if (mbs.length) {
         for (const mb of mbs) {
           const isOpen = openMb.has(mb.id);
           const kids = (mb.block_ids || []).map((bid) => blockById.get(bid)).filter(Boolean);
           side.appendChild(h('div.cx-mb-nav', { style: { '--h': hueOf(mb.hue) } },
-            h('button.cx-mb-btn', {
-              onclick: () => { if (openMb.has(mb.id)) openMb.delete(mb.id); else openMb.add(mb.id); renderBody(); },
-            },
-            h('span', { style: { color: hueOf(mb.hue), width: '14px', flex: 'none' } }, isOpen ? '▾' : '▸'),
-            h('div', null,
-              h('div.cx-mb-title', null, `${mb.id} · ${mb.title}`),
-              h('div.cx-mb-meta', null, `${kids.length} brackets · L${mb.start_line}–L${mb.end_line}`))),
-            isOpen ? h('div.cx-mb-kids', null,
-              mb.core_purpose ? h('div.cx-mb-desc', null, mb.core_purpose) : null,
-              kids.map((b) => h('button.cx-blk-jump', {
-                style: { '--h': hueOf(b.hue) },
-                onclick: () => jumpToBlock(b.id),
-              }, h('span.cx-bdot'), h('span.cx-bid', null, b.id), h('span.cx-bt', null, b.title)))) : null));
+            h('button.cx-mb-btn', { onclick: () => { if (openMb.has(mb.id)) openMb.delete(mb.id); else openMb.add(mb.id); renderBody(); } },
+              h('span', { style: { color: hueOf(mb.hue), width: '14px', flex: 'none' } }, isOpen ? '▾' : '▸'),
+              h('div', null, h('div.cx-mb-title', null, mb.title), h('div.cx-mb-meta', null, `${mb.id} · ${kids.length} blocks`))),
+            isOpen ? h('div.cx-mb-kids', null, kids.map((b) => h('button.cx-blk-jump', { style: { '--h': hueOf(b.hue) }, onclick: () => jumpToBlock(b.id) },
+              h('span.cx-bdot'), h('span.cx-bid', null, b.id), h('span.cx-bt', null, b.title)))) : null));
         }
       } else if ((art.blocks || []).length) {
-        side.appendChild(h('div.cx-mb-desc', null, 'Pass 1 brackets (Multi-Blocks build in Pass 2):'));
+        side.appendChild(h('div.cx-mb-desc', null, 'Blocks so far (systems come in the second pass):'));
         for (const b of art.blocks) {
-          side.appendChild(h('button.cx-blk-jump', {
-            style: { '--h': hueOf(b.hue) },
-            onclick: () => jumpToBlock(b.id),
-          }, h('span.cx-bdot'), h('span.cx-bid', null, b.id), h('span.cx-bt', null, b.title)));
+          side.appendChild(h('button.cx-blk-jump', { style: { '--h': hueOf(b.hue) }, onclick: () => jumpToBlock(b.id) }, h('span.cx-bdot'), h('span.cx-bid', null, b.id), h('span.cx-bt', null, b.title)));
         }
-      } else {
-        side.appendChild(h('div.cx-mb-desc', null, 'Waiting for Agent 2 (Rachana) Pass 1 brackets…'));
-      }
+      } else side.appendChild(h('div.cx-mb-desc', null, 'Waiting for Rachana\'s first blocks…'));
 
-      // Main code stream
-      const mainCol = h('div');
-      if (art.architecture) {
-        mainCol.appendChild(h('div.cx-arch', null,
-          h('div.cx-side-h', null, 'Global Architecture · Agent 2 Multi-Pass'),
-          h('h3', null, art.architecture.headline || art.title),
-          h('p', null, art.architecture.summary || '')));
-      }
-
+      const main = h('div.cx-main');
+      const a = archCard();
+      if (a) main.appendChild(a);
       const blocksByCell = new Map();
-      for (const b of (art.blocks || [])) {
+      for (const b of art.blocks || []) {
         if (!blocksByCell.has(b.cell_index)) blocksByCell.set(b.cell_index, []);
         blocksByCell.get(b.cell_index).push(b);
       }
-      const lex = art.line_explanations || {};
-
-      for (const cell of (doc.cells || [])) {
+      for (const cell of doc.cells || []) {
         const cBlocks = blocksByCell.get(cell.index) || [];
-        if (q) {
-          const hit = (cell.title || '').toLowerCase().includes(q)
-            || cell.lines.some((l) => l.text.toLowerCase().includes(q) || ((lex[String(l.n)] && lex[String(l.n)].detail) || '').toLowerCase().includes(q))
-            || cBlocks.some((b) => `${b.title} ${b.core_purpose} ${b.codebase_role}`.toLowerCase().includes(q));
+        if (qq) {
+          const hit = (cell.title || '').toLowerCase().includes(qq)
+            || cell.lines.some((l) => l.text.toLowerCase().includes(qq) || ((lex[String(l.n)] && lex[String(l.n)].detail) || '').toLowerCase().includes(qq))
+            || cBlocks.some((b) => `${b.title} ${b.core_purpose} ${b.codebase_role}`.toLowerCase().includes(qq));
           if (!hit) continue;
         }
-
-        const blockStart = new Map(cBlocks.map((b) => [b.start_line, b]));
-        const subStart = new Map();
-        for (const b of cBlocks) {
-          for (const sb of (b.sub_blocks || [])) subStart.set(sb.start_line, { sb, b });
-        }
-        const blockForLine = (n) => cBlocks.find((b) => n >= b.start_line && n <= b.end_line);
-
-        const codeArea = h('div.cx-code-area');
-
-        for (const ln of cell.lines) {
-          const bStart = blockStart.get(ln.n);
-          if (bStart) {
-            codeArea.appendChild(renderBlockBanner(bStart, mbById.get(bStart.multiblock_id)));
-          }
-          const ss = subStart.get(ln.n);
-          if (ss) {
-            codeArea.appendChild(h('div.cx-sub-strip', { style: { '--h': hueOf(ss.b.hue) } },
-              h('strong', null, `${ss.sb.id || ''} ${ss.sb.title}`), ' — ', ss.sb.purpose || ''));
-          }
-
-          const blk = blockForLine(ln.n);
-          const ex = lex[String(ln.n)];
-          const hasText = ln.text.trim().length > 0;
-          const match = q && (ln.text.toLowerCase().includes(q) || (ex && ex.detail.toLowerCase().includes(q)));
-          codeArea.appendChild(renderLocRow(ln, blk, ex, hasText, match));
-        }
-
-        const cellCard = h('article.cx-cell', null,
-          h('div.cx-cell-hd', null,
-            h('div.cx-cell-left', null,
-              h('span.cx-pill', null, cell.label),
-              h('span.cx-cell-title', null, cell.title)),
-            h('div.cx-cell-right', null,
-              h('span.cx-blk-span', null, `L${cell.start_line}–L${cell.end_line} · p.${cell.page_start}`),
-              h('button.btn.ghost', {
-                style: { padding: '3px 9px', fontSize: '11px' },
-                onclick: () => {
-                  const anyOpen = cell.lines.some((l) => openLoc.has(l.n));
-                  for (const l of cell.lines) {
-                    if (anyOpen) openLoc.delete(l.n);
-                    else if (lex[String(l.n)]) openLoc.add(l.n);
-                  }
-                  renderBody();
-                },
-              }, 'Toggle cell LOC'))),
-          codeArea);
-
-        if (cell.output) {
-          const outOpen = openOut.has(cell.index);
-          const outPre = h('pre.cx-out-pre', { hidden: !outOpen }, cell.output);
-          const outBtn = h('button.cx-out-btn', {
-            onclick: () => {
-              if (openOut.has(cell.index)) openOut.delete(cell.index); else openOut.add(cell.index);
-              const nowOpen = openOut.has(cell.index);
-              outPre.hidden = !nowOpen;
-              outBtn.textContent = `${nowOpen ? '▾' : '▸'} Execution Output (${cell.output_lines} lines)`;
-            },
-          }, `${outOpen ? '▾' : '▸'} Execution Output (${cell.output_lines} lines)`);
-          cellCard.appendChild(h('div.cx-out', null, outBtn, outPre));
-        }
-
-        mainCol.appendChild(cellCard);
+        main.appendChild(renderCell(cell, cBlocks, false, true));
       }
-
-      return h('div.cx-split', null, side, mainCol);
+      return h('div.cx-split', null, side, main);
     }
 
-    function renderBlockBanner(b, mb) {
+    function renderCell(cell, cBlocks, local, withHead) {
+      const qq = q();
+      const off = local ? cell.start_line - 1 : 0;
+      const blockStart = new Map(cBlocks.map((b) => [b.start_line, b]));
+      const subStart = new Map();
+      for (const b of cBlocks) for (const sb of b.sub_blocks || []) subStart.set(sb.start_line, { sb, b });
+      const blockForLine = (n) => cBlocks.find((b) => n >= b.start_line && n <= b.end_line);
+      const codeArea = h('div.cx-code-area');
+      for (const ln of cell.lines) {
+        const bStart = blockStart.get(ln.n);
+        if (bStart) codeArea.appendChild(renderBlockBanner(bStart, mbById.get(bStart.multiblock_id), off));
+        const ss = subStart.get(ln.n);
+        if (ss) codeArea.appendChild(h('div.cx-sub-strip', { style: { '--h': hueOf(ss.b.hue) } }, h('strong', null, `${ss.sb.id || ''} ${ss.sb.title}`), ' — ', ss.sb.purpose || ''));
+        const ex = lex[String(ln.n)];
+        const match = qq && (ln.text.toLowerCase().includes(qq) || (ex && (ex.detail || '').toLowerCase().includes(qq)));
+        codeArea.appendChild(renderLocRow(ln, blockForLine(ln.n), ex, ln.text.trim().length > 0, match, off, cell.explain !== false));
+      }
+      const card = h('article.cx-cell', null,
+        withHead ? h('div.cx-cell-hd', null,
+          h('div.cx-cell-left', null, h('span.cx-pill', null, local ? cell.label.split(' · ').pop() : cell.label), h('span.cx-cell-title', null, cell.title)),
+          h('div.cx-cell-right', null,
+            h('span.cx-blk-span', null, local ? `${cell.lines.length} lines` : `L${cell.start_line}–L${cell.end_line} · p.${cell.page_start}`),
+            cell.explain !== false ? h('button.btn.ghost.sm', {
+              onclick: () => {
+                const anyOpen = cell.lines.some((l) => openLoc.has(l.n));
+                for (const l of cell.lines) { if (anyOpen) openLoc.delete(l.n); else if (lex[String(l.n)]) openLoc.add(l.n); }
+                renderBody();
+              },
+            }, 'Open all lines') : null)) : null,
+        codeArea);
+      if (cell.output) {
+        const outOpen = openOut.has(cell.index);
+        const outPre = h('pre.cx-out-pre', { hidden: !outOpen }, cell.output);
+        const outBtn = h('button.cx-out-btn', {
+          onclick: () => {
+            if (openOut.has(cell.index)) openOut.delete(cell.index); else openOut.add(cell.index);
+            const now = openOut.has(cell.index);
+            outPre.hidden = !now;
+            outBtn.textContent = `${now ? '▾' : '▸'} Output (${cell.output_lines} lines)`;
+          },
+        }, `${outOpen ? '▾' : '▸'} Output (${cell.output_lines} lines)`);
+        card.appendChild(h('div.cx-out', null, outBtn, outPre));
+      }
+      return card;
+    }
+
+    function renderBlockBanner(b, mb, off) {
       const cardHost = h('div');
       const tri = h('span.cx-blk-tri', null, openBlk.has(b.id) ? '▾' : '▸');
-
       function paintCard() {
         clear(cardHost);
         const isOpen = openBlk.has(b.id);
         tri.textContent = isOpen ? '▾' : '▸';
         if (!isOpen) return;
         const kvs = [];
-        if ((b.inputs || []).length) kvs.push(h('div.cx-kv', null, h('div.cx-kv-k', null, 'Inputs'), b.inputs.join(', ')));
-        if ((b.outputs || []).length) kvs.push(h('div.cx-kv', null, h('div.cx-kv-k', null, 'Outputs'), b.outputs.join(', ')));
-        if (b.output_evidence) kvs.push(h('div.cx-kv', null, h('div.cx-kv-k', null, 'Execution Output Link'), b.output_evidence));
-
+        if ((b.inputs || []).length) kvs.push(h('div.cx-kv', null, h('div.cx-kv-k', null, 'Takes'), b.inputs.join(', ')));
+        if ((b.outputs || []).length) kvs.push(h('div.cx-kv', null, h('div.cx-kv-k', null, 'Gives'), b.outputs.join(', ')));
+        if (b.output_evidence) kvs.push(h('div.cx-kv', null, h('div.cx-kv-k', null, 'Seen in the output'), b.output_evidence));
         const relEls = [];
-        for (const r of (b.upstream || [])) {
-          relEls.push(h('button.cx-rel-pill', { onclick: () => jumpToBlock(r.id) },
-            `← ${r.kind} from `, h('strong', null, r.id), ` (${r.title}): ${r.why}`));
-        }
-        for (const r of (b.downstream || [])) {
-          relEls.push(h('button.cx-rel-pill', { onclick: () => jumpToBlock(r.id) },
-            `→ ${r.kind} `, h('strong', null, r.id), ` (${r.title}): ${r.why}`));
-        }
-
+        for (const r of b.upstream || []) relEls.push(h('button.cx-rel-pill', { onclick: () => jumpToBlock(r.id) }, `← ${VERB[r.kind] || r.kind} from `, h('strong', null, r.id), ` ${r.title}: ${r.why}`));
+        for (const r of b.downstream || []) relEls.push(h('button.cx-rel-pill', { onclick: () => jumpToBlock(r.id) }, `→ ${VERB[r.kind] || r.kind} `, h('strong', null, r.id), ` ${r.title}: ${r.why}`));
         cardHost.appendChild(h('div.cx-blk-card', null,
-          h('p.cx-blk-p', null, h('strong', null, 'Core Purpose: '), b.core_purpose || ''),
-          b.codebase_role ? h('p.cx-blk-p.muted', null, h('strong', null, 'Role in Codebase (Pass 2/3): '), b.codebase_role) : null,
-          b.how ? h('p.cx-blk-p.muted', null, h('strong', null, 'Mechanism: '), b.how) : null,
+          h('p.cx-blk-p', null, b.core_purpose || ''),
+          b.codebase_role ? h('p.cx-blk-p.muted', null, h('strong', null, 'Its place in the codebase: '), b.codebase_role) : null,
+          b.how ? h('p.cx-blk-p.muted', null, h('strong', null, 'How: '), b.how) : null,
           kvs.length ? h('div.cx-blk-kv-grid', null, kvs) : null,
-          relEls.length ? h('div', { style: { marginTop: '8px' } },
-            h('div.cx-kv-k', null, 'Cross-Bracket Relationships'),
-            h('div.cx-rels', null, relEls)) : null));
+          relEls.length ? h('div', { style: { marginTop: '8px' } }, h('div.cx-kv-k', null, 'Links'), h('div.cx-rels', null, relEls)) : null));
       }
-
       paintCard();
       return h('div.cx-blk-banner', { id: 'cx-blk-' + b.id, style: { '--h': hueOf(b.hue) } },
-        h('button.cx-blk-hd', {
-          onclick: () => { if (openBlk.has(b.id)) openBlk.delete(b.id); else openBlk.add(b.id); paintCard(); },
-        },
-        tri,
-        h('span.cx-pill', { style: { borderColor: hueOf(b.hue), color: hueOf(b.hue) } }, b.id),
-        h('span.cx-blk-name', null, b.title),
-        h('span.cx-blk-span', null, `L${b.start_line}–L${b.end_line}`),
-        mb ? h('span.cx-pill.cx-blk-mb', null, `${mb.id} · ${mb.title}`) : null),
+        h('button.cx-blk-hd', { onclick: () => { if (openBlk.has(b.id)) openBlk.delete(b.id); else openBlk.add(b.id); paintCard(); } },
+          tri,
+          h('span.cx-pill', { style: { borderColor: hueOf(b.hue), color: hueOf(b.hue) } }, b.id),
+          h('span.cx-blk-name', null, b.title),
+          h('span.cx-blk-span', null, `L${b.start_line - off}–L${b.end_line - off}`),
+          mb ? h('span.cx-pill.cx-blk-mb', null, mb.title) : null),
         cardHost);
     }
 
-    function renderLocRow(ln, blk, ex, hasText, match) {
-      const row = h('div', {
-        class: 'cx-loc' + (match ? ' match' : ''),
-        style: { '--h': blk ? hueOf(blk.hue) : 'transparent' },
-      });
+    function renderLocRow(ln, blk, ex, hasText, match, off, explainable) {
+      const row = h('div', { class: 'cx-loc' + (match ? ' match' : ''), style: { '--h': blk ? hueOf(blk.hue) : 'transparent' } });
       const rail = h('div.cx-loc-rail');
-      const num = h('div.cx-loc-num', null, String(ln.n));
+      const num = h('div.cx-loc-num', null, String(ln.n - off));
       const code = h('div.cx-loc-code', null, ln.text || ' ');
-
-      if (!hasText) {
+      if (!hasText || !explainable) {
         row.append(rail, num, h('div'), code);
         return row;
       }
-
       let drawerEl = null;
       const isOpen = () => openLoc.has(ln.n);
       const triBtn = h('button', {
         class: 'cx-tri' + (isOpen() ? ' open' : '') + (!ex ? ' pending' : ''),
-        title: ex ? ex.short : 'Waiting for Agent 1 (Vyakhya)…',
+        title: ex ? ex.short : 'Vyakhya has not reached this line yet',
         'aria-expanded': String(isOpen()),
-        onclick: () => {
-          if (!ex) return;
-          if (openLoc.has(ln.n)) openLoc.delete(ln.n); else openLoc.add(ln.n);
-          syncLocDrawer();
-        },
+        onclick: () => { if (!ex) return; if (openLoc.has(ln.n)) openLoc.delete(ln.n); else openLoc.add(ln.n); sync(); },
       }, isOpen() ? '▾' : '▸');
-
-      function syncLocDrawer() {
+      function sync() {
         const op = isOpen() && !!ex;
         triBtn.textContent = op ? '▾' : '▸';
         triBtn.classList.toggle('open', op);
         triBtn.setAttribute('aria-expanded', String(op));
         if (op && !drawerEl) {
-          drawerEl = h('div.cx-loc-drawer', null,
-            h('div.cx-loc-sh', null, ex.short || '', h('span.cx-pill', null, ex.role || 'compute')),
-            h('div.cx-loc-dt', null, ex.detail || ''));
+          drawerEl = h('div.cx-loc-drawer', null, h('div.cx-loc-sh', null, ex.short || '', h('span.cx-pill', null, ex.role || 'compute')), h('div.cx-loc-dt', null, ex.detail || ''));
           row.appendChild(drawerEl);
-        } else if (!op && drawerEl) {
-          drawerEl.remove();
-          drawerEl = null;
-        }
+        } else if (!op && drawerEl) { drawerEl.remove(); drawerEl = null; }
       }
-
       row.append(rail, num, triBtn, code);
-      syncLocDrawer();
+      sync();
       return row;
     }
 
@@ -659,17 +955,19 @@ export function createCodex() {
     }
   }
 
-  subscribe('codex', () => {
-    if (active) scheduleRefresh();
-  });
-  subscribe('reset', () => {
-    if (active) refreshList();
-  });
+  subscribe('codex', () => { if (active) scheduleRefresh(); });
+  subscribe('reset', () => { if (active) refreshList(); });
+
+  setSource(source);
+  paintSeats();
 
   function setActive(on) {
     active = !!on;
-    if (!active) hideSePop();
-    if (active) refreshList();
+    if (!active) hideSee();
+    if (active) {
+      refreshList();
+      if (subView === 'see' && art && !constellationInst) renderWorkspace();
+    }
   }
 
   async function openJob(id) {
@@ -679,5 +977,9 @@ export function createCodex() {
     await loadJob(id);
   }
 
-  return { el, setActive, openJob };
+  function toTop() {
+    el.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  return { el, setActive, openJob, toTop };
 }
