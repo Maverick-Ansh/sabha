@@ -182,7 +182,8 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
   let lensT = 0;            // 0 systems, 1 files (animated)
   let lensAnim = null;
   let disp = new Map();     // block id -> display {x, y}
-  let blockSys = new Map(), blockFile = new Map();
+  let blockSys = new Map(), blockFile = new Map(), blockColor = new Map();
+  let userMoved = false;    // until the user moves the map, a resize refits it
 
   let cam = { x: 0, y: 0, z: 0.6 };
   let goal = null;          // camera target {x, y, z} eased toward
@@ -249,6 +250,8 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
       sysGroups = fileGroups.map((g) => ({ ...g, id: 'S:' + g.id }));
       for (const g of sysGroups) for (const b of g.blocks) blockSys.set(b.id, g.id);
     }
+    blockColor = new Map();
+    for (const g of sysGroups) for (const b of g.blocks) blockColor.set(b.id, g.color);
     lenses.systems = buildLens(sysGroups, rels, blockSys);
     lenses.files = buildLens(fileGroups, rels, blockFile);
     const fresh = new Map();
@@ -322,6 +325,7 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
     dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+    if (!userMoved && r.width > 0 && lenses.systems) fitAll(true);
     dirty = true;
   }
   const w2s = (x, y) => [(x - cam.x) * cam.z + W / 2, (y - cam.y) * cam.z + H / 2];
@@ -339,11 +343,12 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
   }
   function fitRect(bb, maxZ = 1.1, instant = false) {
     if (!bb) return;
-    const padX = insp.hidden ? 60 : 400, padY = 90;
-    const z = clamp(Math.min((W - padX) / Math.max(80, bb.x1 - bb.x0), (H - padY) / Math.max(80, bb.y1 - bb.y0)), ZMIN, maxZ);
-    const shift = insp.hidden ? 0 : 170 / z;
-    const to = { x: (bb.x0 + bb.x1) / 2 + shift, y: (bb.y0 + bb.y1) / 2 - 10 / z, z };
-    if (instant) { cam = to; goal = null; fly = null; dirty = true; return; }
+    // the inspector covers the right side on wide screens and the bottom half on phones
+    const side = !insp.hidden && W > 760, sheet = !insp.hidden && !side;
+    const padX = side ? 400 : 60, padY = sheet ? H * 0.55 + 40 : 90;
+    const z = clamp(Math.min(Math.max(60, W - padX) / Math.max(80, bb.x1 - bb.x0), Math.max(60, H - padY) / Math.max(80, bb.y1 - bb.y0)), ZMIN, maxZ);
+    const to = { x: (bb.x0 + bb.x1) / 2 + (side ? 170 / z : 0), y: (bb.y0 + bb.y1) / 2 + (sheet ? (H * 0.55) / 2 / z : -10 / z), z };
+    if (instant) { cam = to; goal = null; fly = null; dirty = true; return; }   // instant fits keep userMoved as it was
     flyTo(to);
   }
   function fitAll(instant = false) {
@@ -358,11 +363,12 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
     fitRect(boundsOf(rects), maxZ);
   }
   function flyTo(to, dur = 520) {
-    goal = null; vel = null;
+    goal = null; vel = null; userMoved = true;
     fly = { from: { ...cam }, to, t0: performance.now(), dur };
     dirty = true;
   }
   function zoomBy(f, sx = W / 2, sy = H / 2) {
+    userMoved = true;
     const base = goal || cam;
     const z = clamp(base.z * f, ZMIN, ZMAX);
     // keep the world point under (sx, sy) fixed at the end of the zoom
@@ -677,16 +683,22 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
       }
     }
     // region-to-region bundles, far out
-    if (bundleA > 0.02 && showAll) {
+    if (bundleA > 0.02) {
       const L = lensT < 0.5 ? lenses.systems : lenses.files;
       const byId = new Map(L.regs.map((r) => [r.id, r]));
-      ctx.globalAlpha = bundleA * (lensAnim ? 0.4 : 0.85);
+      // with something picked, the region pairs its links join stay bright and the rest fade back
+      let hotPairs = null;
+      if (fs.edges) {
+        hotPairs = new Set();
+        for (const r of fs.edges) { const a = regionOf(r.from), b = regionOf(r.to); if (a && b && a !== b) { hotPairs.add(a + '>' + b); hotPairs.add(b + '>' + a); } }
+      }
       for (const [key, n] of L.weights) {
         const [ia, ib] = key.split('>');
         const ra = byId.get(ia), rb = byId.get(ib);
         if (!ra || !rb) continue;
         const back = L.weights.get(`${ib}>${ia}`) || 0;
         if (back > n || (back === n && ia > ib)) continue;
+        ctx.globalAlpha = bundleA * (lensAnim ? 0.4 : 0.85) * (!hotPairs || hotPairs.has(key) ? 1 : 0.12);
         const ax = ra.x + ra.w, ay = ra.y + ra.h / 2, bx = rb.x, by = rb.y + rb.h / 2;
         const fwd = bx >= ax;
         const P = fwd ? [[ax, ay], [ax + (bx - ax) / 2, ay], [bx - (bx - ax) / 2, by], [bx, by]]
@@ -734,9 +746,7 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
       const isSel = selected && selected.kind === 'block' && selected.id === b.id;
       const isHov = hover && hover.kind === 'block' && hover.id === b.id;
       const rank = askHits ? askHits.get(b.id) : 0;
-      const sysId = blockSys.get(b.id);
-      const sysReg = lenses.systems && lenses.systems.regs.find((r) => r.id === sysId);
-      const stripe = lensT > 0.5 && sysReg ? sysReg.color : HUE[b.hue] || HUE.sky;
+      const stripe = blockColor.get(b.id) || HUE.sky;   // a block keeps its system's colour in both views
       if (cardA < 0.98) {
         // far out: a block is a short coloured bar
         ctx.globalAlpha = al * (1 - cardA);
@@ -837,7 +847,7 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
         ctx.fillText(t, sx, sy);
         ctx.font = '500 10.5px ui-monospace, monospace';
         ctx.fillStyle = r.color;
-        ctx.fillText(`${r.blocks.length} blocks`, sx, sy + 22);
+        ctx.fillText(`${r.blocks.length} block${r.blocks.length === 1 ? '' : 's'}`, sx, sy + 22);
       }
     }
     ctx.globalAlpha = 1;
@@ -890,6 +900,7 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
   let moved = false;
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
+    userMoved = true;
     const r = canvas.getBoundingClientRect();
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
     if (e.ctrlKey || Math.abs(dy) >= Math.abs(e.deltaX)) {
@@ -906,6 +917,7 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
   canvas.addEventListener('pointerdown', (e) => {
     canvas.focus({ preventScroll: true });
     canvas.setPointerCapture(e.pointerId);
+    userMoved = true;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     fly = null; goal = null; vel = null;
     moved = false;
@@ -1014,7 +1026,7 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
       hud.textContent = `${b.id} · ${b.title} — ${b.cell_label}  ·  click to trace, double-click to zoom`;
     } else if (hv && hv.kind === 'region') {
       const reg = curRegs().find((x) => x.id === hv.id);
-      hud.textContent = reg ? `${reg.title} · ${reg.blocks.length} blocks  ·  click for details, double-click to zoom in` : '';
+      hud.textContent = reg ? `${reg.title} · ${reg.blocks.length} block${reg.blocks.length === 1 ? '' : 's'}  ·  click for details, double-click to zoom in` : '';
     } else hud.textContent = 'Scroll or pinch to zoom · drag to move · click a block to trace it';
   }
 
@@ -1166,7 +1178,7 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
     setSearch(q) { query = (q || '').trim().toLowerCase(); dirty = true; },
     update(next) {
       const nb = (next.blocks || []).length, nr = (next.relations || []).length, nm = (next.multiblocks || []).length;
-      if (nb === blocks.length && nr === rels.length && nm === mbs.length) { A = next; return; }
+      if (nb === blocks.length && nr === (A.relations || []).length && nm === mbs.length) { A = next; return; }
       ingest(next);
       if (selected) renderInsp();
     },
