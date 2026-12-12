@@ -882,6 +882,27 @@ class CodexManager:
         self._launch(cid)
         return self._summary(art)
 
+    def remap(self, cid: str) -> dict:
+        """Redo Rachana's map (Pass 2 + 3 and the code links) over the blocks already found; line explanations stay."""
+        art = self.jobs.get(cid)
+        if art is None:
+            raise ApiError(404, "no such codex job")
+        if art.get("status") in ("queued", "running"):
+            raise ApiError(409, "this analysis is still running; pause it first")
+        if not art.get("blocks"):
+            raise ApiError(409, "there are no blocks to map yet; press Resume instead")
+        art.update({"pass2_done": False, "pass3_done": False, "multiblocks": [], "relations": [], "architecture": None,
+                    "status": "queued", "error": "", "note": "Rebuilding the map from the blocks already found"})
+        art.pop("code_relations", None)
+        art.pop("file_links", None)
+        for b in art["blocks"]:
+            b.update({"multiblock_id": "", "codebase_role": "", "upstream": [], "downstream": []})
+        ag = art["agents"]["architect"]
+        ag.update({"status": "queued", "pass": 2, "detail": "Waiting to rebuild the map", "used": {}})
+        self._save(art)
+        self._launch(cid)
+        return self._summary(art)
+
     async def delete(self, cid: str) -> None:
         if cid not in self.jobs:
             raise ApiError(404, "no such codex job")
@@ -1994,6 +2015,9 @@ def add_routes(router, hub_of, body_of) -> None:
         b = await body_of(request)
         return web.json_response(await cx(request).repos.scan(str(b.get("url") or "")))
 
+    async def codex_remap(request):
+        return web.json_response(cx(request).remap(request.match_info["id"]))
+
     async def codex_find(request):
         b = await body_of(request)
         return web.json_response(await cx(request).find(request.match_info["id"], str(b.get("q") or "")))
@@ -2067,6 +2091,7 @@ def add_routes(router, hub_of, body_of) -> None:
     router.add_post("/api/codex/{id}/stop", codex_stop)
     router.add_post("/api/codex/{id}/resume", codex_resume)
     router.add_post("/api/codex/{id}/find", codex_find)
+    router.add_post("/api/codex/{id}/remap", codex_remap)
     router.add_post("/api/codex/{id}/explain", codex_explain)
     router.add_delete("/api/codex/{id}", codex_delete)
     router.add_get("/api/codex/{id}/artifact.html", codex_html)

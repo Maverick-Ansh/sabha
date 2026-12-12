@@ -565,6 +565,16 @@ export function createCodex() {
     } else if (art.status === 'paused' || art.status === 'failed') {
       actions.push(h('button.btn.brand.sm', { onclick: async () => { await post(`/api/codex/${enc(art.id)}/resume`); await loadJob(art.id); } }, icon('play', 13), 'Resume'));
     }
+    if (['done', 'paused', 'failed'].includes(art.status) && (art.blocks || []).length) {
+      actions.push(h('button.btn.ghost.sm', {
+        title: 'Redo the systems and links over the blocks already found (line explanations stay)',
+        onclick: async () => {
+          if (!confirm('Rebuild the map? The systems and links are made again; the line explanations stay.')) return;
+          await post(`/api/codex/${enc(art.id)}/remap`);
+          await loadJob(art.id);
+        },
+      }, icon('refresh', 13), 'Rebuild map'));
+    }
     actions.push(
       h('button.btn.ghost.sm', { title: 'A single HTML file that works offline', onclick: () => openArtifactUrl(`/api/codex/${enc(art.id)}/artifact.html`) }, icon('eye', 14), 'Artifact'),
       h('button.btn.ghost.sm', { onclick: () => openArtifactUrl(`/api/codex/${enc(art.id)}/artifact.json`) }, 'JSON'),
