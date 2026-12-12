@@ -39,6 +39,8 @@ export function createCodex() {
   let openFile = null;      // repo code view: path of the open file
   let relFilter = 'all';    // relations view: all | code | model
   const openSys = new Set();  // overview: systems showing all their blocks
+  const narrow = () => matchMedia('(max-width: 860px)').matches;
+  let railOpen = !narrow() && store('sabha.codex.rail') !== false;
 
   // GitHub picker state
   let scan = null;
@@ -51,15 +53,22 @@ export function createCodex() {
   const openMb = new Set();
   const openOut = new Set();
 
-  const el = h('section.view.cx-view');
+  const el = h('section', { class: 'view cx-view' + (railOpen ? '' : ' rail-closed') });
 
   // ------------------------------------------------------------ header + intake
 
+  const railCount = h('span.cx-rcnt.mono', null, '0');
+  const railOpenBtn = h('button.btn.ghost.sm.cx-rail-open', {
+    title: 'Show analyzed repos & files sidebar',
+    onclick: () => setRail(true),
+  }, icon('panel', 14), h('span', null, 'History'), railCount);
   const modelPill = h('span.cx-pill', null, '2 agents');
   const header = h('div.cx-top', null,
-    h('div', null,
-      h('h2', null, 'Code Codex'),
-      h('div.cx-sub', null, 'Give it a GitHub repo, a notebook, a PDF or some code. Vyakhya explains the lines you pick; Rachana maps how everything connects.')),
+    h('div.cx-top-l', null,
+      railOpenBtn,
+      h('div', null,
+        h('h2', null, 'Code Codex'),
+        h('div.cx-sub', null, 'Give it a GitHub repo, a notebook, a PDF or some code. Vyakhya explains the lines you pick; Rachana maps how everything connects.'))),
     modelPill);
 
   const srcBtns = {};
@@ -136,9 +145,33 @@ export function createCodex() {
   const picker = h('div.cx-pick', { hidden: true });
 
   const intakeCard = h('div.cx-intake', null, srcSeg, ghPanel, filePanel, pastePanel, seatRow, goRow);
-  const jobsBar = h('div.cx-jobs');
+  const jobsBar = h('div.cx-jobs.scroll');
+  const railTitleCnt = h('span.cx-rcnt.mono', null, '0');
+  const rail = h('aside.cx-rail', null,
+    h('div.cx-rail-h', null,
+      h('span.micro', null, 'Analyses'),
+      railTitleCnt,
+      h('button.btn.ghost.sm.icon', {
+        title: 'Analyze a new repo or file',
+        onclick: () => { mainCol.scrollTo({ top: 0, behavior: 'smooth' }); ghIn.focus(); if (narrow()) setRail(false); },
+      }, icon('plus', 14)),
+      h('button.btn.ghost.sm.icon', {
+        title: 'Collapse sidebar',
+        onclick: () => setRail(false),
+      }, icon('panel', 14))),
+    jobsBar);
   const workspace = h('div');
-  el.append(header, intakeCard, picker, jobsBar, workspace);
+  const mainCol = h('div.cx-main.scroll', null, header, intakeCard, picker, workspace);
+  el.append(rail, mainCol);
+
+  function setRail(open) {
+    railOpen = open;
+    el.classList.toggle('rail-closed', !open);
+    if (!narrow()) store('sabha.codex.rail', open);
+    if (subView === 'see' && constellationInst && constellationInst.fit) {
+      setTimeout(() => constellationInst && constellationInst.fit(), 220);
+    }
+  }
 
   function setSource(k) {
     source = k;
@@ -350,7 +383,7 @@ export function createCodex() {
       picker.hidden = true;
       await refreshList();
       await loadJob(created.id);
-      requestAnimationFrame(() => jobsBar.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      requestAnimationFrame(() => workspace.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     } catch (e) {
       picker.append(intakeErr);
       setErr(String((e && e.message) || e));
@@ -470,18 +503,27 @@ export function createCodex() {
 
   function renderJobsBar() {
     clear(jobsBar);
+    railCount.textContent = String(jobs.length);
+    railTitleCnt.textContent = String(jobs.length);
+    if (!jobs.length) {
+      jobsBar.appendChild(h('div.cx-rail-empty', null, 'No analyses yet. Paste a GitHub repo or drop a file.'));
+      return;
+    }
     for (const j of jobs) {
       const done = j.counts ? j.counts.lines_done : 0, tot = j.counts ? j.counts.lines_total : 0;
+      const meta = j.source_type === 'repo'
+        ? `${j.files || 0} files${tot ? ` · ${done}/${tot} LOC` : ''}`
+        : `${done}/${tot} LOC`;
       jobsBar.appendChild(h('button', {
         class: 'cx-job-chip' + (j.id === selectedId ? ' active' : ''),
         'data-id': j.id,
-        title: j.note || j.title,
-        onclick: () => loadJob(j.id),
+        title: `${j.title}${j.note ? ' — ' + j.note : ''}`,
+        onclick: () => { loadJob(j.id); if (narrow()) setRail(false); },
       },
       h('span', { class: 'cx-dot ' + (j.status || '') }),
-      j.source_type === 'repo' ? h('span.cx-job-k', null, icon('layers', 12)) : null,
-      h('span.cx-jname', null, j.title),
-      h('span.mono.cx-job-n', null, j.source_type === 'repo' ? `${j.files || 0} files` : `${done}/${tot}`)));
+      h('div.cx-jbody', null,
+        h('div.cx-jname', null, j.title),
+        h('div.cx-jmeta.mono', null, j.source_type === 'repo' ? 'repo · ' + meta : meta))));
     }
   }
 
@@ -543,7 +585,7 @@ export function createCodex() {
   }
 
   function renderWorkspace() {
-    const savedScroll = el.scrollTop;
+    const savedScroll = mainCol.scrollTop;
     const activeSearch = document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('cx-search');
     const selStart = activeSearch ? document.activeElement.selectionStart : null;
     hideSee();
@@ -948,7 +990,7 @@ export function createCodex() {
     }
 
     renderBody();
-    el.scrollTop = savedScroll;
+    mainCol.scrollTop = savedScroll;
     if (activeSearch) {
       searchInput.focus({ preventScroll: true });
       if (selStart != null) try { searchInput.setSelectionRange(selStart, selStart); } catch { /* ignore */ }
@@ -978,7 +1020,7 @@ export function createCodex() {
   }
 
   function toTop() {
-    el.scrollTo({ top: 0, behavior: 'smooth' });
+    mainCol.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   return { el, setActive, openJob, toTop };
