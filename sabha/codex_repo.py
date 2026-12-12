@@ -217,8 +217,38 @@ class RepoCache:
 
     # ------------------------------------------------------------ listing
 
+    def _resolve_ref(self, spec: dict) -> dict:
+        """A /tree/ or /blob/ link does not say where the branch name ends: in /tree/feat/codex/web the branch may be
+        'feat' or 'feat/codex'. Ask the repository for its branch and tag names and take the longest that fits."""
+        ref, path = spec["ref"], spec["path"]
+        if not ref or not path or SHA_RE.match(ref) or spec["kind"] not in ("tree", "blob"):
+            return spec
+        url = f"https://github.com/{spec['owner']}/{spec['repo']}.git"
+        rc, out, _ = _git(["ls-remote", "--heads", "--tags", url], _git_env(), timeout=40)
+        if rc != 0 and self.token_of():
+            rc, out, _ = _git(["ls-remote", "--heads", "--tags", url], _git_env(self.token_of()), timeout=40)
+        if rc != 0:
+            return spec
+        names = set()
+        for line in out.splitlines():
+            name = line.partition("\t")[2]
+            for pre in ("refs/heads/", "refs/tags/"):
+                if name.startswith(pre):
+                    names.add(name[len(pre):].removesuffix("^{}"))
+        joined = f"{ref}/{path}"
+        fits = [n for n in names if joined == n or joined.startswith(n + "/")]
+        if not fits:
+            return spec
+        best = max(fits, key=len)
+        return {**spec, "ref": best, "path": joined[len(best) + 1:]}
+
     async def scan(self, url: str) -> dict:
         spec = parse_github(url)
+        if spec["path"]:
+            try:
+                spec = await asyncio.to_thread(self._resolve_ref, spec)
+            except RepoError:
+                pass   # keep the plain reading; the clone below reports any real problem
         key = f"{spec['owner'].lower()}/{spec['repo'].lower()}@{spec['ref']}"
         sid = "rs_" + hashlib.sha1(f"{key}/{spec['path']}".encode()).hexdigest()[:12]
         lock = self.locks.setdefault(sid, asyncio.Lock())
