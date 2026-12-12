@@ -504,8 +504,11 @@ class RepoCache:
                f"out of {rec['total_files']}."]
         if readme and texts.get(readme):
             ctx.append("README excerpt: " + " ".join(texts[readme].split())[:1600])
+        # "karpathy/nanoGPT · model.py +3": the repo, and the file the reader cares about most (a line-by-line one)
+        lead = next((f for f in files_meta if f.get("mode") == "lines"), files_meta[0] if files_meta else None)
+        title = name + (f" · {PurePosixPath(lead['path']).name}" if lead else "") + (f" +{len(files_meta) - 1}" if len(files_meta) > 1 else "")
         return {
-            "title": name + (f" / {rec['prefix']}" if rec.get("prefix") else ""),
+            "title": title,
             "source_type": "repo", "pages": 1, "doc_context": "\n".join(ctx), "stats": stats, "cells": cells,
             "repo": {"owner": rec["owner"], "repo": rec["repo"], "ref": rec["ref"], "sha": rec["sha"],
                      "url": rec["url"], "prefix": rec.get("prefix") or "", "files": files_meta},
