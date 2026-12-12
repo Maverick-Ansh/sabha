@@ -385,14 +385,18 @@ def _as_model(srv: dict) -> dict:
 
 
 def default_servers(ok: list[dict]) -> list[dict]:
-    """First boot: the catalog's default preset for these GPUs (or SABHA_PRESET=27b|dual14b|balanced)."""
+    """First boot: the catalog's default preset for these GPUs (or SABHA_PRESET=dual9b|27b|dual14b|balanced)."""
     pre = catalog.presets(ok)
     pick = pre[0] if pre else None
     want = (os.environ.get("SABHA_PRESET") or "").strip().lower()
     if want and pre:
         for p in pre:
             pid = (p.get("id") or "").lower()
-            if want in pid or (want in ("27b", "strong") and "27b" in pid) or (want in ("dual14b", "14b", "coder") and "14b" in pid) or (want == "balanced" and "balanced" in pid):
+            if (want in pid
+                or (want in ("dual9b", "9b", "2x9b") and "9b" in pid and "4b" not in pid)
+                or (want in ("27b", "strong") and "27b" in pid)
+                or (want in ("dual14b", "14b", "coder") and "14b" in pid)
+                or (want == "balanced" and "balanced" in pid)):
                 pick = p
                 break
     servers = [dict(x) for x in pick["servers"]] if pick else []
@@ -839,10 +843,24 @@ def supervise() -> int:
     say(f"[boot] gpus {g} models {[m['role'] + '=' + m['hf'] for m in models]}")
 
     fetched: dict[str, threading.Event] = {}
+    hf_fetch: dict[str, tuple[str, threading.Event]] = {}
 
     def fetch(m: dict) -> None:
         ev = threading.Event()
         fetched[m["role"]] = ev
+        prior = hf_fetch.get(m["hf"])
+        if prior and not prior[1].is_set():
+            lead_role, lead_ev = prior
+            def wait_shared() -> None:
+                sid = "model:" + m["role"]
+                if not port_up(m["port"]):
+                    boot.step(sid, status="downloading", detail=f"sharing weight download with {lead_role}")
+                    lead_ev.wait(1500)
+                    boot.step(sid, detail=f"weights on disk ({cache_gb(m['hf']):.1f} GB)")
+                ev.set()
+            threading.Thread(target=wait_shared, daemon=True).start()
+            return
+        hf_fetch[m["hf"]] = (m["role"], ev)
         threading.Thread(target=prefetch, args=(boot, m, ev), daemon=True).start()
 
     for m in models:

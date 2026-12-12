@@ -52,14 +52,14 @@ CATALOG = [
     ("Qwen/Qwen3.5-0.8B", "Qwen3.5 0.8B", "qwen3.5", 1.6, 24, 75, 32768, "tiny and fast; too weak for agent work"),
     ("Qwen/Qwen3.5-2B", "Qwen3.5 2B", "qwen3.5", 4.2, 24, 75, 32768, "fast triage; weak as an agent"),
     ("Qwen/Qwen3.5-4B", "Qwen3.5 4B", "qwen3.5", 8.7, 32, 75, 32768, "the default reader: reads papers fast"),
-    ("cyankiwi/Qwen3.5-9B-AWQ-4bit", "Qwen3.5 9B (4-bit)", "qwen3.5", 8.4, 32, 75, 32768, "the default deep model on a T4"),
+    ("cyankiwi/Qwen3.5-9B-AWQ-4bit", "Qwen3.5 9B (4-bit)", "qwen3.5", 8.4, 32, 75, 32768, "default on T4 (2x on Kaggle 2x T4)"),
     ("Qwen/Qwen3.5-9B", "Qwen3.5 9B", "qwen3.5", 18.0, 32, 75, 32768, "full precision 9B: better than 4-bit, needs 20+ GB"),
     ("Qwen/Qwen2.5-Coder-14B-Instruct-AWQ", "Qwen2.5 Coder 14B (4-bit)", "qwen2.5", 9.3, 48, 75, 32768,
      "dedicated 14B code specialist; fits on one T4"),
     ("Qwen/Qwen3-14B-AWQ", "Qwen3 14B (4-bit)", "qwen3", 9.3, 48, 75, 32768,
      "strong 14B architect & reasoner; fits on one T4"),
     ("cyankiwi/Qwen3.5-27B-AWQ-4bit", "Qwen3.5 27B (4-bit)", "qwen3.5", 18.7, 64, 75, 32768,
-     "default on 2x T4: strong 27B model across both GPUs via TP=2"),
+     "strong 27B model across both GPUs via TP=2"),
     ("Qwen/Qwen3.5-27B-GPTQ-Int4", "Qwen3.5 27B (GPTQ 4-bit)", "qwen3.5", 28.2, 64, 80, 32768, "official 4-bit 27B"),
     ("Qwen/Qwen3.5-27B-FP8", "Qwen3.5 27B (FP8)", "qwen3.5", 28.7, 64, 80, 32768, "near full quality at half the memory"),
     ("Qwen/Qwen3.5-27B", "Qwen3.5 27B", "qwen3.5", 51.7, 64, 80, 32768, "full precision; scored 7/7 on our agent probes"),
@@ -187,7 +187,9 @@ def presets(gpus: list[dict]) -> list[dict]:
         out.append({"id": re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-"), "title": title, "why": why, "servers": servers})
 
     if n >= 2 and mem < 30:  # Kaggle 2x T4 (or 2x L4)
-        lay("Strong 27B (default)", "Qwen3.5 27B (4-bit) across both GPUs (TP=2): deeper code & multi-pass reasoning, serves both agents concurrently",
+        lay("Dual 9B (default)", "Two Qwen3.5 9B (4-bit) servers, one per GPU: full 9B quality for both deep and reader agents in parallel, single download",
+            [("deep", "cyankiwi/Qwen3.5-9B-AWQ-4bit", [gpus[0]["index"]], 1.0), ("reader", "cyankiwi/Qwen3.5-9B-AWQ-4bit", [gpus[1]["index"]], 1.0)])
+        lay("Strong 27B", "Qwen3.5 27B (4-bit) across both GPUs (TP=2): deeper code & multi-pass reasoning, serves both agents concurrently",
             [("deep", "cyankiwi/Qwen3.5-27B-AWQ-4bit", [g["index"] for g in gpus[:2]], 1.0)])
         lay("Dual 14B (Coder + Architect)", "Qwen3 14B (4-bit) on GPU 0 + Qwen2.5 Coder 14B (4-bit) on GPU 1: two dedicated 14B models in parallel",
             [("deep", "Qwen/Qwen3-14B-AWQ", [gpus[0]["index"]], 1.0), ("reader", "Qwen/Qwen2.5-Coder-14B-Instruct-AWQ", [gpus[1]["index"]], 1.0)])

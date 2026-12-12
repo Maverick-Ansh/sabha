@@ -21,13 +21,19 @@ from sabha.server import Config, Hub, create_app
 def test_presets_2x_t4() -> None:
     gpus = [{"index": 0, "name": "Tesla T4", "mem_mb": 15360}, {"index": 1, "name": "Tesla T4", "mem_mb": 15360}]
     pre = catalog.presets(gpus)
-    assert len(pre) >= 3, pre
-    assert "27B" in pre[0]["title"], pre[0]
-    assert pre[0]["servers"][0]["hf"] == "cyankiwi/Qwen3.5-27B-AWQ-4bit"
-    assert pre[0]["servers"][0]["tp"] == 2
-    assert "14B" in pre[1]["title"], pre[1]
-    assert len(pre[1]["servers"]) == 2
-    print("PASS  2x T4 presets (27B default + Dual 14B + Balanced)")
+    assert len(pre) >= 4, pre
+    assert "Dual 9B" in pre[0]["title"], pre[0]
+    assert len(pre[0]["servers"]) == 2
+    assert pre[0]["servers"][0]["hf"] == "cyankiwi/Qwen3.5-9B-AWQ-4bit"
+    assert pre[0]["servers"][1]["hf"] == "cyankiwi/Qwen3.5-9B-AWQ-4bit"
+    assert pre[0]["servers"][0]["gpus"] == [0]
+    assert pre[0]["servers"][1]["gpus"] == [1]
+    assert "27B" in pre[1]["title"], pre[1]
+    assert pre[1]["servers"][0]["hf"] == "cyankiwi/Qwen3.5-27B-AWQ-4bit"
+    assert pre[1]["servers"][0]["tp"] == 2
+    assert "14B" in pre[2]["title"], pre[2]
+    assert len(pre[2]["servers"]) == 2
+    print("PASS  2x T4 presets (Dual 9B default + Strong 27B + Dual 14B + Balanced)")
 
 
 def test_extract_notebook_and_text() -> None:

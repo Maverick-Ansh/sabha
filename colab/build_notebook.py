@@ -1,7 +1,7 @@
 """Writes the 2-cell launcher notebooks: kaggle/sabha_kaggle.ipynb and colab/sabha_colab.ipynb.
 
 Run: python colab/build_notebook.py   (edit this file, never the .ipynb files)
-Cell 1: Clones/updates Sabha, boots the Hub + Tunnel + Supervisor + bigger 2x T4 model (Qwen3.5 27B 4-bit TP=2)
+Cell 1: Clones/updates Sabha, boots the Hub + Tunnel + Supervisor + Dual 9B models (2x Qwen3.5 9B 4-bit, one per GPU)
         detached, and prints your phone-ready Sabha link in ~1 minute.
 Cell 2: Phone-friendly Status, Link & Keepalive Heartbeat — safe to re-run anytime without restarting models.
 """
@@ -16,13 +16,13 @@ INTRO = {
     "kaggle": """
 # Sabha on Kaggle (2-Cell Phone-Ready Launcher)
 
-Your own **2-Agent Code Codex + AI Council** running on **Kaggle 2x Tesla T4** with **Qwen3.5-27B (4-bit, TP=2)** by default:
+Your own **2-Agent Code Codex + AI Council** running on **Kaggle 2x Tesla T4** with **Dual Qwen3.5-9B (4-bit, one per GPU)** by default:
 - **Code Codex (default tab):** drop any long PDF (with code cells & outputs), `.ipynb`, or source file — **Agent 1 (Vyakhya)** explains every single line behind a tappable `▸` triangle, while **Agent 2 (Rachana)** runs 3 passes to dynamically bracket functional blocks, relate them across the whole codebase, and compose nested Multi-Blocks into an interactive & downloadable artifact.
 - **Plus:** Research, Desk, Talk, Work, Council, and Nirmana.
 
 ### How to run (even from your phone):
 1. Right panel → **Session options**: Accelerator **GPU T4 x2**, Internet **ON**.
-2. **Run Cell 1** — boots Sabha & starts loading **Qwen3.5-27B** across both T4s in the background, and prints your private Sabha link in ~1 minute.
+2. **Run Cell 1** — boots Sabha & starts loading **2x Qwen3.5-9B (4-bit)** (one per T4) in the background, and prints your private Sabha link in ~1 minute.
 3. **Run Cell 2** — shows live GPU & model readiness, re-prints your link, and keeps the Kaggle session alive with a gentle 4-minute heartbeat.
 """,
     "colab": """
@@ -33,14 +33,15 @@ Runtime → Change runtime type → **T4 / L4 / A100 GPU**, then run **Cell 1** 
 }
 
 CELL_1 = f"""
-# CELL 1 — Boot Sabha + Load Bigger Model (Qwen3.5-27B 4-bit across 2x T4) + Wake 2 Agents
+# CELL 1 — Boot Sabha + Load Dual 9B Models (2x Qwen3.5-9B 4-bit, one per T4) + Wake 2 Agents
 import importlib, os, subprocess, sys
 
 # Model preset on Kaggle 2x T4:
-#   "27b"      -> Qwen3.5-27B-AWQ-4bit across both T4s (TP=2, strongest reasoning & code architecture) [DEFAULT]
+#   "dual9b"   -> Qwen3.5-9B-AWQ-4bit (GPU 0) + Qwen3.5-9B-AWQ-4bit (GPU 1) (2x parallel 9B, single download) [DEFAULT]
+#   "27b"      -> Qwen3.5-27B-AWQ-4bit across both T4s (TP=2, strongest reasoning & code architecture)
 #   "dual14b"  -> Qwen3-14B-AWQ (GPU 0) + Qwen2.5-Coder-14B-Instruct-AWQ (GPU 1) (two dedicated 14B models)
 #   "balanced" -> Qwen3.5-9B-AWQ (GPU 0) + Qwen3.5-4B (GPU 1) (fastest paper throughput)
-os.environ.setdefault("SABHA_PRESET", "27b")
+os.environ.setdefault("SABHA_PRESET", "dual9b")
 os.environ["SABHA_KEEPALIVE"] = "0"  # return as soon as the link is printed (Cell 2 handles status & keepalive)
 
 # --- Optional settings (or add them as Kaggle / Colab Secrets once): ---
