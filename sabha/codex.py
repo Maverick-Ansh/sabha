@@ -34,6 +34,8 @@ from aiohttp import web
 
 from .codex_extract import extract_file, extract_text
 from .codex_export import render_html
+from .codex_links import code_relations, file_links, merge as merge_relations
+from .codex_repo import RepoCache
 from .talk import ChatError, stream_chat, strip_think
 from .util import ApiError, new_id, now
 
@@ -45,7 +47,11 @@ REL_KINDS = ("feeds", "patches", "configures", "defines", "invokes", "evaluates"
 NO_THINK = {"chat_template_kwargs": {"enable_thinking": False}, "temperature": 0.15}
 LINE_CHUNK = 36
 BLOCK_CHUNK = 110
-LINE_CONCURRENCY = 2
+LINE_CONCURRENCY = 3
+PASS1_FILES = 4          # files bracketed at once in a repository (each file keeps its own forward state)
+SLOTS_PER_MODEL = 6      # requests in flight per model, shared by every job (vLLM batches them)
+SEATS = ("auto", "deep", "reader")
+BIG_PASS2_BLOCKS = 140   # above this, Pass 2 groups files into systems first, then relates blocks per system
 MAX_UPLOAD_BYTES = 64 * 2**20
 
 # ---------------------------------------------------------------- Prompts
@@ -151,6 +157,9 @@ PASS2_PROMPT = """DOCUMENT CONTEXT:
 COMPLETE PASS-1 BLOCK INVENTORY ACROSS THE ENTIRE CODEBASE ({n_blocks} blocks across {n_cells} cells):
 {block_inventory}
 
+LINKS FOUND IN THE CODE ITSELF (calls and shared names; these are certain, build on them):
+{code_links}
+
 Task (Pass 2 — Multi-Block Hierarchy & Cross-Bracket Relations):
 1. Group ALL {n_blocks} block IDs ({all_block_ids}) into 2 to {max_mb} coherent Multi-Blocks (MB01, MB02, ...).
    - Every Pass-1 block ID MUST appear in exactly ONE Multi-Block's "block_ids" array (no block left out).
@@ -218,6 +227,108 @@ Return ONLY valid JSON:
   "block_roles": {{"B01": "..."}},
   "extra_relations": [{{"from": "B01", "to": "B08", "kind": "feeds", "why": "..."}}]
 }}"""
+
+
+SYSTEMS_SYSTEM = (
+    "You are Agent 2 (Rachana) doing PASS 2 on a large repository. You see every picked file with the titles of "
+    "its Pass-1 blocks. Group the files into the systems a senior developer would name when explaining the "
+    "repository to a newcomer. Output STRICT JSON only."
+)
+
+SYSTEMS_PROMPT = """DOCUMENT CONTEXT:
+{doc_context}
+
+FILES AND THEIR BLOCKS ({n_files} files, {n_blocks} blocks):
+{file_digest}
+
+FILE IMPORTS FOUND IN THE CODE:
+{file_imports}
+
+Task: group the files into 3 to {max_mb} systems (for example "GPU runtime and model serving", "Web UI", "Agent
+loop", "Storage"). Name each system by what it does, in plain words.
+- Every file belongs to exactly one system (list it under "files").
+- Only if one file clearly serves two systems, list the block ids that belong elsewhere under that other system's
+  "block_ids".
+
+Return ONLY valid JSON:
+{{
+  "architecture": {{
+    "headline": "One crisp sentence capturing the whole repository",
+    "summary": "3-5 sentences: what the repository does end to end and how its systems work together.",
+    "layers": [{{"id": "L1", "title": "High-level phase name", "multiblock_ids": ["MB01"]}}]
+  }},
+  "multiblocks": [
+    {{"title": "System name", "core_purpose": "2 sentences", "architecture_role": "how it drives or supports the rest",
+      "key_outcomes": "what it produces", "hue": "sky", "files": ["path/a.py"], "block_ids": []}}
+  ]
+}}"""
+
+SYSRELS_SYSTEM = (
+    "You are Agent 2 (Rachana) relating the blocks of one system to the rest of a repository. Use the code links "
+    "you are given as facts. Output STRICT JSON only."
+)
+
+SYSRELS_PROMPT = """SYSTEM {mb_id}: {mb_title}
+Purpose: {mb_purpose}
+
+ITS BLOCKS:
+{own_blocks}
+
+BLOCKS ELSEWHERE THAT IT TOUCHES:
+{other_blocks}
+
+LINKS FOUND IN THE CODE (certain):
+{code_links}
+
+Task: list up to {n_rels} relations that start or end at this system's blocks, the ones a newcomer most needs to
+understand how data and control move. Allowed "kind": feeds | patches | configures | defines | invokes | evaluates |
+validates | reuses | contrasts. Also give each of this system's blocks a one-sentence "block_roles" entry.
+
+Return ONLY valid JSON:
+{{"relations": [{{"from": "B01", "to": "B08", "kind": "feeds", "why": "..."}}], "block_roles": {{"B01": "..."}}}}"""
+
+FIND_SYSTEM = (
+    "You help a developer find code. Given a question and a list of code blocks, pick the blocks that answer it. "
+    "Never invent a block id. Output STRICT JSON only."
+)
+
+FIND_PROMPT = """REPOSITORY: {title}
+QUESTION: {question}
+
+CANDIDATE BLOCKS (id · where · title — purpose · words in its code):
+{candidates}
+
+Pick the 1 to 6 blocks that best answer the question, best first. If none fits, return an empty list and say so.
+Return ONLY valid JSON:
+{{"answer": "1-2 plain sentences that answer the question and name the main place", "hits": [{{"id": "B12", "why": "one short sentence"}}]}}"""
+
+FIND_SYNONYMS = {
+    "gpu": "gpu cuda device nvidia vram torch.cuda cuda() to(device) nvml nvidia-smi gpus accelerator",
+    "cuda": "cuda gpu device kernel nvidia",
+    "ui": "ui html css dom render view button page component frontend window element style layout",
+    "frontend": "frontend ui html css dom render view component",
+    "web": "web http html server route request fetch url",
+    "server": "server http route handler listen port request response aiohttp flask fastapi express",
+    "api": "api route endpoint handler request response http",
+    "database": "database db sql sqlite query table postgres redis store",
+    "db": "db database sql sqlite query table store",
+    "auth": "auth token login password session key secret credential",
+    "network": "network http fetch request socket url download upload",
+    "train": "train training loss optimizer backward step epoch gradient lr",
+    "training": "training train loss optimizer backward epoch",
+    "model": "model layer forward weights network attention transformer",
+    "data": "data dataset loader batch tokenizer load read csv",
+    "config": "config settings options args argparse env flags default",
+    "test": "test assert pytest expect mock",
+    "log": "log logging logger print metrics wandb",
+    "file": "file path open read write disk save load",
+    "thread": "thread async await asyncio concurrency lock queue worker",
+    "memory": "memory cache buffer allocate free oom vram",
+    "error": "error exception raise try except catch fail retry",
+}
+FIND_STOP = set("which what where who how does do is are the a an of to in for on and or that this it its my our "
+                "part parts code file files thing things control controls handle handles manage manages show "
+                "me find there here about".split())
 
 
 # ---------------------------------------------------------------- JSON helpers
@@ -336,6 +447,10 @@ class CodexManager:
         self._remote: dict[str, dict] = {}  # cid -> cloud summary from HF dataset (codex/index.json)
         self._remote_ts: float = 0.0
         self._remote_err: str = ""
+        self.repos = RepoCache(self.home / "_repos", token_of=lambda: hub.settings.get("git_token") or "")
+        self.slots: dict[str, asyncio.Semaphore] = {}
+        self.explain_tasks: dict[str, asyncio.Task] = {}
+        self.find_cache: dict[tuple[str, str], dict] = {}
         self._load_existing()
 
     def start(self) -> None:
@@ -405,6 +520,9 @@ class CodexManager:
                 "multiblocks": len(art.get("multiblocks") or []),
                 "relations": len(art.get("relations") or []),
             },
+            "repo": (doc.get("repo") or {}).get("url") or "",
+            "files": len((doc.get("repo") or {}).get("files") or []),
+            "seats": art.get("seats") or {},
             "has_html": self._html_path(art["id"]).is_file(),
             "on_box": True,
             "in_cloud": art["id"] in self._remote,
@@ -540,9 +658,12 @@ class CodexManager:
         for cid, a in self.jobs.items():
             merged[cid] = {**merged.get(cid, {}), **self._summary(a), "on_box": True, "in_cloud": cid in self._remote}
         items = sorted(merged.values(), key=lambda x: -(x.get("created") or 0))
+        seats = self._seat_models()
         models = {
-            "deep": (_pick_model(self.hub, "deep") or {}).get("name") or "",
-            "reader": (_pick_model(self.hub, "reader") or {}).get("name") or "",
+            "deep": (seats["deep"] or {}).get("name") or "",
+            "reader": (seats["reader"] or {}).get("name") or "",
+            "same": seats["deep"] is not None and seats["deep"] is seats["reader"],
+            "demo": bool(self.hub.cfg.demo or self._all_mock()),
         }
         return {"jobs": items, "models": models, "cloud": self._cloud_status()}
 
@@ -605,13 +726,22 @@ class CodexManager:
                 return p
         raise ApiError(404, "uploaded file not found")
 
-    def create(self, body: dict, *, start: bool = True) -> dict:
-        """Create a Codex job from upload_id, drive_file, path, or pasted code, then start both agents."""
+    async def create_repo(self, body: dict) -> dict:
+        """A job from a scanned GitHub repository: body {repo: {scan_id, files: [{path, mode: lines|map}]}, seats}."""
+        spec = body.get("repo") or {}
+        rec = self.repos.get(str(spec.get("scan_id") or ""))
+        doc = await self.repos.build_doc(rec, list(spec.get("files") or []))
+        return self.create({"seats": body.get("seats")}, start=False, doc=doc)
+
+    def create(self, body: dict, *, start: bool = True, doc: dict | None = None) -> dict:
+        """Create a Codex job from upload_id, drive_file, path, pasted code (or a built repo doc), then start both agents."""
         title = str(body.get("title") or "").strip()[:140]
         cell_start = body.get("cell_start")
         cell_end = body.get("cell_end")
 
-        if body.get("upload_id"):
+        if doc is not None:
+            pass
+        elif body.get("upload_id"):
             src = self._resolve_upload(str(body["upload_id"]))
             doc = extract_file(src, title=title or src.name.split("_", 1)[-1])
         elif body.get("drive_file"):
@@ -662,6 +792,12 @@ class CodexManager:
                 "cells_with_output": with_out,
             }
 
+        seats = body.get("seats") if isinstance(body.get("seats"), dict) else {}
+        seats = {
+            "line_explainer": seats.get("line_explainer") if seats.get("line_explainer") in SEATS else "auto",
+            "architect": seats.get("architect") if seats.get("architect") in SEATS else "auto",
+        }
+        explain_total = doc["stats"].get("explain_lines", doc["stats"]["code_lines"])
         cid = new_id("cx")
         art = {
             "id": cid,
@@ -672,15 +808,16 @@ class CodexManager:
             "note": "",
             "error": "",
             "doc": doc,
+            "seats": seats,
             "agents": {
                 "line_explainer": {
                     "name": "Vyakhya",
                     "role": "Line-by-Line Explainer",
                     "model": "",
-                    "status": "queued",
+                    "status": "queued" if explain_total else "off",
                     "done": 0,
-                    "total": doc["stats"]["code_lines"],
-                    "detail": "Waiting to start",
+                    "total": explain_total,
+                    "detail": "Waiting to start" if explain_total else "No file is set to line by line",
                 },
                 "architect": {
                     "name": "Rachana",
@@ -756,12 +893,88 @@ class CodexManager:
         self.hub.bus.emit("codex.removed", {"id": cid}, ephemeral=True)
 
     async def close(self) -> None:
+        for t in list(self.explain_tasks.values()):
+            t.cancel()
         for cid, t in list(self.tasks.items()):
             self.cancel_flags.add(cid)
             t.cancel()
 
     def _emit_run(self, art: dict, agent_id: str, ev_type: str, data: dict) -> None:
         self.hub.bus.emit(ev_type, data, agent_id=agent_id, mission_id=f"codex:{art['id']}")
+
+    # ---------------------------------------------------------------- models: two seats, any combination
+    #
+    # A box serves up to two chat models, "deep" and "reader" (the same weights on two GPUs in the dual preset,
+    # or two different models). Each agent has a home seat: Vyakhya reader, Rachana deep. In "auto" a call
+    # borrows the other model when its own has no free slot, so whichever model is idle does the work. A pinned
+    # seat never borrows. With one model loaded both seats are that model; with none, Codex waits for one.
+
+    def _seat_models(self) -> dict:
+        deep = _pick_model(self.hub, "deep")
+        reader = _pick_model(self.hub, "reader")
+        return {"deep": deep or reader, "reader": reader or deep}
+
+    def _home_seat(self, art: dict, agent: str) -> str:
+        pin = (art.get("seats") or {}).get(agent, "auto")
+        if pin in ("deep", "reader"):
+            return pin
+        return "reader" if agent == "line_explainer" else "deep"
+
+    def _sem(self, model: dict) -> asyncio.Semaphore:
+        key = str(model.get("id") or model.get("name") or "model")
+        if key not in self.slots:
+            self.slots[key] = asyncio.Semaphore(SLOTS_PER_MODEL)
+        return self.slots[key]
+
+    def _seat_label(self, art: dict, agent: str) -> str:
+        seats = self._seat_models()
+        home = seats.get(self._home_seat(art, agent))
+        if not home:
+            return "no model yet"
+        name = home.get("name") or "model"
+        other = seats["reader" if self._home_seat(art, agent) == "deep" else "deep"]
+        if (art.get("seats") or {}).get(agent, "auto") == "auto" and other and other is not home:
+            return f"{name} + borrows {other.get('name') or 'the other model'}"
+        return name
+
+    async def _call(self, art: dict, agent: str, system: str, prompt: str, max_tokens: int, *,
+                    borrow: bool = True, seat: str | None = None) -> dict | None:
+        seats = self._seat_models()
+        home_seat = seat or self._home_seat(art, agent)
+        model = seats.get(home_seat)
+        if model is None:
+            return None
+        pinned = (art.get("seats") or {}).get(agent, "auto") != "auto"
+        other = seats["reader" if home_seat == "deep" else "deep"]
+        if (borrow and not pinned and other is not None and other is not model
+                and self._sem(model).locked() and not self._sem(other).locked()):
+            model = other
+        async with self._sem(model):
+            ag = art["agents"].get(agent)
+            if ag is not None:
+                used = ag.setdefault("used", {})
+                nm = model.get("name") or "model"
+                used[nm] = used.get(nm, 0) + 1
+            return await self._llm_json(model, system, prompt, max_tokens=max_tokens)
+
+    def _all_mock(self) -> bool:
+        ms = list(self.hub.store.models.values())
+        return bool(ms) and all(m.get("kind") == "mock" for m in ms)
+
+    async def _wait_models(self, art: dict) -> None:
+        if not any(m.get("kind") == "chat" for m in self.hub.store.models.values()):
+            raise ApiError(409, "No model is loaded on this box. Load one from Crew, then press Resume.")
+        deadline = time.time() + 1800
+        while time.time() < deadline:
+            m = _pick_model(self.hub, "deep")
+            if m is not None and m.get("status") != "starting":
+                return
+            note = f"Waiting for {m.get('name') if m else 'a model'} to finish loading"
+            if art.get("note") != note:
+                art["note"] = note
+                self._save(art)
+            await asyncio.sleep(3)
+        raise ApiError(504, "The model was still loading after 30 minutes.")
 
     # ---------------------------------------------------------------- LLM helper
 
@@ -793,13 +1006,14 @@ class CodexManager:
             art["status"] = "running"
             art["error"] = ""
             art["note"] = "Both agents running: Vyakhya (LOC) + Rachana (Multi-Pass Hierarchy)"
-            m_reader = _pick_model(self.hub, "reader")
-            m_deep = _pick_model(self.hub, "deep")
-            demo = self.hub.cfg.demo or (m_reader is None and m_deep is None) or (
-                (m_reader or {}).get("kind") == "mock" and (m_deep or {}).get("kind") == "mock"
-            )
-            art["agents"]["line_explainer"]["model"] = "demo-mock" if demo else ((m_reader or m_deep or {}).get("name") or "model")
-            art["agents"]["architect"]["model"] = "demo-mock" if demo else ((m_deep or m_reader or {}).get("name") or "model")
+            demo = self.hub.cfg.demo or self._all_mock()
+            if not demo:
+                await self._wait_models(art)
+                art["note"] = "Both agents running: Vyakhya (LOC) + Rachana (Multi-Pass Hierarchy)"
+            seats = self._seat_models()
+            m_reader, m_deep = seats["reader"], seats["deep"]
+            art["agents"]["line_explainer"]["model"] = "demo-mock" if demo else self._seat_label(art, "line_explainer")
+            art["agents"]["architect"]["model"] = "demo-mock" if demo else self._seat_label(art, "architect")
             self._save(art)
 
             doc_map = _build_codebase_map(art["doc"])
@@ -817,10 +1031,13 @@ class CodexManager:
             html = render_html(art)
             self._html_path(cid).write_text(html, "utf-8")
             art["status"] = "done"
+            files = len((art["doc"].get("repo") or {}).get("files") or [])
+            proven = sum(1 for r in art["relations"] if r.get("src") in ("code", "both"))
             art["note"] = (
                 f"Complete: {len(art['line_explanations'])} lines explained, "
-                f"{len(art['blocks'])} functional brackets, {len(art['multiblocks'])} multi-blocks, "
-                f"{len(art['relations'])} cross-bracket relations."
+                + (f"{files} files, " if files else "")
+                + f"{len(art['blocks'])} blocks, {len(art['multiblocks'])} systems, "
+                f"{len(art['relations'])} relations ({proven} seen in the code)."
             )
             self._save(art)
             self._cloud_mirror(art)
@@ -831,6 +1048,11 @@ class CodexManager:
                 self._save(art)
                 self._cloud_mirror(art)
             raise
+        except ApiError as e:
+            art["status"] = "failed"
+            art["error"] = e.message if hasattr(e, "message") else str(e)
+            art["note"] = art["error"][:240]
+            self._save(art)
         except Exception as e:
             log.exception("codex job %s failed", cid)
             art["status"] = "failed"
@@ -840,8 +1062,11 @@ class CodexManager:
 
     # ---------------------------------------------------------------- Agent 1: Line Explainer
 
-    async def _run_agent1_lines(self, art: dict, model: dict | None, doc_map: str, demo: bool) -> None:
+    async def _run_agent1_lines(self, art: dict, model: dict | None, doc_map: str, demo: bool,
+                                only: set[int] | None = None) -> None:
         ag = art["agents"]["line_explainer"]
+        if only is None and ag.get("status") == "off":
+            return
         ag["status"] = "running"
         ag["detail"] = "Scanning code cells..."
         self._save(art)
@@ -854,6 +1079,10 @@ class CodexManager:
         # Build work chunks across all cells (skip already explained lines on resume)
         chunks: list[tuple[dict, list[dict], list[dict], list[dict]]] = []
         for c in cells:
+            if only is not None and c["index"] not in only:
+                continue
+            if only is None and c.get("explain") is False:
+                continue
             all_lines = c["lines"]
             nonblank = [ln for ln in all_lines if ln["text"].strip() and str(ln["n"]) not in explained]
             if not nonblank:
@@ -892,7 +1121,7 @@ class CodexManager:
                         ctx_after="\n".join(f"L{x['n']}: {x['text']}" for x in ctx_after) or "(end of cell)",
                         example_n=batch[0]["n"],
                     )
-                    parsed = await self._llm_json(model, LINE_SYSTEM, prompt, max_tokens=min(4096, 120 * len(batch) + 300))
+                    parsed = await self._call(art, "line_explainer", LINE_SYSTEM, prompt, min(4096, 120 * len(batch) + 300))
 
                 got: dict[int, dict] = {}
                 if isinstance(parsed, dict) and isinstance(parsed.get("lines"), list):
@@ -948,36 +1177,29 @@ class CodexManager:
         self._save(art)
 
         done_cells = set(art.get("pass1_done_cells") or [])
-        state_so_far = art.get("pass1_state") or "(Start of codebase)"
         blocks: list[dict] = art["blocks"]
+        is_repo = art["doc"].get("source_type") == "repo"
 
-        for c in cells:
-            if art["id"] in self.cancel_flags:
-                return
-            if c["index"] in done_cells:
-                continue
-
-            ag["detail"] = f"Pass 1/3 (Forward): {c['label']} ({c['index'] + 1}/{len(cells)})"
+        async def bracket_cell(c: dict, state: str) -> str:
+            ag["detail"] = f"Pass 1/3 (Forward): {c['label']} ({len(done_cells) + 1}/{len(cells)})"
             self._save(art)
-            self._emit_run(art, "cx:rachana", "run.thinking", {"text": f"[Pass 1/3] Bracketing {c['label']} ({c['index'] + 1}/{len(cells)}): {c['title'][:60]}"})
-
+            self._emit_run(art, "cx:rachana", "run.thinking", {"text": f"[Pass 1/3] Bracketing {c['label']}: {c['title'][:60]}"})
             lines = c["lines"]
-            # Split very large cells (> BLOCK_CHUNK lines) into sequential forward windows
+            # Very large cells/files (> BLOCK_CHUNK lines) are read as sequential forward windows
             for seg_i in range(0, len(lines), BLOCK_CHUNK):
                 if art["id"] in self.cancel_flags:
-                    return
+                    return state
                 seg = lines[seg_i : seg_i + BLOCK_CHUNK]
                 if not any(x["text"].strip() for x in seg):
                     continue
                 seg_start, seg_end = seg[0]["n"], seg[-1]["n"]
-
                 if demo:
-                    await asyncio.sleep(0.08)
+                    await asyncio.sleep(0.05)
                     new_blocks, st_upd = self._demo_pass1(c, seg)
                 else:
                     prompt = PASS1_PROMPT.format(
                         doc_map=doc_map,
-                        state_so_far=state_so_far[-1800:],
+                        state_so_far=state[-1800:],
                         cell_label=c["label"],
                         cell_title=c["title"],
                         seg_start=seg_start,
@@ -987,29 +1209,59 @@ class CodexManager:
                         numbered_code="\n".join(f"L{x['n']}: {x['text']}" for x in seg),
                         output_snippet=(c.get("output") or "(no output)")[:1500],
                     )
-                    parsed = await self._llm_json(model, PASS1_SYSTEM, prompt, max_tokens=2800)
+                    parsed = await self._call(art, "architect", PASS1_SYSTEM, prompt, 2800)
                     new_blocks, st_upd = self._normalize_pass1(parsed, c, seg)
-
                 for nb in new_blocks:
-                    bid = f"B{len(blocks) + 1:02d}"
-                    nb["id"] = bid
-                    # Number nested sub-blocks cleanly
+                    nb["id"] = f"B{len(blocks) + 1:02d}"
                     for sj, sb in enumerate(nb.get("sub_blocks") or [], start=1):
-                        sb["id"] = f"{bid}.{sj}"
+                        sb["id"] = f"{nb['id']}.{sj}"
                     blocks.append(nb)
-
                 if st_upd:
-                    state_so_far = (state_so_far + f"\n- {c['label']}: {st_upd}").strip()[-2400:]
-
+                    state = (state + f"\n- {c['label']}: {st_upd}").strip()[-2400:]
             done_cells.add(c["index"])
             art["pass1_done_cells"] = sorted(done_cells)
-            art["pass1_state"] = state_so_far
             ag["done"] = len(done_cells)
             self._save(art)
-            self._emit_run(art, "cx:rachana", "run.text", {"text": f"[Pass 1/3] {c['label']} bracketed — {len(blocks)} functional blocks so far"})
+            self._emit_run(art, "cx:rachana", "run.text", {"text": f"[Pass 1/3] {c['label']} bracketed — {len(blocks)} blocks so far"})
+            return state
+
+        todo = [c for c in cells if c["index"] not in done_cells]
+        if is_repo:
+            # Files are independent enough to read side by side; the cells of one file (a notebook) stay in order.
+            by_file: dict[str, list[dict]] = {}
+            for c in todo:
+                by_file.setdefault(c.get("path") or c["label"], []).append(c)
+            fsem = asyncio.Semaphore(PASS1_FILES)
+
+            async def bracket_file(path: str, fcells: list[dict]) -> None:
+                async with fsem:
+                    state = f"(Start of file {path})"
+                    for c in fcells:
+                        if art["id"] in self.cancel_flags:
+                            return
+                        state = await bracket_cell(c, state)
+
+            await asyncio.gather(*(bracket_file(p, fc) for p, fc in by_file.items()))
+        else:
+            state_so_far = art.get("pass1_state") or "(Start of codebase)"
+            for c in todo:
+                if art["id"] in self.cancel_flags:
+                    return
+                state_so_far = await bracket_cell(c, state_so_far)
+                art["pass1_state"] = state_so_far
 
         if art["id"] in self.cancel_flags:
             return
+        if not art.get("pass2_done"):
+            # Concurrent files hand out ids in arrival order; number them in reading order before anything cites them.
+            blocks.sort(key=lambda b: (b["start_line"], b["end_line"]))
+            for i, b in enumerate(blocks, start=1):
+                b["id"] = f"B{i:02d}"
+                for sj, sb in enumerate(b.get("sub_blocks") or [], start=1):
+                    sb["id"] = f"{b['id']}.{sj}"
+            art["code_relations"] = code_relations(art)
+            art["file_links"] = file_links(art["doc"])
+            self._save(art)
 
         # ---------- PASS 2: Global Relational & Multi-Block Synthesis ----------
         if not art.get("pass2_done"):
@@ -1037,6 +1289,12 @@ class CodexManager:
             art["pass3_done"] = True
             self._save(art)
 
+        # Relations the code proves join the model's; a pair both found is marked "both"
+        if "code_relations" not in art:
+            art["code_relations"] = code_relations(art)
+            art["file_links"] = file_links(art["doc"])
+        model_rels = [r for r in art["relations"] if r.get("src") != "code"]
+        art["relations"] = merge_relations(model_rels, art["code_relations"])
         # Attach fast lookup indices (upstream / downstream) onto every block
         self._attach_backlinks(art)
         ag["status"] = "done"
@@ -1188,20 +1446,31 @@ class CodexManager:
         max_mb = max(2, min(10, (len(blocks) + 2) // 3))
         target_rels = max(4, min(30, len(blocks)))
 
+        big = not demo and (len(blocks) > BIG_PASS2_BLOCKS or len(inventory) > 22000)
         if demo:
             parsed = self._demo_pass2(art, blocks)
+        elif big:
+            parsed = await self._pass2_systems(art)
         else:
+            code = art.get("code_relations") or []
             prompt = PASS2_PROMPT.format(
                 doc_context=(art["doc"].get("doc_context") or art["title"])[:1600],
                 n_blocks=len(blocks),
                 n_cells=art["doc"]["stats"]["cells"],
                 block_inventory=inventory[:24000],
+                code_links="\n".join(f"{r['from']} -> {r['to']}: {r['why']}" for r in code[:90]) or "(none found)",
                 all_block_ids=", ".join(all_ids),
                 max_mb=max_mb,
                 target_rels=target_rels,
             )
-            parsed = await self._llm_json(model, PASS2_SYSTEM, prompt, max_tokens=4096)
+            parsed = await self._call(art, "architect", PASS2_SYSTEM, prompt, 4096, borrow=False)
+        self._apply_pass2(art, parsed)
+        if big and art["multiblocks"]:
+            await self._pass2_relations(art)
 
+    def _apply_pass2(self, art: dict, parsed: dict | None) -> None:
+        blocks = art["blocks"]
+        all_ids = [b["id"] for b in blocks]
         valid_bids = set(all_ids)
         assigned: set[str] = set()
         multiblocks: list[dict] = []
@@ -1238,11 +1507,26 @@ class CodexManager:
                     "relations": rels,
                 })
 
-        # Ensure EVERY Pass-1 block belongs to a Multi-Block (zero orphans)
+        # Ensure EVERY Pass-1 block belongs to a Multi-Block (zero orphans): a stray block joins the system that
+        # already holds most of its file's blocks, else the system of the block just before it in reading order.
         unassigned = [bid for bid in all_ids if bid not in assigned]
         if unassigned:
             if multiblocks:
-                multiblocks[-1]["block_ids"].extend(unassigned)
+                mb_of = {bid: mb for mb in multiblocks for bid in mb["block_ids"]}
+                bmap = {b["id"]: b for b in blocks}
+                for bid in unassigned:
+                    b = bmap[bid]
+                    same = [mb_of[o["id"]] for o in blocks if o["cell_label"] == b["cell_label"] and o["id"] in mb_of]
+                    if same:
+                        home = max(set(map(id, same)), key=lambda k: sum(1 for m in same if id(m) == k))
+                        target = next(m for m in same if id(m) == home)
+                    else:
+                        prev = [o for o in blocks if o["start_line"] < b["start_line"] and o["id"] in mb_of]
+                        target = mb_of[prev[-1]["id"]] if prev else multiblocks[0]
+                    target["block_ids"].append(bid)
+                    mb_of[bid] = target
+                for mb in multiblocks:
+                    mb["block_ids"].sort(key=lambda x: all_ids.index(x))
             else:
                 # Partition cleanly into ~3-5 block groups
                 chunk_sz = max(2, (len(all_ids) + 3) // 4)
@@ -1307,6 +1591,103 @@ class CodexManager:
         }
         art["multiblocks"] = multiblocks
         art["relations"] = rels_out
+
+    async def _pass2_systems(self, art: dict) -> dict | None:
+        """Large repositories: group files into systems from a per-file digest (block ids follow their files)."""
+        blocks = art["blocks"]
+        by_path: dict[str, list[dict]] = {}
+        for b in blocks:
+            by_path.setdefault(b["cell_label"].split(" · ")[0], []).append(b)
+        digest, used = [], 0
+        for path, bl in by_path.items():
+            line = f"{path} ({bl[0]['id']}..{bl[-1]['id']}, {len(bl)} blocks): " + "; ".join(b["title"] for b in bl)
+            line = line[:320]
+            if used + len(line) > 18000:
+                digest.append(f"... and {len(by_path) - len(digest)} more files")
+                break
+            digest.append(line)
+            used += len(line)
+        imports = "\n".join(f"{l['from']} -> {l['to']} ({', '.join(l['names'][:3])})" for l in (art.get("file_links") or [])[:90])
+        prompt = SYSTEMS_PROMPT.format(
+            doc_context=(art["doc"].get("doc_context") or art["title"])[:1600],
+            n_files=len(by_path), n_blocks=len(blocks), file_digest="\n".join(digest),
+            file_imports=imports or "(none found)", max_mb=min(10, max(3, len(by_path) // 3)),
+        )
+        parsed = await self._call(art, "architect", SYSTEMS_SYSTEM, prompt, 4096, borrow=False)
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("multiblocks"), list):
+            return parsed
+        valid = {b["id"] for b in blocks}
+        claimed = {str(x) for mb in parsed["multiblocks"] if isinstance(mb, dict) for x in (mb.get("block_ids") or []) if str(x) in valid}
+        for mb in parsed["multiblocks"]:
+            if not isinstance(mb, dict):
+                continue
+            ids = [str(x) for x in (mb.get("block_ids") or []) if str(x) in valid]
+            for f in mb.get("files") or []:
+                for b in by_path.get(str(f).strip(), []):
+                    if b["id"] not in claimed:
+                        ids.append(b["id"])
+                        claimed.add(b["id"])
+            mb["block_ids"] = ids
+        parsed.setdefault("relations", [])
+        return parsed
+
+    async def _pass2_relations(self, art: dict) -> None:
+        """Large repositories: relate each system's blocks to the rest, one call per system, code links as facts."""
+        blocks = art["blocks"]
+        by_id = {b["id"]: b for b in blocks}
+        mb_of = {bid: mb["id"] for mb in art["multiblocks"] for bid in mb["block_ids"]}
+        code = art.get("code_relations") or []
+        seen = {(r["from"], r["to"], r["kind"]) for r in art["relations"]}
+        sem = asyncio.Semaphore(3)
+
+        async def one(mb: dict) -> None:
+            own = [by_id[x] for x in mb["block_ids"] if x in by_id]
+            ownset = {b["id"] for b in own}
+            if not own or art["id"] in self.cancel_flags:
+                return
+            touching = [r for r in code if (r["from"] in ownset) != (r["to"] in ownset)]
+            others: list[str] = []
+            for r in touching:
+                o = r["to"] if r["from"] in ownset else r["from"]
+                if o not in others:
+                    others.append(o)
+            if len(others) < 12:
+                for other in art["multiblocks"]:
+                    if other is not mb:
+                        others += [x for x in other["block_ids"][:2] if x not in others]
+            prompt = SYSRELS_PROMPT.format(
+                mb_id=mb["id"], mb_title=mb["title"], mb_purpose=mb.get("core_purpose") or "",
+                own_blocks="\n".join(
+                    f"{b['id']} ({b['cell_label']} L{b['start_line']}-{b['end_line']}): {b['title']} — {b['core_purpose'][:110]}"
+                    f" [in: {', '.join(b.get('inputs') or []) or '-'} -> out: {', '.join(b.get('outputs') or []) or '-'}]"
+                    for b in own[:70]),
+                other_blocks="\n".join(f"{o} ({by_id[o]['cell_label']}, {mb_of.get(o, '?')}): {by_id[o]['title']}"
+                                        for o in others[:60] if o in by_id) or "(none)",
+                code_links="\n".join([f"{r['from']} -> {r['to']}: {r['why']}" for r in code
+                                       if r["from"] in ownset or r["to"] in ownset][:50]) or "(none found)",
+                n_rels=min(16, max(4, len(own))),
+            )
+            async with sem:
+                parsed = await self._call(art, "architect", SYSRELS_SYSTEM, prompt, 2400)
+            if not isinstance(parsed, dict):
+                return
+            for r in parsed.get("relations") or []:
+                if not isinstance(r, dict):
+                    continue
+                fr, to = str(r.get("from") or ""), str(r.get("to") or "")
+                if fr not in by_id or to not in by_id or fr == to or (fr not in ownset and to not in ownset):
+                    continue
+                k = str(r.get("kind") or "feeds").lower()
+                k = k if k in REL_KINDS else "feeds"
+                if (fr, to, k) in seen:
+                    continue
+                seen.add((fr, to, k))
+                art["relations"].append({"from": fr, "to": to, "kind": k, "why": str(r.get("why") or "")[:280]})
+            for bid, txt in (parsed.get("block_roles") or {}).items() if isinstance(parsed.get("block_roles"), dict) else []:
+                if bid in ownset and str(txt or "").strip():
+                    by_id[bid]["codebase_role"] = str(txt).strip()[:400]
+
+        await asyncio.gather(*(one(mb) for mb in art["multiblocks"]))
 
     def _demo_pass2(self, art: dict, blocks: list[dict]) -> dict:
         mid_i = max(1, len(blocks) // 2)
@@ -1385,7 +1766,7 @@ class CodexManager:
                     existing_rels="\n".join(touching[:20]) or "(none yet)",
                     valid_ids=", ".join(sorted(valid_bids)),
                 )
-                parsed = await self._llm_json(model, PASS3_SYSTEM, prompt, max_tokens=1600)
+                parsed = await self._call(art, "architect", PASS3_SYSTEM, prompt, 1600)
                 if not isinstance(parsed, dict):
                     return
                 if isinstance(parsed.get("block_roles"), dict):
@@ -1408,6 +1789,142 @@ class CodexManager:
                     art["relations"].append({"from": fr, "to": to, "kind": k, "why": str(r.get("why") or "")[:280]})
 
         await asyncio.gather(*(refine_mb(mb) for mb in mbs))
+
+    # ---------------------------------------------------------------- Ask the map (AI search)
+
+    async def find(self, cid: str, q: str) -> dict:
+        """Which blocks answer a plain question ("which part controls the GPU?"). Words narrow, the model picks."""
+        art = self.jobs.get(cid)
+        if art is None:
+            raise ApiError(404, "no such codex job")
+        q = " ".join((q or "").split())[:300]
+        if not q:
+            raise ApiError(400, "ask something, for example: which part controls the GPU?")
+        blocks = art.get("blocks") or []
+        if not blocks:
+            raise ApiError(409, "the map is still being built; ask again when the first blocks appear")
+        key = (cid, q.lower(), len(blocks), len(art.get("relations") or []))
+        if key in self.find_cache:
+            return self.find_cache[key]
+        cells = {c["index"]: c for c in art["doc"]["cells"]}
+        words = [w for w in re.findall(r"[a-z0-9_.]+", q.lower()) if len(w) >= 2 and w not in FIND_STOP]
+        expanded = list(dict.fromkeys(words + [x for w in words for x in FIND_SYNONYMS.get(w.rstrip("s"), FIND_SYNONYMS.get(w, "")).split()]))
+        scored = []
+        for b in blocks:
+            c = cells.get(b["cell_index"])
+            code = "\n".join(ln["text"] for ln in c["lines"] if b["start_line"] <= ln["n"] <= b["end_line"]) if c else ""
+            low = code.lower()
+            meta = " ".join([b["title"], b.get("core_purpose") or "", b.get("how") or "", b.get("codebase_role") or "",
+                             " ".join(b.get("inputs") or []), " ".join(b.get("outputs") or []), b["cell_label"]]).lower()
+            sc, hit = 0.0, []
+            for w in expanded:
+                weight = 1.0 if w in words else 0.55
+                m, k = meta.count(w), low.count(w)
+                if m or k:
+                    hit.append(w)
+                sc += weight * (2.0 * min(m, 3) + 0.6 * min(k, 6))
+            idents = []
+            for tok in re.findall(r"[A-Za-z_][\w.]{3,}", code):
+                if tok not in idents and tok.lower() not in FIND_STOP:
+                    idents.append(tok)
+                if len(idents) >= 10:
+                    break
+            scored.append((sc, b, hit, idents))
+        scored.sort(key=lambda x: -x[0])
+        positive = [x for x in scored if x[0] > 0]
+        cands = positive[:50]
+        if len(cands) < 14:
+            cands += [x for x in scored if x[0] <= 0][: 80 - len(cands)]
+        lines, used = [], 0
+        for sc, b, hit, idents in cands:
+            ln = (f"{b['id']} · {b['cell_label']} L{b['start_line']}-{b['end_line']} · {b['title']} — "
+                  f"{(b.get('core_purpose') or '')[:100]} · {' '.join(idents[:8])}")[:280]
+            if used + len(ln) > 14000:
+                break
+            lines.append(ln)
+            used += len(ln)
+        by_id = {b["id"]: b for b in blocks}
+        out = {"q": q, "answer": "", "hits": [], "via": "words"}
+        parsed = None
+        if not (self.hub.cfg.demo or self._all_mock()):
+            parsed = await self._call(art, "finder", FIND_SYSTEM,
+                                      FIND_PROMPT.format(title=art["title"], question=q, candidates="\n".join(lines)), 700)
+        if isinstance(parsed, dict) and isinstance(parsed.get("hits"), list):
+            for h in parsed["hits"]:
+                bid = str((h or {}).get("id") or "").strip() if isinstance(h, dict) else str(h)
+                if bid in by_id and all(x["id"] != bid for x in out["hits"]):
+                    out["hits"].append({"id": bid, "why": str(h.get("why") or "")[:240] if isinstance(h, dict) else ""})
+            out["answer"] = str(parsed.get("answer") or "")[:500]
+            out["via"] = "model"
+        if not out["hits"]:
+            for sc, b, hit, _ in positive[:6]:
+                out["hits"].append({"id": b["id"], "why": "mentions " + ", ".join(hit[:4])})
+            if out["via"] == "model" and not out["answer"]:
+                out["answer"] = "The model found no clear match; these blocks share words with the question."
+        for h in out["hits"]:
+            b = by_id[h["id"]]
+            h.update({"title": b["title"], "where": f"{b['cell_label']} L{b['start_line']}-{b['end_line']}",
+                      "system": b.get("multiblock_id") or ""})
+        if len(self.find_cache) > 200:
+            self.find_cache.clear()
+        self.find_cache[key] = out
+        return out
+
+    # ---------------------------------------------------------------- explain more files, line by line, on demand
+
+    def _explain_total(self, art: dict) -> int:
+        return sum(1 for c in art["doc"]["cells"] if c.get("explain", True) for ln in c["lines"] if ln["text"].strip())
+
+    def explain_cells(self, cid: str, cells: list) -> dict:
+        art = self.jobs.get(cid)
+        if art is None:
+            raise ApiError(404, "no such codex job")
+        idx = {c["index"]: c for c in art["doc"]["cells"]}
+        want = set()
+        for x in cells or []:
+            try:
+                if int(x) in idx:
+                    want.add(int(x))
+            except (TypeError, ValueError):
+                continue
+        if not want:
+            raise ApiError(400, "name the files (cells) to explain")
+        for i in want:
+            idx[i]["explain"] = True
+        ag = art["agents"]["line_explainer"]
+        ag["total"] = self._explain_total(art)
+        art["doc"]["stats"]["explain_lines"] = ag["total"]
+        for f in (art["doc"].get("repo") or {}).get("files") or []:
+            if any(i in want for i in f.get("cells") or []):
+                f["mode"] = "lines"
+        queue = set(art.get("explain_queue") or []) | want
+        art["explain_queue"] = sorted(queue)
+        ag["status"] = "running"
+        ag["detail"] = f"Queued {len(want)} more file(s)"
+        self._save(art)
+        t = self.explain_tasks.get(cid)
+        if t is None or t.done():
+            t = asyncio.get_running_loop().create_task(self._explain_worker(cid))
+            self.explain_tasks[cid] = t
+            t.add_done_callback(lambda _: self.explain_tasks.pop(cid, None))
+        return self._summary(art)
+
+    async def _explain_worker(self, cid: str) -> None:
+        art = self.jobs.get(cid)
+        if not art:
+            return
+        demo = self.hub.cfg.demo or self._all_mock()
+        doc_map = _build_codebase_map(art["doc"])
+        try:
+            while art.get("explain_queue") and cid not in self.cancel_flags:
+                batch = set(art["explain_queue"])
+                art["explain_queue"] = []
+                await self._run_agent1_lines(art, None, doc_map, demo, only=batch)
+            if art.get("status") == "done":
+                self._html_path(cid).write_text(render_html(art), "utf-8")
+                self._save(art)
+        except Exception:
+            log.exception("codex explain worker %s failed", cid)
 
     def _attach_backlinks(self, art: dict) -> None:
         by_id = {b["id"]: b for b in art.get("blocks") or []}
@@ -1463,9 +1980,24 @@ def add_routes(router, hub_of, body_of) -> None:
     async def codex_create(request):
         b = await body_of(request)
         mgr = cx(request)
-        out = await asyncio.to_thread(mgr.create, b, start=False)
+        if b.get("repo"):
+            out = await mgr.create_repo(b)
+        else:
+            out = await asyncio.to_thread(mgr.create, b, start=False)
         mgr._launch(out["id"])
         return web.json_response(out, status=201)
+
+    async def repo_scan(request):
+        b = await body_of(request)
+        return web.json_response(await cx(request).repos.scan(str(b.get("url") or "")))
+
+    async def codex_find(request):
+        b = await body_of(request)
+        return web.json_response(await cx(request).find(request.match_info["id"], str(b.get("q") or "")))
+
+    async def codex_explain(request):
+        b = await body_of(request)
+        return web.json_response(cx(request).explain_cells(request.match_info["id"], b.get("cells") or []))
 
     async def codex_get(request):
         return web.json_response(await asyncio.to_thread(cx(request).get_or_pull, request.match_info["id"]))
@@ -1525,11 +2057,14 @@ def add_routes(router, hub_of, body_of) -> None:
     router.add_get("/api/codex", codex_list)
     router.add_post("/api/codex/upload", codex_upload)
     router.add_post("/api/codex/sync", codex_sync)
+    router.add_post("/api/codex/repo/scan", repo_scan)
     router.add_post("/api/codex", codex_create)
     router.add_get("/api/codex/{id}", codex_get)
     router.add_post("/api/codex/{id}/pull", codex_pull)
     router.add_post("/api/codex/{id}/stop", codex_stop)
     router.add_post("/api/codex/{id}/resume", codex_resume)
+    router.add_post("/api/codex/{id}/find", codex_find)
+    router.add_post("/api/codex/{id}/explain", codex_explain)
     router.add_delete("/api/codex/{id}", codex_delete)
     router.add_get("/api/codex/{id}/artifact.html", codex_html)
     router.add_get("/api/codex/{id}/artifact.json", codex_json)
