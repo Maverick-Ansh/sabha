@@ -80,10 +80,49 @@ export async function recordUtterance({ stream = null, onLevel = null, vad = tru
   return { done, stop };
 }
 
-// ---------------------------------------------------------------- speaking a streaming reply
+// ---------------------------------------------------------------- speaking a streaming reply (Box TTS + instant browser fallback)
 
-// feed(text) as the reply streams; it speaks each sentence as soon as it is complete (the first one at once, later
-// ones in ~240-character groups), fetching the next clip while one plays. stop() cuts it off (barge-in).
+function cleanSpeech(text) {
+  return String(text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s*/gm, '')
+    .replace(/[*_~|>]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function pickBrowserVoice() {
+  if (!window.speechSynthesis) return null;
+  const vs = window.speechSynthesis.getVoices() || [];
+  if (!vs.length) return null;
+  const pref = [/Natural/i, /Google US English/i, /Aria/i, /Samantha/i, /Jenny/i, /Google UK/i, /en[-_]US/i, /^en/i];
+  for (const rx of pref) {
+    const hit = vs.find((v) => rx.test(v.name) || rx.test(v.lang));
+    if (hit) return hit;
+  }
+  return vs[0];
+}
+
+export function browserSpeak(text, rate = 1.04) {
+  return new Promise((resolve) => {
+    const t = cleanSpeech(text);
+    if (!t || !window.speechSynthesis) { resolve(); return; }
+    try {
+      const u = new SpeechSynthesisUtterance(t);
+      const v = pickBrowserVoice();
+      if (v) u.voice = v;
+      u.rate = rate;
+      u.onend = () => resolve();
+      u.onerror = () => resolve();
+      window.speechSynthesis.speak(u);
+    } catch { resolve(); }
+  });
+}
+
+// feed(text) as the reply streams; uses Box Kokoro/Chatterbox when running, else instant Browser SpeechSynthesis.
 export function createSpeaker({ onState = null } = {}) {
   let buf = '', inCode = false, queue = [], playing = false, gen = 0, spokeAny = false;
   const audio = new Audio();
@@ -91,10 +130,14 @@ export function createSpeaker({ onState = null } = {}) {
   const state = (s) => onState && onState(s);
 
   function enqueue(text) {
-    const t = text.replace(/\s+/g, ' ').trim();
+    const t = cleanSpeech(text);
     if (!t || !/[\p{L}\p{N}]/u.test(t)) return;
     const my = gen;
-    const item = { text: t, blob: speakOnce(t).catch((e) => { if (my === gen) toast('Voice failed', { tone: 'coral', sub: e.message }); return null; }) };
+    const useBox = voiceReady(statusCache);
+    const item = {
+      text: t,
+      blob: useBox ? speakOnce(t).catch(() => null) : Promise.resolve(null),
+    };
     queue.push(item);
     if (!playing) pump(my);
   }
@@ -114,6 +157,8 @@ export function createSpeaker({ onState = null } = {}) {
         await new Promise((r) => { audio.onended = r; audio.onerror = r; audio.onpause = () => { if (audio.ended || my !== gen) r(); }; });
       } catch { /* autoplay blocked or cut off */ }
       URL.revokeObjectURL(url);
+    } else if (window.speechSynthesis) {
+      await browserSpeak(item.text);
     }
     playing = false;
     if (my === gen) pump(my);
@@ -123,7 +168,7 @@ export function createSpeaker({ onState = null } = {}) {
       if (inCode) { const j = buf.indexOf('```'); if (j < 0) { if (final) buf = ''; return; } buf = buf.slice(j + 3); inCode = false; continue; }
       const c = buf.indexOf('```');
       const scan = c >= 0 ? buf.slice(0, c) : buf;
-      const want = spokeAny ? 240 : 0;
+      const want = spokeAny ? 220 : 0;
       let cut = -1;
       const re = /[.!?…:;](?=\s|$)|\n\s*\n|\n(?=\s*[-*#\d])/g;
       let m;
@@ -138,7 +183,12 @@ export function createSpeaker({ onState = null } = {}) {
     feed(text) { buf += text; take(false); },
     flush() { take(true); },
     say(text) { buf += text + '\n\n'; take(true); },
-    stop() { gen++; queue = []; buf = ''; inCode = false; spokeAny = false; playing = false; audio.pause(); audio.removeAttribute('src'); state('idle'); },
+    stop() {
+      gen++; queue = []; buf = ''; inCode = false; spokeAny = false; playing = false;
+      audio.pause(); audio.removeAttribute('src');
+      try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch { /* ignore */ }
+      state('idle');
+    },
     reset() { this.stop(); },
     get busy() { return playing || queue.length > 0; },
     whenIdle() { return new Promise((r) => { const t = setInterval(() => { if (!playing && !queue.length) { clearInterval(t); r(); } }, 120); }); },
@@ -161,12 +211,16 @@ export async function openVoiceSettings() {
   function paint(st) {
     if (!st) { replace(body, h('div.dk-empty', null, 'The hub did not answer.')); return; }
     if (!st.running) {
+      const hasWeb = !!(window.speechSynthesis || window.SpeechRecognition || window.webkitSpeechRecognition);
+      const tryBrowser = h('button.btn.sm', { onclick: () => browserSpeak("Hi! Instant browser voice is live right now in Sabha. Talk or hit Voice Mode anytime.") }, icon('play', 12), 'Test instant voice');
       const go = h('button.btn.brand', { onclick: async () => {
         go.disabled = true;
-        try { await post('/api/voice/setup'); toast('Setting up voice', { tone: 'mint', sub: 'about 4 minutes; this sheet updates by itself' }); } catch (e) { toast('Could not start', { tone: 'coral', sub: e.message }); }
+        try { await post('/api/voice/setup'); toast('Setting up neural voice', { tone: 'mint', sub: 'about 4 minutes; this sheet updates by itself' }); } catch (e) { toast('Could not start', { tone: 'coral', sub: e.message }); }
         poll();
-      } }, icon('zap', 13), st.installed ? 'Start voice' : 'Set up voice (about 4 minutes)');
-      replace(body, h('p.vs-p', null, st.setting_up ? 'Setting up voice on the box…' : 'Voice runs on your own box: Whisper listens, Kokoro (fast) or Chatterbox (the most human) speaks. Nothing goes to an outside service.'),
+      } }, icon('zap', 13), st.installed ? 'Start box neural voice' : 'Upgrade to Box Neural Voice (Whisper + Kokoro, ~4 min)');
+      replace(body,
+        hasWeb ? h('p.vs-p', null, h('b', null, 'Instant Browser Voice is active now. '), 'Mic, Read Aloud, and Hands-Free Voice Mode work immediately in your browser with zero setup.', h('div', { style: 'margin-top:8px' }, tryBrowser)) : null,
+        h('p.vs-p', null, st.setting_up ? 'Installing Whisper + Kokoro neural voice on your GPU box…' : 'Optional upgrade: install Whisper + Kokoro / Chatterbox (voice cloning) directly on your GPU box.'),
         st.setting_up ? h('pre.vs-log', null, st.setup_log || '') : go);
       if (st.setting_up) poll();
       return;
@@ -227,18 +281,48 @@ export async function openVoiceSettings() {
   function poll() { setTimeout(async () => { if (document.body.contains(modal)) paint(await voiceStatus(true)); }, 5000); }
 }
 
-// ---------------------------------------------------------------- hands-free voice mode
+// ---------------------------------------------------------------- hands-free voice mode (Box Whisper/Kokoro OR instant Browser Web Speech)
+
+function listenBrowser(onInterim) {
+  const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Speech) return null;
+  let rec = null, stopped = false;
+  const done = new Promise((resolve) => {
+    let finalText = '', lastText = '';
+    rec = new Speech();
+    rec.lang = navigator.language || 'en-US';
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.onresult = (e) => {
+      let s = '';
+      for (const r of e.results) s += r[0].transcript;
+      lastText = s.trim();
+      if (e.results[e.results.length - 1]?.isFinal) finalText = lastText;
+      if (onInterim) onInterim(lastText);
+    };
+    rec.onerror = () => resolve(finalText || lastText || '');
+    rec.onend = () => resolve(finalText || lastText || '');
+    try { rec.start(); } catch { resolve(''); }
+  });
+  return {
+    done,
+    stop() { if (!stopped) { stopped = true; try { rec && rec.stop(); } catch { /* ignore */ } } },
+  };
+}
 
 // opts.send(text) -> Promise<message id>; the talk view calls the returned hooks: onDelta(id, text), onDone(id)
 export function openVoiceMode(opts) {
   let alive = true, listening = null, replyId = null, stream = null, phase = 'starting';
+  const useBox = !!opts.boxReady;
   const speaker = createSpeaker({ onState: (s) => { if (s === 'speaking') setPhase('speaking'); } });
   const orb = h('button.vm-orb', { 'aria-label': 'Tap to interrupt or to stop listening', onclick: () => tapOrb() }, h('i.vm-core'), h('i.vm-ring'));
   const label = h('div.vm-label', null, 'Starting…');
   const you = h('div.vm-you');
   const them = h('div.vm-them');
   const el = h('div.vm', { role: 'dialog', 'aria-label': 'Voice mode' },
-    h('div.vm-top', null, h('span.vm-name', null, opts.agentName || 'Sabha'), h('span.spacer'),
+    h('div.vm-top', null, h('span.vm-name', null, opts.agentName || 'Sabha'),
+      h('span.micro', { style: 'opacity:.65;margin-left:8px' }, useBox ? 'Box Neural Voice' : 'Instant Browser Voice'),
+      h('span.spacer'),
       h('button.btn.ghost.icon', { title: 'Voice settings', onclick: () => openVoiceSettings() }, icon('gear', 17)),
       h('button.btn.ghost.icon', { title: 'End voice mode (Esc)', onclick: () => close() }, icon('x', 18))),
     h('div.vm-stage', null, orb, label),
@@ -250,32 +334,46 @@ export function openVoiceMode(opts) {
   function setPhase(p) {
     phase = p;
     el.dataset.phase = p;
-    label.textContent = { listening: 'Listening…', hearing: 'Listening…', transcribing: 'Got it…', thinking: 'Thinking…', speaking: 'Speaking · tap to interrupt', idle: 'Tap to talk', starting: 'Starting…' }[p] || '';
+    label.textContent = { listening: 'Listening… speak now', hearing: 'Hearing you…', transcribing: 'Got it…', thinking: 'Thinking…', speaking: 'Speaking · tap to interrupt', idle: 'Tap orb to talk', starting: 'Starting…' }[p] || '';
   }
   function level(v) { orb.style.setProperty('--lvl', v.toFixed(3)); }
   async function loop() {
     while (alive) {
       setPhase('listening');
-      try {
-        listening = await recordUtterance({ stream, onLevel: (v, loud) => { level(v); if (loud && phase === 'listening') setPhase('hearing'); } });
-      } catch (e) { toast('No microphone', { tone: 'coral', sub: e.message }); close(); return; }
-      const blob = await listening.done;
-      listening = null;
-      level(0);
-      if (!alive) return;
-      if (!blob) { setPhase('idle'); await waitTap(); continue; }  // nobody spoke: wait for a tap instead of listening forever
-      setPhase('transcribing');
       let text = '';
-      try { text = ((await transcribe(blob)).text || '').trim(); } catch (e) { toast('Could not hear that', { tone: 'coral', sub: e.message }); }
+      if (useBox) {
+        try {
+          listening = await recordUtterance({ stream, onLevel: (v, loud) => { level(v); if (loud && phase === 'listening') setPhase('hearing'); } });
+        } catch (e) { toast('No microphone', { tone: 'coral', sub: e.message }); close(); return; }
+        const blob = await listening.done;
+        listening = null;
+        level(0);
+        if (!alive) return;
+        if (!blob) { setPhase('idle'); await waitTap(); continue; }
+        setPhase('transcribing');
+        try { text = ((await transcribe(blob)).text || '').trim(); } catch (e) { toast('Could not hear that', { tone: 'coral', sub: e.message }); }
+      } else {
+        listening = listenBrowser((interim) => {
+          if (phase === 'listening' && interim) setPhase('hearing');
+          you.textContent = interim;
+          level(0.45);
+        });
+        if (!listening) { toast('Speech recognition unavailable in this browser', { tone: 'sun', sub: 'Open Voice Settings to install Box Whisper.' }); close(); return; }
+        text = ((await listening.done) || '').trim();
+        listening = null;
+        level(0);
+        if (!alive) return;
+        if (!text) { setPhase('idle'); await waitTap(); continue; }
+      }
       if (!alive) return;
-      if (!text || text.length < 2) continue;
+      if (!text || text.length < 2) { setPhase('idle'); await waitTap(); continue; }
       you.textContent = text;
       them.textContent = '';
       setPhase('thinking');
       let id = null;
       try { id = await opts.send(text); } catch (e) { toast('Not sent', { tone: 'coral', sub: e.message }); setPhase('idle'); await waitTap(); continue; }
       replyId = replyId || id;
-      if (!finished.has(id)) await waitReply();  // a fast reply may already be over
+      if (id && !finished.has(id)) await waitReply();
       replyId = null;
       if (!alive) return;
       await speaker.whenIdle();
@@ -302,13 +400,15 @@ export function openVoiceMode(opts) {
     if (opts.onClose) opts.onClose();
   }
   (async () => {
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
-    catch (e) { toast('Microphone blocked', { tone: 'coral', sub: 'allow the microphone for this page, then try again' }); close(); return; }
+    if (useBox) {
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+      catch (e) { toast('Microphone blocked', { tone: 'coral', sub: 'allow the microphone for this page, then try again' }); close(); return; }
+    }
     loop();
   })();
   return {
     onDelta(id, text) {
-      if (!replyId && phase === 'thinking') replyId = id;  // the reply can stream before send() returns its id
+      if (!replyId && phase === 'thinking') replyId = id;
       if (id === replyId && alive) { them.textContent += text; speaker.feed(text); }
     },
     onDone(id) {

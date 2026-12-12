@@ -233,7 +233,7 @@ export function createArchive({ onCount } = {}) {
       tItems.slice(0, 10).map((t) => {
         const ag = st.agents[t.agent_id];
         return h('button.ar-item', {
-          onclick: () => { nav.go('talk'); finishTap(); },
+          onclick: () => { nav.openThread ? nav.openThread(t.id) : nav.go('talk'); finishTap(); },
         },
         h('div.ar-item-top', null,
           h('span.ar-item-name', { title: t.title }, t.title || 'Conversation'),

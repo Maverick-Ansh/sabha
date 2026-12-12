@@ -109,3 +109,45 @@
 .step { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .step span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .step svg { flex: none; color: var(--ink-3); }
+
+
+/* ---------- cute little-king badges, multi-agent pills, Nirmana workflows in Talk & sleek greeting ---------- */
+.king-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--hue, #A78BFA);
+  filter: drop-shadow(0 0 6px rgba(var(--hue-rgb, 167, 139, 250), .5)); transition: transform .15s ease; }
+.royal-chip:hover .king-badge { transform: translateY(-1px) scale(1.1); }
+.royal-chip.on .king-badge { transform: scale(1.08); }
+.multi-chip { --hue: #E58AD0; --hue-rgb: 229, 138, 208; border-style: dashed; }
+.multi-chip.on { border-style: solid; background: rgba(229, 138, 208, .16) !important; border-color: rgba(229, 138, 208, .55) !important; color: var(--ink) !important; }
+.add-agent-chip { border-style: dashed; opacity: .82; }
+.add-agent-chip:hover { opacity: 1; border-color: rgba(139, 124, 246, .6); }
+
+.talk-wf-sel { height: 30px; max-width: 176px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--line);
+  background: var(--field, var(--card)); color: var(--ink-2); font: 500 12px/1 var(--f-ui); cursor: pointer; outline: none; flex: none; }
+.talk-wf-sel:hover, .talk-wf-sel.on { color: var(--ink); border-color: rgba(139, 124, 246, .6); background: rgba(139, 124, 246, .14); }
+
+.greeting-sleek { padding: 15vh 0 0; text-align: center; }
+.greeting-sleek h1 { margin: 0; font-style: normal; }
+
+.msg-tag { font: 600 10px/1 var(--f-mono); padding: 3px 7px; border-radius: 99px; background: var(--wash); color: var(--ink-3);
+  border: 1px solid var(--line); text-transform: uppercase; letter-spacing: .04em; }
+.msg-tag.wf { background: rgba(139, 124, 246, .14); color: #C4B5FD; border-color: rgba(139, 124, 246, .35); }
+.msg-tag.ok { background: var(--mint-soft); color: var(--mint-deep); border-color: rgba(var(--mint-rgb), .35); }
+
+/* Make Your Own Agent modal */
+.ag-create-modal { width: min(500px, calc(100vw - 28px)); max-height: 90dvh; overflow-y: auto; }
+.ag-create-body { padding: 8px 20px 20px; display: flex; flex-direction: column; gap: 13px; }
+.ag-field { display: flex; flex-direction: column; gap: 6px; }
+.ag-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ag-av-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+.ag-av-btn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 6px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--field, var(--card)); color: var(--ink-2); font: 500 10.5px/1 var(--f-ui); cursor: pointer;
+  transition: all .14s ease; }
+.ag-av-btn:hover { color: var(--ink); border-color: rgba(var(--hue-rgb, 139, 124, 246), .5); }
+.ag-av-btn.on { color: var(--ink); border-color: var(--hue, #8B7CF6); background: rgba(var(--hue-rgb, 139, 124, 246), .16);
+  box-shadow: 0 0 0 2px rgba(var(--hue-rgb, 139, 124, 246), .15); }
+.ag-hue-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.ag-hue-btn { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--line);
+  background: rgba(var(--hue-rgb), .12); cursor: pointer; transition: transform .14s ease, border-color .14s ease; }
+.ag-hue-btn:hover { transform: scale(1.08); }
+.ag-hue-btn.on { border-color: var(--hue); box-shadow: 0 0 0 3px rgba(var(--hue-rgb), .22); transform: scale(1.1); }
+.ag-create-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }

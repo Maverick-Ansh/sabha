@@ -83,6 +83,7 @@ addEventListener('hashchange', () => { const m = modeFromHash(); if (m) setMode(
 
 nav.go = setMode;
 nav.openCodex = (id) => { setMode('codex'); views.codex.openJob && views.codex.openJob(id); };
+nav.openThread = (id) => { setMode('talk'); views.talk.openThreadById && views.talk.openThreadById(id); };
 nav.openMission = (id, tab) => { openDrawer(id, tab); };
 nav.watchMission = (id) => {
   const m = store.getState().missions[id];
@@ -167,22 +168,17 @@ function startSocket() {
 }
 
 // ---------- boot ----------
-// Research is the first view whenever the hub has a research mission, unless the link named a view.
-let routed = false;
+// Sabha opens in Watch by default (live lotus orbit), unless the link explicitly named a view.
 async function preferResearch() {
   const has = await researchAvailable();
   try { localStorage.setItem('sabha.research', has ? '1' : '0'); } catch { /* ignore */ }
-  if (has && !routed) { routed = true; setMode('research'); }
-  else if (!has && !routed && mode === 'research') setMode('codex');
 }
 async function boot() {
   initToken();
   setUnauthorizedHandler(showGate);
   initNotify();
-  let initial = modeFromHash();
-  routed = !!initial;
-  if (!initial) { try { initial = localStorage.getItem('sabha.research') === '1' ? 'research' : localStorage.getItem('sabha.mode'); } catch { /* ignore */ } }
-  setMode(initial || 'codex');
+  const initial = modeFromHash();
+  setMode(initial || 'watch');
   try {
     const snap = await get('/api/state');
     store.reset(snap);

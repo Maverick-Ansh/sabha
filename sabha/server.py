@@ -239,6 +239,9 @@ class Hub:
             if body["hue"] not in HUES:
                 raise ApiError(400, f"hue must be one of {', '.join(HUES)}")
             out["hue"] = body["hue"]
+        if "avatar" in body:
+            av = str(body["avatar"] or "").strip()[:24]
+            out["avatar"] = av
         if not partial and "name" not in out:
             raise ApiError(400, "name is required")
         return out
@@ -255,6 +258,7 @@ class Hub:
             "model_id": f.get("model_id", ""),
             "harness": harness,
             "hue": f.get("hue") or HUES[len(self.store.agents) % len(HUES)],
+            "avatar": f.get("avatar") or "",
         }
         self.store.agents[agent["id"]] = agent
         self.bus.emit("agent.updated", {"agent": agent}, agent_id=agent["id"])

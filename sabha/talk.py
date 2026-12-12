@@ -403,15 +403,29 @@ class TalkManager:
         self.store.mark_dirty()
 
     def append(self, thread: dict, role: str, content: str, *, thinking: str = "",
-               mission_id: str | None = None, msg_id: str | None = None, steps: list | None = None) -> dict:
+               mission_id: str | None = None, msg_id: str | None = None, steps: list | None = None,
+               agent_id: str | None = None, agent_name: str = "", agent_role: str = "",
+               agent_hue: str = "", agent_avatar: str = "", meta: dict | None = None) -> dict:
         msg = {"id": msg_id or new_id("msg"), "role": role, "content": content, "thinking": thinking,
                "ts": now(), "mission_id": mission_id}
         if steps:
             msg["steps"] = steps
+        if agent_id:
+            msg["agent_id"] = agent_id
+        if agent_name:
+            msg["agent_name"] = agent_name
+        if agent_role:
+            msg["agent_role"] = agent_role
+        if agent_hue:
+            msg["agent_hue"] = agent_hue
+        if agent_avatar:
+            msg["agent_avatar"] = agent_avatar
+        if meta:
+            msg["meta"] = meta
         thread["messages"].append(msg)
         thread["updated_ts"] = msg["ts"]
         self.bus.emit("thread.message", {"message": msg}, thread_id=thread["id"],
-                      agent_id=thread.get("agent_id"), mission_id=mission_id)
+                      agent_id=agent_id or thread.get("agent_id"), mission_id=mission_id)
         self.store.mark_dirty()
         return msg
 
@@ -463,9 +477,20 @@ class TalkManager:
         thread["voice"] = bool(body.get("voice"))  # spoken: the reply is heard, so it is written to be said
         if first and thread["title"].startswith("Talk with"):
             thread["title"] = short(content, 48)
+        workflow_id = str(body.get("workflow_id") or "").strip()
+        raw_ids = body.get("agent_ids")
+        agent_ids = [aid for aid in (raw_ids if isinstance(raw_ids, list) else []) if isinstance(aid, str) and aid in self.store.agents]
         assistant_id = new_id("msg")
         thread["busy"] = True
         self._updated(thread)
+        if workflow_id:
+            self.tasks[thread_id] = asyncio.create_task(self._reply_workflow(thread_id, workflow_id, content))
+            return {"user": user, "assistant_id": None, "workflow_id": workflow_id}
+        if len(agent_ids) > 1:
+            self.tasks[thread_id] = asyncio.create_task(self._reply_multi(thread_id, agent_ids))
+            return {"user": user, "assistant_id": None, "agent_ids": agent_ids}
+        if len(agent_ids) == 1:
+            thread["agent_id"] = agent_ids[0]
         self.tasks[thread_id] = asyncio.create_task(self._reply(thread_id, assistant_id))
         return {"user": user, "assistant_id": assistant_id}
 
@@ -512,11 +537,9 @@ class TalkManager:
             merged.pop(0)
         return [{"role": "system", "content": system}] + merged
 
-    async def _reply(self, thread_id: str, msg_id: str) -> None:
-        thread = self.store.threads.get(thread_id)
-        if thread is None:
-            return
-        agent = self.store.agents.get(thread.get("agent_id"))
+    async def _reply_one(self, thread: dict, agent: dict | None, msg_id: str, extra_system: str = "") -> None:
+        thread_id = thread["id"]
+        aid = agent["id"] if agent else thread.get("agent_id")
         model = self.store.models.get(agent.get("model_id")) if agent else None
         if model is not None:
             model = self.hub.router.should_route_model(model) or model
@@ -524,17 +547,20 @@ class TalkManager:
         think_parts: list[str] = []
         error = ""
         stopped = False
-
         steps: list[dict] = []
 
         def piece(kind: str, s: str) -> None:
             (text_parts if kind == "text" else think_parts).append(s)
-            self.bus.emit("chat.delta", {"message_id": msg_id, kind: s}, thread_id=thread_id,
-                          agent_id=thread.get("agent_id"), ephemeral=True)
+            self.bus.emit("chat.delta", {"message_id": msg_id, kind: s,
+                                         "agent_id": aid, "agent_name": agent["name"] if agent else "",
+                                         "agent_hue": agent.get("hue", "") if agent else "",
+                                         "agent_avatar": agent.get("avatar", "") if agent else ""},
+                          thread_id=thread_id, agent_id=aid, ephemeral=True)
 
         def on_step(step: dict) -> None:
-            self.bus.emit("chat.delta", {"message_id": msg_id, "step": step}, thread_id=thread_id,
-                          agent_id=thread.get("agent_id"), ephemeral=True)
+            self.bus.emit("chat.delta", {"message_id": msg_id, "step": step,
+                                         "agent_id": aid, "agent_name": agent["name"] if agent else ""},
+                          thread_id=thread_id, agent_id=aid, ephemeral=True)
 
         try:
             if agent is None:
@@ -545,10 +571,12 @@ class TalkManager:
                 await self._mock_stream(thread, agent, model, piece)
             else:
                 system = await asyncio.to_thread(self._system, thread, agent)
+                if extra_system:
+                    system += "\n\n" + extra_system
                 if thread.get("voice") and getattr(self.hub, "voice", None):
                     system += self.hub.voice.rules()
                 pre = await asyncio.to_thread(self._prefetch, thread)
-                if pre:  # memory that matches the owner's message, handed over before the model even asks
+                if pre:
                     system += pre[0]
                     steps.append(pre[1])
                     on_step(pre[1])
@@ -556,26 +584,112 @@ class TalkManager:
                 await self._converse(thread, model, msgs, piece, on_step, steps, text_parts)
         except asyncio.CancelledError:
             stopped = True
+            raise
         except ChatError as e:
             error = str(e)
-        except Exception as e:  # keep the thread usable whatever happened
+        except Exception as e:
             log.exception("chat reply failed")
             error = f"unexpected error: {e}"
         finally:
-            self.tasks.pop(thread_id, None)
-        if thread_id not in self.store.threads:
+            if thread_id in self.store.threads:
+                content = "".join(text_parts).strip()
+                if error:
+                    note = f"Could not get a reply: {error}"
+                    content = f"{content}\n\n{note}" if content else note
+                elif stopped and not content:
+                    content = "(stopped)"
+                self.bus.emit("chat.done", {"message_id": msg_id}, thread_id=thread_id, agent_id=aid, ephemeral=True)
+                self.append(thread, "assistant", content, thinking="".join(think_parts).strip(),
+                            msg_id=msg_id, steps=steps, agent_id=aid,
+                            agent_name=agent["name"] if agent else "",
+                            agent_role=agent.get("role", "") if agent else "",
+                            agent_hue=agent.get("hue", "") if agent else "",
+                            agent_avatar=agent.get("avatar", "") if agent else "")
+
+    async def _reply(self, thread_id: str, msg_id: str) -> None:
+        thread = self.store.threads.get(thread_id)
+        if thread is None:
             return
-        content = "".join(text_parts).strip()
-        if error:
-            note = f"Could not get a reply: {error}"
-            content = f"{content}\n\n{note}" if content else note
-        elif stopped and not content:
-            content = "(stopped)"
-        self.bus.emit("chat.done", {"message_id": msg_id}, thread_id=thread_id,
-                      agent_id=thread.get("agent_id"), ephemeral=True)
-        self.append(thread, "assistant", content, thinking="".join(think_parts).strip(), msg_id=msg_id, steps=steps)
-        thread["busy"] = False
-        self._updated(thread)
+        agent = self.store.agents.get(thread.get("agent_id"))
+        try:
+            await self._reply_one(thread, agent, msg_id)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self.tasks.pop(thread_id, None)
+            if thread_id in self.store.threads:
+                thread["busy"] = False
+                self._updated(thread)
+
+    async def _reply_multi(self, thread_id: str, agent_ids: list[str]) -> None:
+        """Multi-agent Talk: each selected agent speaks in turn, building on the earlier agent's reply."""
+        thread = self.store.threads.get(thread_id)
+        if thread is None:
+            return
+        names = [self.store.agents[a]["name"] for a in agent_ids if a in self.store.agents]
+        try:
+            for idx, aid in enumerate(agent_ids):
+                agent = self.store.agents.get(aid)
+                if not agent or thread_id not in self.store.threads:
+                    continue
+                msg_id = new_id("msg")
+                extra = (f"MULTI-AGENT COUNCIL IN TALK: You are speaking alongside {', '.join(names)}. "
+                         f"Give your distinct perspective as {agent['name']} ({agent.get('role') or 'agent'}). "
+                         + ("Build on or respectfully challenge what earlier agents just said — don't repeat them." if idx > 0 else "Open clearly and concisely."))
+                await self._reply_one(thread, agent, msg_id, extra_system=extra)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self.tasks.pop(thread_id, None)
+            if thread_id in self.store.threads:
+                thread["busy"] = False
+                self._updated(thread)
+
+    async def _reply_workflow(self, thread_id: str, workflow_id: str, prompt: str) -> None:
+        """Run a Nirmana MakeYourWorkFlow live inside Talk, recording every agent turn as Talk messages."""
+        thread = self.store.threads.get(thread_id)
+        if thread is None:
+            return
+        try:
+            wf_engine = self.hub.nirmana.workflows
+            run = wf_engine.start_run({"workflow_id": workflow_id, "input": prompt})
+            rid = run["id"]
+            seen_turns = 0
+            while True:
+                cur = wf_engine.runs.get(rid)
+                if cur is None:
+                    break
+                turns = cur.get("transcript") or []
+                while seen_turns < len(turns):
+                    t = turns[seen_turns]
+                    seen_turns += 1
+                    msg_id = new_id("msg")
+                    self.append(
+                        thread, "assistant", t.get("output") or "", msg_id=msg_id,
+                        agent_name=t.get("name") or "Agent",
+                        agent_role=t.get("role") or "",
+                        agent_hue=t.get("hue") or "lilac",
+                        agent_avatar="crown" if t.get("role") in ("Judge", "Drafter", "Architect") else "knight",
+                        meta={"workflow": cur.get("workflow_name"), "round": t.get("round"),
+                              "model": t.get("model"), "approved": t.get("approved"), "ms": t.get("ms")},
+                    )
+                    self.bus.emit("chat.done", {"message_id": msg_id}, thread_id=thread_id, ephemeral=True)
+                if cur.get("status") != "running":
+                    if cur.get("status") == "failed" and cur.get("error"):
+                        self.append(thread, "system", f"Workflow stopped: {cur['error']}")
+                    break
+                await asyncio.sleep(0.25)
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            log.exception("talk workflow run failed")
+            if thread_id in self.store.threads:
+                self.append(thread, "system", f"Workflow could not run: {e}")
+        finally:
+            self.tasks.pop(thread_id, None)
+            if thread_id in self.store.threads:
+                thread["busy"] = False
+                self._updated(thread)
 
     async def _converse(self, thread: dict, model: dict, msgs: list[dict], piece, on_step, steps: list, text_parts: list) -> None:
         """One Talk reply: stream, run the tool calls the model asks for, feed the results back, repeat (MAX_HOPS)."""
