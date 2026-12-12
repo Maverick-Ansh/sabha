@@ -520,7 +520,8 @@ export function createCodex() {
     const ag2 = (art.agents && art.agents.architect) || {};
     const p1 = ag1.status === 'off' ? 0 : ag1.total ? Math.min(100, Math.round(((ag1.done || 0) / ag1.total) * 100)) : 0;
     const p2 = ag2.status === 'done' ? 100 : ag2.pass === 3 ? 90 : ag2.pass === 2 ? 75 : ag2.total ? Math.min(68, Math.round(((ag2.done || 0) / ag2.total) * 68)) : 5;
-    const used = (u) => (u && Object.keys(u).length ? Object.entries(u).map(([k, v]) => `${k.replace(/^.*\((\w+)\)$/, '$1')} ×${v}`).join(' · ') : '');
+    // calls per seat: which GPU's model did the work ("deep" / "reader")
+    const used = (u) => (u && Object.keys(u).length ? Object.entries(u).map(([k, v]) => `${k} ×${fmtN(v)}`).join(' · ') : '');
     const card = (hue, name, sub, model, det, pct, u, state) => h('div', { class: 'cx-ag ' + (state || ''), style: { '--ag-h': hue } },
       h('div.cx-ag-top', null, h('span.cx-ag-name', null, name, h('em', null, sub)), h('span.cx-ag-model', { title: model }, model)),
       h('div.cx-ag-det', null, det),

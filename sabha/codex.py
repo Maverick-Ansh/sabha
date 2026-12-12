@@ -947,16 +947,27 @@ class CodexManager:
             self.slots[key] = asyncio.Semaphore(SLOTS_PER_MODEL)
         return self.slots[key]
 
+    @staticmethod
+    def _seat_of(seats: dict, model: dict) -> str:
+        """Which seat a model sits in ('deep' or 'reader'); both, when one model fills both seats, counts as deep."""
+        return "deep" if model is seats.get("deep") else "reader"
+
     def _seat_label(self, art: dict, agent: str) -> str:
         seats = self._seat_models()
-        home = seats.get(self._home_seat(art, agent))
+        home_seat = self._home_seat(art, agent)
+        home = seats.get(home_seat)
         if not home:
             return "no model yet"
+        other_seat = "reader" if home_seat == "deep" else "deep"
+        other = seats[other_seat]
+        two = other is not None and other is not home
         name = home.get("name") or "model"
-        other = seats["reader" if self._home_seat(art, agent) == "deep" else "deep"]
-        if (art.get("seats") or {}).get(agent, "auto") == "auto" and other and other is not home:
-            return f"{name} + borrows {other.get('name') or 'the other model'}"
-        return name
+        # the dual preset loads the same weights twice: then the seat is what tells the two apart
+        same_name = two and (other.get("name") or "model") == name
+        label = f"{name} · {home_seat}" if same_name else name
+        if (art.get("seats") or {}).get(agent, "auto") == "auto" and two:
+            return f"{label}, borrows {other_seat if same_name else other.get('name') or other_seat}"
+        return label
 
     async def _call(self, art: dict, agent: str, system: str, prompt: str, max_tokens: int, *,
                     borrow: bool = True, seat: str | None = None) -> dict | None:
@@ -974,8 +985,8 @@ class CodexManager:
             ag = art["agents"].get(agent)
             if ag is not None:
                 used = ag.setdefault("used", {})
-                nm = model.get("name") or "model"
-                used[nm] = used.get(nm, 0) + 1
+                st = self._seat_of(seats, model)
+                used[st] = used.get(st, 0) + 1
             return await self._llm_json(model, system, prompt, max_tokens=max_tokens)
 
     def _all_mock(self) -> bool:

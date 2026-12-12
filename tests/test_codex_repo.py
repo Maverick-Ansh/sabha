@@ -194,6 +194,41 @@ def live(base: str, token: str, repo: str, lines: list[str], maps: list[str], li
     call(base, token, "DELETE", f"/api/codex/{cid}")
 
 
+def seats_matrix(base: str, token: str, repo: str, limit_s: int) -> None:
+    """Every pinned seat pair on a small job: a pinned agent's calls all land on its own seat, and the job finishes.
+    Run on a box with both seats loaded (the dual preset)."""
+    sc = call(base, token, "POST", "/api/codex/repo/scan", {"url": repo})
+    lines, maps = "configurator.py", "sample.py"
+    picks = [{"path": lines, "mode": "lines"}, {"path": maps, "mode": "map"}]
+    jobs = {}
+    for ex, ar in (("deep", "reader"), ("reader", "deep"), ("deep", "deep"), ("reader", "reader")):
+        job = call(base, token, "POST", "/api/codex", {"repo": {"scan_id": sc["id"], "files": picks},
+                                                         "seats": {"line_explainer": ex, "architect": ar}})
+        jobs[job["id"]] = (ex, ar)
+    t0 = time.time()
+    left = set(jobs)
+    arts = {}
+    while left and time.time() - t0 < limit_s:
+        for cid in list(left):
+            art = call(base, token, "GET", f"/api/codex/{cid}")
+            if art["status"] in ("done", "failed"):
+                arts[cid] = art
+                left.discard(cid)
+        time.sleep(3)
+    print(f"  4 pinned jobs at once in {time.time() - t0:.0f} s")
+    for cid, (ex, ar) in jobs.items():
+        art = arts.get(cid) or call(base, token, "GET", f"/api/codex/{cid}")
+        u1 = art["agents"]["line_explainer"].get("used") or {}
+        u2 = art["agents"]["architect"].get("used") or {}
+        tag = f"seats explainer={ex} architect={ar}"
+        print(f"  {tag}: {art['status']} | explainer {u1} | architect {u2} | blocks {len(art['blocks'])} systems {len(art['multiblocks'])}")
+        check(f"{tag}: done", art["status"] == "done", art.get("error") or art.get("note"))
+        check(f"{tag}: explainer stayed on {ex}", set(u1) <= {ex} and u1.get(ex, 0) > 0, str(u1))
+        check(f"{tag}: architect stayed on {ar}", set(u2) <= {ar} and u2.get(ar, 0) > 0, str(u2))
+        if not os.environ.get("KEEP_CODEX"):
+            call(base, token, "DELETE", f"/api/codex/{cid}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hub", default="")
@@ -205,6 +240,7 @@ def main() -> int:
     ap.add_argument("--explainer", default="auto")
     ap.add_argument("--architect", default="auto")
     ap.add_argument("--unit-only", action="store_true")
+    ap.add_argument("--seats", action="store_true", help="with --hub: run every pinned seat pair on a small job")
     a = ap.parse_args()
     unit()
     lines = [x for x in a.lines.split(",") if x]
@@ -212,6 +248,8 @@ def main() -> int:
     seats = {"line_explainer": a.explainer, "architect": a.architect}
     if a.unit_only:
         pass
+    elif a.hub and a.seats:
+        seats_matrix(a.hub.rstrip("/"), a.token, a.repo, a.limit)
     elif a.hub:
         live(a.hub.rstrip("/"), a.token, a.repo, lines, maps, a.limit, seats)
     else:
