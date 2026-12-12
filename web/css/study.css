@@ -179,7 +179,7 @@ p.st-p { text-align: left; hyphens: auto; }
 .st-railmarks i.failed { background: var(--coral); }
 
 @media (max-width: 1099px) {
-  .st-win { left: 12px; right: 12px; bottom: 12px; width: auto; max-height: 50%; border-radius: 20px; }
+  .st-win { left: 12px; right: 12px; bottom: 12px; width: auto; max-height: 50%; border-radius: 20px; background: rgba(var(--glass-rgb), .975); }
 }
 @media (max-width: 760px) {
   .st-win { max-height: 56%; }
