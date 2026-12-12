@@ -115,7 +115,8 @@ def paragraphs(sections: list[dict]) -> tuple[list[dict], list[dict]]:
             if len(t) < 90 and not re.search(r"[.!?:]$", t) and "|" not in t:
                 paras.append({"sec": si, "kind": "h", "text": t})
                 continue
-            if len(t) < 140 and paras and paras[-1]["kind"] == "p" and paras[-1]["sec"] == si:
+            if (len(t) < 60 and paras and paras[-1]["kind"] == "p" and paras[-1]["sec"] == si
+                    and not paras[-1]["text"].startswith("|") and not t.startswith("|")):
                 paras[-1]["text"] += " " + t  # a stray fragment joins the paragraph before it
                 continue
             for piece in _split_long(t):
@@ -161,7 +162,8 @@ _WORD = re.compile(r"[a-z0-9]+(?:\.[0-9]+)?")
 
 
 def _sentences(text: str):
-    for m in re.finditer(r"[^.!?]+(?:[.!?]+|$)", text):
+    # a sentence ends at . ! ? followed by white space or the end, so 61.4% and e.g. 2.5x stay in one piece
+    for m in re.finditer(r"\S.*?(?:[.!?]+(?=\s|$)|$)", text, re.S):
         s, e = m.start(), m.end()
         while s < e and text[s].isspace():
             s += 1

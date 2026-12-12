@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -57,7 +58,7 @@ The gate is trained on English text only, so we do not know how it behaves on co
 
 
 def unit() -> None:
-    sections = [{"title": t.split("\n", 1)[0].strip(), "text": t.split("\n", 1)[1].strip()} for t in PAPER.split("## ")[1:]]
+    sections = [{"title": t.split("\n", 1)[0].strip(), "text": t.split("\n", 1)[1].strip()} for t in re.split(r"(?m)^## ", PAPER)[1:]]
     paras, secs = paragraphs(sections)
     kinds = [p["kind"] for p in paras]
     check("paragraphs: sections kept", len(secs) == 4, str(secs))
