@@ -43,7 +43,15 @@ COMM_TYPES = [
 COMM_IDS = {c["id"] for c in COMM_TYPES}
 HUES = ("lilac", "sky", "mint", "sun", "rose", "coral")
 NODE_KINDS = ("agent", "search", "judge")
-APPROVE_RE = re.compile(r"\b(APPROVED|LGTM|READY\s+TO\s+SHIP|NO\s+CHANGES\s+NEEDED)\b", re.I)
+APPROVE_HEAD_RE = re.compile(r"^\W*(APPROVED|LGTM|READY\s+TO\s+SHIP|NO\s+CHANGES\s+NEEDED)\b", re.I)
+REJECT_RE = re.compile(r"\b(NOT\s+APPROVED|REJECTED|CRITICAL\s+.*FAILURES)\b", re.I)
+
+
+def _is_approved(text: str) -> bool:
+    s = (text or "").strip()
+    if not s or REJECT_RE.search(s[:220]):
+        return False
+    return bool(APPROVE_HEAD_RE.match(s[:140]))
 
 WF_TEMPLATES = [
     {
@@ -440,7 +448,7 @@ class WorkflowEngine:
                         ns["output"] = out
                         outputs[nid] = out
                         step_no += 1
-                        approved = bool(APPROVE_RE.search(out)) if (node["kind"] == "judge" or out_fb.get(nid)) else None
+                        approved = _is_approved(out) if (node["kind"] == "judge" or out_fb.get(nid)) else None
                         r["transcript"].append({
                             "round": cur_round,
                             "step": step_no,
@@ -470,7 +478,7 @@ class WorkflowEngine:
                     for nid, out in results:
                         for fe in out_fb.get(nid, []):
                             cnt = fb_counts.get(fe["id"], 0)
-                            if APPROVE_RE.search(out):
+                            if _is_approved(out):
                                 continue
                             if cnt < int(fe.get("max_rounds") or 2):
                                 fb_counts[fe["id"]] = cnt + 1
