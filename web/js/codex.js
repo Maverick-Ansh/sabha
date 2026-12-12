@@ -38,6 +38,7 @@ export function createCodex() {
   let refreshTimer = 0;
   let openFile = null;      // repo code view: path of the open file
   let relFilter = 'all';    // relations view: all | code | model
+  const openSys = new Set();  // overview: systems showing all their blocks
 
   // GitHub picker state
   let scan = null;
@@ -627,6 +628,7 @@ export function createCodex() {
       h('p', null, art.architecture.summary || '')) : null);
 
     // --- Overview: systems and their blocks
+    const SYS_PEEK = 6;
     function renderOverview() {
       const wrap = h('div');
       const a = archCard();
@@ -647,17 +649,21 @@ export function createCodex() {
         }
         grid.appendChild(h('div.cx-sys', { style: { '--h': hueOf(mb.hue) } },
           h('div.cx-sys-hd', null, h('span.cx-pill', { style: { borderColor: hueOf(mb.hue), color: hueOf(mb.hue) } }, mb.id),
-            h('span.cx-blk-span', null, `${kids.length} blocks${isRepo() ? ` · ${files.length} file${files.length > 1 ? 's' : ''}` : ''}`)),
+            h('span.cx-blk-span', null, `${kids.length} block${kids.length === 1 ? '' : 's'}${isRepo() ? ` · ${files.length} file${files.length > 1 ? 's' : ''}` : ''}`)),
           h('h4', null, mb.title),
           h('p.cx-blk-p', null, mb.core_purpose || ''),
           mb.architecture_role ? h('p.cx-blk-p.muted', null, mb.architecture_role) : null,
           mb.key_outcomes ? h('div.cx-kv', null, h('div.cx-kv-k', null, 'Produces'), mb.key_outcomes) : null,
           outs.size ? h('div.cx-sys-to', null, h('span', null, 'Feeds into'), ...Array.from(outs.entries()).map(([id, n]) => h('span.cx-pill', { style: { color: hueOf((mbById.get(id) || {}).hue) } }, `${(mbById.get(id) || {}).title || id} · ${n}`))) : null,
           isRepo() ? h('div.cx-sys-files', null, ...files.slice(0, 8).map((f) => h('button.cx-file-chip', { onclick: () => { openFile = f; subView = 'code'; renderWorkspace(); } }, f.split('/').pop())), files.length > 8 ? h('span.cx-blk-span', null, `+${files.length - 8}`) : null) : null,
-          h('div.cx-tree-kids', null, kids.map((b) => h('button.cx-tree-blk', { style: { '--h': hueOf(b.hue) }, onclick: () => jumpToBlock(b.id) },
+          // a big system shows its first blocks; the rest open on request so the grid stays readable
+          h('div.cx-tree-kids', null, (openSys.has(mb.id) ? kids : kids.slice(0, SYS_PEEK)).map((b) => h('button.cx-tree-blk', { style: { '--h': hueOf(b.hue) }, onclick: () => jumpToBlock(b.id) },
             h('div.cx-tb-hd', null, h('span.cx-bid', null, b.id), h('span.cx-blk-span', null, isRepo() ? (b.cell_label || '').split('/').pop() : b.cell_label)),
             h('div.cx-tb-t', null, b.title),
-            h('div.cx-tb-p', null, b.codebase_role || b.core_purpose))))));
+            h('div.cx-tb-p', null, b.codebase_role || b.core_purpose)))),
+          kids.length > SYS_PEEK ? h('button.cx-chip-b.cx-sys-more', {
+            onclick: () => { if (openSys.has(mb.id)) openSys.delete(mb.id); else openSys.add(mb.id); renderBody(); },
+          }, openSys.has(mb.id) ? 'Show fewer' : `Show all ${kids.length} blocks`) : null));
       }
       wrap.appendChild(grid);
       return wrap;
