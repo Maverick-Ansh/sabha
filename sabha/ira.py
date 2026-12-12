@@ -30,6 +30,7 @@ from aiohttp import web
 
 from . import webtools
 from .ira_memory import IraMemory, _extract_json
+from .models import auth_headers
 from .personal import agenda as cal_agenda
 from .util import ApiError, new_id, now, short
 
@@ -366,7 +367,7 @@ class IraManager:
     def _pick_model(self) -> dict | None:
         """Pick the best ready chat model (preferring deep/reader or any ready model)."""
         models = list(self.hub.store.models.values())
-        ready = [m for m in models if m.get("status") == "ready" and m.get("endpoint")]
+        ready = [m for m in models if m.get("status") == "ready" and (m.get("base_url") or m.get("endpoint"))]
         if not ready:
             return None
         for prefer in ("deep", "reader"):
@@ -381,12 +382,11 @@ class IraManager:
         m = self._pick_model()
         if not m or not self.hub.http:
             return ""
-        url = m["endpoint"].rstrip("/") + "/chat/completions"
-        headers = {"Content-Type": "application/json"}
-        if m.get("api_key"):
-            headers["Authorization"] = f"Bearer {m['api_key']}"
+        base = (m.get("base_url") or m.get("endpoint") or "").rstrip("/")
+        url = base + "/chat/completions"
+        headers = {"Content-Type": "application/json", **auth_headers(m)}
         payload = {
-            "model": m.get("model_id") or m.get("name"),
+            "model": m.get("served_name") or m.get("model_id") or m.get("name"),
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": prompt},
@@ -398,6 +398,7 @@ class IraManager:
         try:
             async with self.hub.http.post(url, json=payload, headers=headers, timeout=90) as resp:
                 if resp.status != 200:
+                    log.warning("ira llm HTTP %s from %s", resp.status, url)
                     return ""
                 data = await resp.json()
             choice = (data.get("choices") or [{}])[0]
