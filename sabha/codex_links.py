@@ -176,23 +176,39 @@ def code_relations(art: dict) -> list[dict]:
 
 
 def merge(model_rels: list[dict], code_rels: list[dict]) -> list[dict]:
-    """Model relations first (their wording is richer); a code link for the same pair upgrades it to 'both'."""
+    """Model relations first (their wording is richer). A code link confirms one model relation, which becomes 'both':
+    first a model relation with the same direction, then (for the code links left) an unconfirmed model relation on the
+    reverse direction (the model often says 'B03 feeds B04' where the code says 'B04 calls B03'). Every other code link
+    stays as its own relation, so two different code links between one pair are never folded into one line."""
     out = []
-    by_pair: dict[frozenset, dict] = {}
+    ordered: dict[tuple, dict] = {}
     for r in model_rels:
-        r = {**r, "src": "model" if r.get("src") not in ("both",) else "both"}
+        r = {**r, "src": "both" if r.get("src") == "both" else "model"}
         r.pop("names", None)
         out.append(r)
-        by_pair.setdefault(frozenset((r["from"], r["to"])), r)
-    for r in code_rels:
-        hit = by_pair.get(frozenset((r["from"], r["to"])))
-        if hit:
-            hit["src"] = "both"
-            hit["names"] = r.get("names") or []
-            if not hit.get("why"):
-                hit["why"] = r["why"]
-            continue
-        out.append(dict(r))
+        ordered.setdefault((r["from"], r["to"]), r)
+    confirmed: set[int] = set()
+
+    def confirm(hit: dict, c: dict) -> None:
+        hit["src"] = "both"
+        hit["names"] = c.get("names") or []
+        if not hit.get("why"):
+            hit["why"] = c["why"]
+        confirmed.add(id(hit))
+
+    left = []
+    for c in code_rels:
+        hit = ordered.get((c["from"], c["to"]))
+        if hit is not None and id(hit) not in confirmed:
+            confirm(hit, c)
+        else:
+            left.append(c)
+    for c in left:
+        hit = ordered.get((c["to"], c["from"]))
+        if hit is not None and id(hit) not in confirmed:
+            confirm(hit, c)
+        else:
+            out.append(dict(c))
     return out
 
 

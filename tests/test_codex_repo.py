@@ -87,11 +87,14 @@ def unit() -> None:
     inv = next(r for r in rels if r["kind"] == "invokes" and r["from"] == "B02")
     check("links: why names the call", "load_model()" in inv["why"] and "Trainer()" in inv["why"], inv["why"])
     m = merge([{"from": "B02", "to": "B01", "kind": "feeds", "why": "gets the model"},
-               {"from": "B03", "to": "B04", "kind": "feeds", "why": "model only"}], rels)
+               {"from": "B03", "to": "B04", "kind": "feeds", "why": "the model says it, the code calls the other way"},
+               {"from": "B01", "to": "B03", "kind": "feeds", "why": "model only"}], rels)
     srcs = {(r["from"], r["to"]): r["src"] for r in m}
     check("merge: model+code pair becomes 'both'", srcs.get(("B02", "B01")) == "both", str(srcs))
-    check("merge: model-only stays 'model'", srcs.get(("B03", "B04")) == "model", str(srcs))
-    check("merge: code-only kept", srcs.get(("B01", "B02")) == "code", str(srcs))
+    check("merge: a reverse-direction code link confirms the model", srcs.get(("B03", "B04")) == "both", str(srcs))
+    check("merge: model-only stays 'model'", srcs.get(("B01", "B03")) == "model", str(srcs))
+    check("merge: a second code link on the same pair is kept", srcs.get(("B01", "B02")) == "code", str(srcs))
+    check("merge: nothing lost", len(m) == 4, str([(r["from"], r["to"], r["src"]) for r in m]))
     fl = {(x["from"], x["to"]) for x in file_links(art["doc"])}
     check("imports: python relative import", ("pkg/train.py", "pkg/model.py") in fl, str(fl))
     check("imports: js relative import", ("web/main.js", "web/ui.js") in fl, str(fl))
