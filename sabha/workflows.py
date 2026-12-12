@@ -551,7 +551,10 @@ class WorkflowEngine:
             ns["model"] = "arXiv + web scout"
             sections = []
             try:
-                papers = await asyncio.to_thread(webtools.papers, q, 5)
+                kws = webtools.keywords(q, 4)
+                papers = await asyncio.to_thread(webtools.papers, " ".join(kws[:3]) or q, 5)
+                if not papers and len(kws) >= 2:
+                    papers = await asyncio.to_thread(webtools.papers, " ".join(kws[:2]), 5)
                 if papers:
                     plines = [
                         f"{k + 1}. **{p.get('title')}** ({p.get('id') or p.get('url')}, {p.get('published') or ''})\n   {short(p.get('summary') or p.get('abstract') or '', 320)}"
@@ -584,17 +587,19 @@ class WorkflowEngine:
         model = self.hub.router.should_route_model(model) or model
         ns["model"] = model.get("name") or node.get("model") or ""
         sys_txt = node.get("system") or f"You are {node['name']} ({node['role']}). Reply clearly and concisely."
-        # Enforce clean communication formatting if outgoing edge requests JSON
         msgs = [{"role": "system", "content": sys_txt}, {"role": "user", "content": prompt}]
 
         t0, first = time.time(), None
         chunks: list[str] = []
+        think_chunks: list[str] = []
 
         def piece(kind: str, s: str) -> None:
             nonlocal first
             if kind == "text":
                 first = first or time.time()
                 chunks.append(s)
+            elif kind == "thinking":
+                think_chunks.append(s)
             self._delta(r, node["id"], rnd, kind, s)
 
         usage = None
@@ -611,17 +616,27 @@ class WorkflowEngine:
                 piece("text", w)
                 await asyncio.sleep(0.025 / mock_speed())
         else:
-            try:
-                _, _, usage = await stream_chat(
-                    self.hub.http, model, msgs, piece,
-                    max_tokens=int(node.get("max_tokens") or 800), timeout_s=600,
-                )
-            except ChatError as e:
-                ns["error"] = str(e)
-                raise ApiError(502, f"{node['name']}: {e}") from None
+            no_think = {"chat_template_kwargs": {"enable_thinking": False}}
+            for attempt in (1, 2):
+                chunks.clear()
+                think_chunks.clear()
+                extra = {**(model.get("extra_body") or {}), **no_think}
+                if attempt == 2:
+                    extra["temperature"] = 0.35
+                req_model = {**model, "extra_body": extra}
+                try:
+                    _, _, usage = await stream_chat(
+                        self.hub.http, req_model, msgs, piece,
+                        max_tokens=int(node.get("max_tokens") or 1200), timeout_s=600,
+                    )
+                except ChatError as e:
+                    ns["error"] = str(e)
+                    raise ApiError(502, f"{node['name']}: {e}") from None
+                if strip_think("".join(chunks)).strip():
+                    break
 
         ns["ttft_ms"] = int(((first or time.time()) - t0) * 1000)
-        out = strip_think("".join(chunks)).strip()
+        out = strip_think("".join(chunks)).strip() or "".join(think_chunks).strip()
         ns["tokens_out"] = (usage or {}).get("completion_tokens") or max(1, len(out) // 4)
         if not out:
             raise ApiError(502, f"{node['name']} returned an empty reply")
