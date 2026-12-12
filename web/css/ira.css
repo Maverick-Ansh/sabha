@@ -274,6 +274,43 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+/* Companion Avatar Picker Strip */
+.ira-cast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.ira-cast-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(196, 181, 253, 0.22);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.ira-cast-btn:hover {
+  border-color: rgba(242, 156, 224, 0.55);
+  color: var(--ink);
+  transform: translateY(-1px);
+}
+.ira-cast-btn.on {
+  background: linear-gradient(135deg, rgba(229, 138, 208, 0.22), rgba(139, 124, 246, 0.3));
+  border-color: rgba(196, 181, 253, 0.65);
+  color: var(--ink);
+  box-shadow: 0 4px 14px rgba(139, 124, 246, 0.24);
+}
+@media (max-width: 720px) {
+  .ira-cast { justify-content: center; }
+}
 .ira-voice-sel {
   height: 30px;
   border-radius: 999px;

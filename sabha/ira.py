@@ -43,13 +43,31 @@ AUTO_DREAM_MIN_EPISODES = 6
 AUTO_DREAM_IDLE_S = 180.0
 
 IRA_VOICES = [
-    {"id": "en-US-AvaMultilingualNeural", "label": "Ava · Warm & Natural (Default)"},
-    {"id": "en-IN-NeerjaExpressiveNeural", "label": "Neerja · Expressive Indian English"},
+    {"id": "en-US-AvaMultilingualNeural", "label": "Ava · Warm & Natural"},
+    {"id": "en-IN-NeerjaExpressiveNeural", "label": "Neerja · Indian Expressive"},
     {"id": "en-US-EmmaMultilingualNeural", "label": "Emma · Bright & Conversational"},
-    {"id": "en-US-AriaNeural", "label": "Aria · Crisp & Confident"},
+    {"id": "en-US-AriaNeural", "label": "Aria · Crisp & Energetic"},
     {"id": "en-GB-SoniaNeural", "label": "Sonia · Warm British"},
+    {"id": "en-US-AnaNeural", "label": "Ana · Playful & Sweet"},
+    {"id": "en-AU-NatashaNeural", "label": "Natasha · Breezy Aussie"},
+    {"id": "en-US-MichelleNeural", "label": "Michelle · Calm & Soothing"},
+    {"id": "en-GB-LibbyNeural", "label": "Libby · Cheerful British"},
 ]
 VALID_VOICE_IDS = {v["id"] for v in IRA_VOICES}
+
+IRA_AVATARS = [
+    {"id": "ira", "name": "Ira", "role": "Chief of Staff", "voice": "en-US-AvaMultilingualNeural",
+     "vibe": "Warm, poised, razor-sharp executive assistant who keeps your whole life humming."},
+    {"id": "aria", "name": "Aria", "role": "Warm Confidante", "voice": "en-US-EmmaMultilingualNeural",
+     "vibe": "Effortless, witty, coffee-chat energy — warm, supportive, and creatively sharp."},
+    {"id": "diya", "name": "Diya", "role": "Desi Executive", "voice": "en-IN-NeerjaExpressiveNeural",
+     "vibe": "Lively, expressive, super sharp Indian-English companion who gets things done fast."},
+    {"id": "chloe", "name": "Chloe", "role": "Sharp Strategist", "voice": "en-GB-SoniaNeural",
+     "vibe": "Crisp British wit, organized strategist, loves deep research and clean plans."},
+    {"id": "sora", "name": "Sora", "role": "Tech Wingwoman", "voice": "en-US-AriaNeural",
+     "vibe": "High-energy, code-obsessed builder companion who loves repos, papers, and shipping fast."},
+]
+VALID_AVATAR_IDS = {a["id"] for a in IRA_AVATARS}
 
 DECOMPOSE_SYSTEM = (
     "You are Ira, the owner's personal executive agent inside Sabha. "
@@ -93,10 +111,13 @@ Return ONLY valid JSON:
 }}"""
 
 IRA_CHAT_SYSTEM = (
-    "You are Ira, the owner's warm, sharp, deeply personalized executive AI assistant in Sabha. "
+    "You are {companion_name}, the owner's warm, sharp, deeply personalized executive AI companion in Sabha. "
+    "Personality: {companion_vibe} "
     "You coordinate their code analyses, paper studies, research, daily errands, calendar, and phone alerts. "
-    "Be concise, natural, and proactive (ideal for both reading and speaking aloud). "
-    "Reference the owner's personal memory naturally when relevant without sounding robotic."
+    "Be concise, lively, natural, and conversational (ideal for speaking aloud in 2-4 sentences). "
+    "ACTING CUES: Sprinkle 1 to 3 subtle inline emotion stage tags right before sentences when your mood shifts: "
+    "[warm], [excited], [think], or [focused] — e.g. '[warm] Hey! [think] Let me check your schedule... [excited] Awesome, you are free at 8 PM!' "
+    "Never explain the tags; they drive your real-time 3D facial expressions while speaking."
 )
 
 ERRAND_SYSTEM = (
@@ -328,6 +349,7 @@ class IraManager:
     def _load_cfg(self) -> dict:
         base = {
             "name": "Ira",
+            "avatar": "ira",
             "auto_dispatch": True,
             "auto_dream": True,
             "voice_autoplay": True,
@@ -462,6 +484,7 @@ class IraManager:
             "mood": self.state_mood,
             "config": cfg_pub,
             "voices": IRA_VOICES,
+            "avatars": IRA_AVATARS,
             "owner": personal_pub.get("owner") or {},
             "channels": self.channels_status(),
             "approvals": [a for a in (personal_pub.get("approvals") or []) if a.get("status") == "pending"],
@@ -608,7 +631,9 @@ class IraManager:
             f"RECENT CHAT:\n{history}\n\n"
             f"OWNER: {raw}\n\nIRA:"
         )
-        reply = await self._llm(IRA_CHAT_SYSTEM + persona, prompt, max_tokens=700, temperature=0.45)
+        av_meta = next((a for a in IRA_AVATARS if a["id"] == self.cfg.get("avatar")), IRA_AVATARS[0])
+        sys_p = IRA_CHAT_SYSTEM.format(companion_name=av_meta["name"], companion_vibe=av_meta["vibe"]) + persona
+        reply = await self._llm(sys_p, prompt, max_tokens=700, temperature=0.5)
         if not reply:
             if mem_note:
                 reply = f"Got it — I've updated your personal memory.{mem_note}"
@@ -1084,6 +1109,14 @@ class IraManager:
         for k in ("name", "persona_note"):
             if isinstance(body.get(k), str):
                 self.cfg[k] = body[k].strip()[:500]
+        if isinstance(body.get("avatar"), str) and body["avatar"].strip() in VALID_AVATAR_IDS:
+            av_id = body["avatar"].strip()
+            self.cfg["avatar"] = av_id
+            av_meta = next((a for a in IRA_AVATARS if a["id"] == av_id), None)
+            if av_meta:
+                self.cfg["name"] = av_meta["name"]
+                if "voice" not in body:
+                    self.cfg["voice"] = av_meta["voice"]
         if isinstance(body.get("voice"), str) and body["voice"].strip() in VALID_VOICE_IDS:
             self.cfg["voice"] = body["voice"].strip()
         for k in ("auto_dispatch", "auto_dream", "voice_autoplay"):
@@ -1097,7 +1130,8 @@ class IraManager:
 
     async def synthesize_speech(self, text: str, voice: str = "") -> tuple[bytes, str]:
         """Synthesize natural neural voice via free edge-tts (MP3, 0 GPU VRAM). Returns (bytes, content_type)."""
-        clean = re.sub(r"[#*_`>\[\]]+", "", str(text or ""))
+        clean = re.sub(r"\[(warm|excited|think|focused|idle|happy|curious)\]", " ", str(text or ""), flags=re.I)
+        clean = re.sub(r"[#*_`>\[\]]+", "", clean)
         clean = re.sub(r"https?://\S+", "", clean)
         clean = re.sub(r"\s+", " ", clean).strip()[:900]
         if not clean:

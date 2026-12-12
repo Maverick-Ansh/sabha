@@ -23,12 +23,25 @@ function shortGpu(name) {
 export function createTopbar({ onMode, onCrew, onPalette, onArchive, onArchiveHover, onArchiveLeave, onLogo }) {
   // mode switch with sliding highlight
   const hl = h('span.seg-hl');
+  const navIraAv = iraAvatar(18, 'idle');
+  const mobIraAv = iraAvatar(21, 'idle');
+  const navIraLbl = h('span', null, 'Ira');
+  const mobIraLbl = h('span', null, 'Ira');
+  addEventListener('sabha-ira-avatar', (e) => {
+    const id = e.detail && e.detail.id;
+    if (!id) return;
+    navIraAv.setAvatar && navIraAv.setAvatar(id);
+    mobIraAv.setAvatar && mobIraAv.setAvatar(id);
+    const nm = id[0].toUpperCase() + id.slice(1);
+    navIraLbl.textContent = nm;
+    mobIraLbl.textContent = nm;
+  });
   const btns = MODES.map((m, i) => h('button', { 'aria-pressed': 'false', title: `${LABEL[m]} (${i + 1})`, onclick: () => onMode(m) },
-    m === 'ira' ? h('span.ira-tab-wrap', null, iraAvatar(18, 'idle'), h('span', null, 'Ira')) : LABEL[m]));
+    m === 'ira' ? h('span.ira-tab-wrap', null, navIraAv, navIraLbl) : LABEL[m]));
   const seg = h('div.seg.mode-switch', { role: 'tablist', 'aria-label': 'Mode' }, hl, btns);
   // the same switch as a bottom tab bar: CSS shows it on phones and hides the segmented control there
   const tabs = MODES.map((m) => h('button.tab', { 'aria-pressed': 'false', 'aria-label': LABEL[m], onclick: () => onMode(m) },
-    m === 'ira' ? iraAvatar(21, 'idle') : icon(TAB_ICON[m], 21, 1.6), h('span', null, LABEL[m])));
+    m === 'ira' ? mobIraAv : icon(TAB_ICON[m], 21, 1.6), m === 'ira' ? mobIraLbl : h('span', null, LABEL[m])));
   const tabbar = h('nav.tabbar', { 'aria-label': 'Mode' }, tabs);
 
   // session clock

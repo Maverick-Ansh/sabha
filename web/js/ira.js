@@ -6,7 +6,7 @@ import { get, post, api, del, getToken } from './api.js';
 import { toast } from './notify.js';
 import { md } from './md.js';
 import { nav } from './nav.js';
-import { iraAvatar, createIraStage, detectEmotion } from './ira_avatar.js';
+import { iraAvatar, createIraStage, detectEmotion, stripEmotionTags, AVATAR_LIST, savedAvatarId } from './ira_avatar.js';
 
 const SAMPLES = [
   {
@@ -26,9 +26,13 @@ const SAMPLES = [
 const DEFAULT_VOICES = [
   { id: 'en-US-AvaMultilingualNeural', label: 'Ava · Warm & Natural' },
   { id: 'en-IN-NeerjaExpressiveNeural', label: 'Neerja · Indian Expressive' },
-  { id: 'en-US-EmmaMultilingualNeural', label: 'Emma · Bright & Friendly' },
-  { id: 'en-US-AriaNeural', label: 'Aria · Crisp & Confident' },
+  { id: 'en-US-EmmaMultilingualNeural', label: 'Emma · Bright & Conversational' },
+  { id: 'en-US-AriaNeural', label: 'Aria · Crisp & Energetic' },
   { id: 'en-GB-SoniaNeural', label: 'Sonia · Warm British' },
+  { id: 'en-US-AnaNeural', label: 'Ana · Playful & Sweet' },
+  { id: 'en-AU-NatashaNeural', label: 'Natasha · Breezy Aussie' },
+  { id: 'en-US-MichelleNeural', label: 'Michelle · Calm & Soothing' },
+  { id: 'en-GB-LibbyNeural', label: 'Libby · Cheerful British' },
 ];
 
 const EMO_LABELS = {
@@ -75,19 +79,21 @@ export function createIra() {
   let speakingNow = false;
   let greetedOnce = false;
   let pendingVoiceBrief = new URLSearchParams(location.search).get('voice') === '1';
-  let selectedVoice = 'en-US-AvaMultilingualNeural';
+  let selectedAvatar = savedAvatarId();
+  let selectedVoice = (AVATAR_LIST.find((a) => a.id === selectedAvatar) || AVATAR_LIST[0]).voice;
   let captionTimer = 0;
 
   const page = h('div.ira-page');
   el.appendChild(page);
 
+  const heroName = h('span', null, (AVATAR_LIST.find((a) => a.id === selectedAvatar) || AVATAR_LIST[0]).name);
   const moodPill = h('span.ira-mood-pill', null, 'Ready');
   const emoPill = h('span.ira-emo-pill', { hidden: true }, '');
   const captionEl = h('div.ira-caption');
-  const heroSub = h('p.ira-hero-sub', null, 'Your personal executive agent — speak a chunk of tasks, let Ira schedule & run them.');
+  const heroSub = h('p.ira-hero-sub', null, 'Your personal executive agent — speak a chunk of tasks, let her schedule & run them.');
 
   function showCaption(text, ms = 6000) {
-    const clean = String(text || '').replace(/[#*_`>\[\]]+/g, '').replace(/\s+/g, ' ').trim();
+    const clean = stripEmotionTags(text).replace(/[#*_`>\[\]]+/g, '').replace(/\s+/g, ' ').trim();
     captionEl.textContent = clean.length > 210 ? clean.slice(0, 207) + '…' : clean;
     clearTimeout(captionTimer);
     if (ms > 0) {
@@ -124,9 +130,10 @@ export function createIra() {
     },
   });
 
-  // Real neural TTS (/api/ira/speak via edge-tts -> Web Audio AnalyserNode lip-sync) + graceful browser fallback
-  async function speakWithIra(text) {
-    const clean = String(text || '').replace(/[#*_`>\[\]]+/g, '').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 700);
+  // Real neural TTS (/api/ira/speak via edge-tts -> Web Audio AnalyserNode lip-sync) + LLM acting cue timeline
+  async function speakWithIra(rawText) {
+    const raw = String(rawText || '').trim();
+    const clean = stripEmotionTags(raw).replace(/[#*_`>\[\]]+/g, '').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 700);
     if (!clean) return;
     stage.stopAudio();
     showCaption(clean, Math.max(5500, clean.length * 68));
@@ -139,7 +146,6 @@ export function createIra() {
     speakingNow = true;
     setMood('speaking');
 
-    // 1. Try crisp free Neural Voice from hub (edge-tts MP3 + real audio amplitude lip-sync!)
     try {
       const headers = { 'Content-Type': 'application/json' };
       const tok = getToken();
@@ -152,7 +158,7 @@ export function createIra() {
       if (res.ok) {
         const blob = await res.blob();
         if (blob && blob.size > 400) {
-          const played = await stage.playAudioBlob(blob, clean, () => {
+          const played = await stage.playAudioBlob(blob, raw, () => {
             speakingNow = false;
             if (active && !busy && !listening) setMood('idle');
             if (handsFree && active && !listening) setTimeout(() => { if (handsFree && active && !listening) startMic(); }, 450);
@@ -162,7 +168,6 @@ export function createIra() {
       }
     } catch { /* fall through to browser voice */ }
 
-    // 2. Graceful fallback: Browser Web Speech API with emotion timeline + word boundary lip pulses
     try {
       if (!window.speechSynthesis) {
         speakingNow = false;
@@ -170,7 +175,7 @@ export function createIra() {
         return;
       }
       window.speechSynthesis.cancel();
-      stage.startSpeechTimeline(clean);
+      stage.startSpeechTimeline(raw);
       const u = new SpeechSynthesisUtterance(clean);
       const v = pickFemaleVoice();
       if (v) u.voice = v;
@@ -207,13 +212,41 @@ export function createIra() {
   const dreamBtn = h('button.btn.sm.ghost', { onclick: triggerDream }, '✨ Dream');
   const ringBtn = h('button.btn.sm.ghost', { onclick: testRing }, '🔔 Ring');
 
+  // Companion Avatar Picker Row (Ira · Aria · Diya · Chloe · Sora)
+  const castBtns = {};
+  const castRow = h('div.ira-cast', null,
+    ...AVATAR_LIST.map((av) => {
+      const b = h('button.ira-cast-btn' + (av.id === selectedAvatar ? '.on' : ''), {
+        title: `${av.name} · ${av.role}`,
+        onclick: () => switchAvatar(av.id, true),
+      }, iraAvatar(22, 'idle', av.id), h('span', null, av.name));
+      castBtns[av.id] = b;
+      return b;
+    }));
+
+  async function switchAvatar(id, announce = false) {
+    const meta = AVATAR_LIST.find((a) => a.id === id) || AVATAR_LIST[0];
+    selectedAvatar = meta.id;
+    selectedVoice = meta.voice;
+    heroName.textContent = meta.name;
+    voiceSel.value = selectedVoice;
+    stage.setAvatar(meta.id);
+    for (const [k, b] of Object.entries(castBtns)) b.classList.toggle('on', k === meta.id);
+    if (announce) {
+      try { await api('PUT', '/api/ira/config', { avatar: meta.id, voice: meta.voice }); } catch { /* ignore */ }
+      speakWithIra(meta.intro);
+      renderBody();
+    }
+  }
+
   const hero = h('div.ira-hero', null,
     h('div.ira-hero-left', null,
       stage.el,
       h('div.ira-hero-meta', null,
-        h('h1', null, 'Ira', moodPill, emoPill),
+        h('h1', null, heroName, moodPill, emoPill),
         captionEl,
-        heroSub)),
+        heroSub,
+        castRow)),
     h('div.ira-hero-actions', null, voiceToggleBtn, voiceSel, callBtn, dreamBtn, ringBtn));
   stage.attachParallax(hero);
 
@@ -431,7 +464,7 @@ export function createIra() {
     const taskPart = c.active
       ? ` You've got ${c.active} active task${c.active > 1 ? 's' : ''} rolling right now.`
       : ' Drop a voice brain-dump or tell me what we should tackle today!';
-    const greeting = `${tod}${who}! I'm Ira.${taskPart}`;
+    const greeting = `[warm] ${tod}${who}! I'm ${heroName.textContent}. [excited]${taskPart}`;
     speakWithIra(greeting);
   }
 
@@ -439,6 +472,9 @@ export function createIra() {
     try {
       data = await get('/api/ira');
       if (!active) return;
+      if (data.config && data.config.avatar && data.config.avatar !== selectedAvatar) {
+        switchAvatar(data.config.avatar, false);
+      }
       if (data.config && data.config.voice && voiceSel.value !== data.config.voice) {
         selectedVoice = data.config.voice;
         voiceSel.value = selectedVoice;
@@ -551,15 +587,15 @@ export function createIra() {
     } else {
       for (const m of msgs.slice(-20)) {
         const bub = h('div.ira-msg-bub');
-        bub.innerHTML = md(m.text || '');
+        bub.innerHTML = md(stripEmotionTags(m.text || ''));
         if (m.role === 'ira' && m.text) {
           bub.appendChild(h('button.ira-msg-say', {
-            title: 'Have Ira speak this aloud',
+            title: 'Speak aloud with live emotions',
             onclick: () => speakWithIra(m.text),
           }, '🔊 Speak'));
         }
         chatCard.appendChild(h(`div.ira-msg.${m.role}`, null,
-          m.role === 'ira' ? iraAvatar(28, 'idle') : null,
+          m.role === 'ira' ? iraAvatar(28, 'idle', selectedAvatar) : null,
           bub));
       }
     }
