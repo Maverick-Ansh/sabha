@@ -236,6 +236,8 @@ export function createCodex() {
   }
 
   function renderPicker() {
+    const oldTree = picker.querySelector('.cx-tree');
+    const keepScroll = oldTree ? oldTree.scrollTop : 0;   // a click on a mode must not throw the list back to the top
     clear(picker);
     if (!scan) return;
     const byPath = new Map(scan.files.map((f) => [f.path, f]));
@@ -328,6 +330,7 @@ export function createCodex() {
       walk(tree(), 0);
     }
     paintRows();
+    rows.scrollTop = keepScroll;
   }
 
   async function startRepo() {
