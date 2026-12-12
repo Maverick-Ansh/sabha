@@ -961,12 +961,16 @@ class CodexManager:
         other_seat = "reader" if home_seat == "deep" else "deep"
         other = seats[other_seat]
         two = other is not None and other is not home
-        name = home.get("name") or "model"
+
+        def plain(m: dict) -> str:   # "Qwen3.5 9B (4-bit) (deep)" -> "Qwen3.5 9B (4-bit)"
+            return re.sub(r"\s*\((?:deep|reader)\)\s*$", "", m.get("name") or "model")
+
+        name = plain(home)
         # the dual preset loads the same weights twice: then the seat is what tells the two apart
-        same_name = two and (other.get("name") or "model") == name
-        label = f"{name} · {home_seat}" if same_name else name
+        same_name = two and plain(other) == name
+        label = f"{name} · {home_seat}" if two else name
         if (art.get("seats") or {}).get(agent, "auto") == "auto" and two:
-            return f"{label}, borrows {other_seat if same_name else other.get('name') or other_seat}"
+            return f"{label}, borrows {other_seat if same_name else plain(other) + ' · ' + other_seat}"
         return label
 
     async def _call(self, art: dict, agent: str, system: str, prompt: str, max_tokens: int, *,
