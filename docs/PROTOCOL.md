@@ -984,3 +984,49 @@ A tour stop: `{kind: text|value|idea|list|fixes|papers, title, say?, at?: {i, s,
 s..e, so the app highlights the exact sentence. No events: the app polls `GET /api/studies/{id}` every 2 s while a guide
 works. Model calls are recorded under exchanges scope `study`. Files: `<data>/studies/<id>/{study.json, paper.json, explains.json}`.
 The old council API is still served; the tab no longer shows it. Work is out of the tab bar for now.
+
+## 33. Code Codex from GitHub, code-proven links, Ask the map
+
+**Open a repository.** `POST /api/codex/repo/scan {url}` takes `owner/repo`, a repo link, a `/tree/<ref>/<dir>` link
+(lists only that folder) or a `/blob/<ref>/<file>` link (pre-picks that file for line by line). The box makes a
+shallow clone that leaves out files over 400 KB (`--depth 1 --filter=blob:limit=400k --no-checkout`), lists it with
+`ls-tree` and reads sizes from the local objects. No GitHub API quota is used. (A fully blobless clone is a trap:
+asking it for sizes downloads every file one request at a time.) If git fails, the REST tree API is used. A private
+repo uses the token saved in the profile, only after the anonymous attempt fails, and only through git's
+environment. The answer: `{id, owner, repo, ref, sha, prefix, files: [{path, size, lang, kind, est_lines, ok, why}],
+suggested, suggested_lines, readme, truncated, method, seconds}`. `kind` is source / test / notebook / config /
+docs / vendor / binary / other. Files that are binary, over 400 KB or empty have `ok: false`. Listings are cached
+for 30 minutes.
+
+**Analyse the picked files.** `POST /api/codex {repo: {scan_id, files: [{path, mode: "map" | "lines"}]}, seats}`.
+The limits are 300 files, 60,000 lines in all and 12,000 lines set to `lines`. Each file becomes a cell with `path`
+and `explain`. A notebook in the repo becomes one cell per code cell. `doc.repo` keeps the owner, ref, sha and the
+per-file mode. Vyakhya explains only the `explain` cells. Rachana maps them all, and reads repo files side by side
+(4 at a time, each with its own forward state). Block ids are renumbered in reading order after Pass 1.
+
+**Model seats.** `seats = {line_explainer, architect}`, each `auto | deep | reader`. With `auto`, each agent starts
+on its own model (Vyakhya on reader, Rachana on deep) and borrows the other model when its own has no free slot.
+Each model has 6 slots, shared by all jobs. A pinned seat never borrows. With one model loaded, both seats share
+it. If models are still loading, Codex waits. If no model is loaded at all, the job fails with a plain message.
+`agents.*.used` counts calls per model.
+
+**Links the code proves.** After Pass 1, `codex_links.code_relations` reads definitions and uses with regular
+expressions (Python, JS/TS, Go, Rust, C/C++/CUDA, Java/Kotlin, Ruby, PHP, Verilog, and a generic fallback):
+- A call is `invokes` (from the caller to the callee).
+- An UPPER_CASE constant that is read is `configures` (from the definer to the reader).
+- Any other use is `reuses`.
+
+A name only counts if one or two blocks define it, it is not a common word, and it appears as a whole identifier
+outside comments and strings. These links feed Pass 2 as facts. They are merged at the end. Every relation has
+`src`: `code`, `model`, or `both` when the model named the same pair. `file_links` lists imports between picked
+files. When there are more than 90 blocks, Pass 2 groups files into systems from a per-file digest, then relates
+each system's blocks in one call per system.
+
+**Ask the map.** `POST /api/codex/{id}/find {q}` scores every block against the question's words, expanded with
+synonyms (gpu → cuda, device, nvidia…). It sends the top candidates (id, file, title, purpose, identifiers from
+the code) to the deep model, which picks 1 to 6. The answer: `{q, answer, hits: [{id, why, title, where,
+system}], via: "model" | "words"}`. Without a model, the word matches are the answer.
+
+**More.** `POST /api/codex/{id}/explain {cells: [index]}` sets those cells to line by line and explains them in
+the background. `POST /api/codex/{id}/remap` redoes Pass 2 and 3 and the code links over the blocks already found
+(line explanations stay).
