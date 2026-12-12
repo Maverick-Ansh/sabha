@@ -130,11 +130,21 @@ export function createIra() {
     },
   });
 
-  // Real neural TTS (/api/ira/speak via edge-tts -> Web Audio AnalyserNode lip-sync) + LLM acting cue timeline
+  // Real neural TTS (/api/ira/speak sync:true -> WordBoundary visemes + hardware AudioContext clock + AbortController)
+  let speakEpoch = 0;
+  let speakAbort = null;
+
   async function speakWithIra(rawText) {
     const raw = String(rawText || '').trim();
     const clean = stripEmotionTags(raw).replace(/[#*_`>\[\]]+/g, '').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 700);
     if (!clean) return;
+
+    // Immediately cancel any previous in-flight TTS fetch or active audio (0ms voice-switch cutover!)
+    const myEpoch = ++speakEpoch;
+    if (speakAbort) {
+      try { speakAbort.abort(); } catch { /* ignore */ }
+      speakAbort = null;
+    }
     stage.stopAudio();
     showCaption(clean, Math.max(5500, clean.length * 68));
 
@@ -145,29 +155,39 @@ export function createIra() {
 
     speakingNow = true;
     setMood('speaking');
+    const ctrl = new AbortController();
+    speakAbort = ctrl;
 
     try {
-      const headers = { 'Content-Type': 'application/json' };
+      const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
       const tok = getToken();
       if (tok) headers.Authorization = `Bearer ${tok}`;
       const res = await fetch('/api/ira/speak', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ text: clean, voice: selectedVoice }),
+        signal: ctrl.signal,
+        body: JSON.stringify({ text: raw, voice: selectedVoice, sync: true }),
       });
+      if (myEpoch !== speakEpoch) return; // superseded by newer voice/avatar/message!
       if (res.ok) {
-        const blob = await res.blob();
-        if (blob && blob.size > 400) {
-          const played = await stage.playAudioBlob(blob, raw, () => {
+        const payload = await res.json();
+        if (myEpoch !== speakEpoch) return;
+        if (payload && payload.audio_b64) {
+          const played = await stage.playSyncPayload(payload, () => {
+            if (myEpoch !== speakEpoch) return;
             speakingNow = false;
             if (active && !busy && !listening) setMood('idle');
-            if (handsFree && active && !listening) setTimeout(() => { if (handsFree && active && !listening) startMic(); }, 450);
+            if (handsFree && active && !listening) setTimeout(() => { if (handsFree && active && !listening) startMic(); }, 420);
           });
           if (played) return;
         }
       }
-    } catch { /* fall through to browser voice */ }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+    if (myEpoch !== speakEpoch) return;
 
+    // Graceful browser SpeechSynthesis fallback (only when box edge-tts is offline)
     try {
       if (!window.speechSynthesis) {
         speakingNow = false;
@@ -175,25 +195,30 @@ export function createIra() {
         return;
       }
       window.speechSynthesis.cancel();
-      stage.startSpeechTimeline(raw);
+      stage.startBrowserSpeech(raw);
       const u = new SpeechSynthesisUtterance(clean);
       const v = pickFemaleVoice();
       if (v) u.voice = v;
       u.rate = 1.03;
       u.pitch = 1.06;
-      u.onboundary = () => stage.pulseWord();
+      u.onboundary = (ev) => {
+        if (myEpoch !== speakEpoch) return;
+        const word = clean.slice(ev.charIndex || 0).split(/\s+/)[0] || '';
+        stage.pulseBrowserWord(word);
+      };
       const finish = () => {
+        if (myEpoch !== speakEpoch) return;
         speakingNow = false;
-        stage.clearSpeechTimeline();
+        stage.clearBrowserSpeech();
         if (active && !busy && !listening) setMood('idle');
-        if (handsFree && active && !listening) setTimeout(() => { if (handsFree && active && !listening) startMic(); }, 450);
+        if (handsFree && active && !listening) setTimeout(() => { if (handsFree && active && !listening) startMic(); }, 420);
       };
       u.onend = finish;
       u.onerror = finish;
       window.speechSynthesis.speak(u);
     } catch {
       speakingNow = false;
-      stage.clearSpeechTimeline();
+      stage.clearBrowserSpeech();
       setMood('idle');
     }
   }
@@ -204,8 +229,12 @@ export function createIra() {
     'aria-label': 'Ira neural voice',
     onchange: async () => {
       selectedVoice = voiceSel.value;
+      // Immediately cancel any previous voice & play crisp sample in the newly picked voice!
+      speakEpoch++;
+      if (speakAbort) { try { speakAbort.abort(); } catch { /* ignore */ } speakAbort = null; }
+      stage.stopAudio();
       try { await api('PUT', '/api/ira/config', { voice: selectedVoice }); } catch { /* ignore */ }
-      speakWithIra('Hey! Switched my voice — how do I sound now?');
+      speakWithIra('[warm] Hey! Switched my voice right away. [excited] How smooth does my lip sync look now?');
     },
   }, ...DEFAULT_VOICES.map((v) => h('option', { value: v.id }, v.label)));
   const callBtn = h('button.btn.sm.ghost', { onclick: toggleHandsFree }, icon('mic', 14), h('span', null, 'Hands-Free'));

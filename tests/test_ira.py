@@ -14,6 +14,7 @@ from aiohttp.test_utils import TestClient, TestServer
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from sabha.ira_lipsync import build_timeline, parse_acted_text, word_to_visemes
 from sabha.ira_memory import IraMemory
 from sabha.server import Config, Hub, create_app
 from sabha.util import ApiError
@@ -129,6 +130,40 @@ async def run() -> None:
             r = await cli.delete(f"/api/ira/tasks/{rem_id}")
             assert r.status == 200
             print("PASS  Ira task cancel & delete")
+
+            # 3. Precision Lip-Sync & WordBoundary Viseme Timeline Tests
+            clean, cues = parse_acted_text("[warm] Hey Mom! [think] Look at the moon, [excited] awesome voice!")
+            assert "[" not in clean and "Hey Mom!" in clean, clean
+            assert cues == [(0, "warm"), (2, "think"), (6, "excited")], cues
+            assert word_to_visemes("mom")[0][0] == "closed" and word_to_visemes("moon")[1][0] == "oo"
+            assert word_to_visemes("five")[0][0] == "fv" and word_to_visemes("see")[1][0] == "ee"
+            assert word_to_visemes("awesome")[0][0] == "aa"
+            # Verify explicit silence gap closure between words
+            tl = build_timeline(clean, cues, [
+                {"t": 100, "d": 200, "text": "Hey"},
+                {"t": 310, "d": 220, "text": "Mom"},
+                {"t": 950, "d": 210, "text": "Look"},
+            ])
+            gaps = [v for v in tl["visemes"] if v["v"] == "closed" and v["t"] == 530 and v["d"] == 420]
+            assert len(gaps) == 1, f"expected exact 420ms silence gap closure: {tl['visemes']}"
+            assert tl["emotions"][0]["emo"] == "warm" and tl["emotions"][1]["t"] == 950 and tl["emotions"][1]["emo"] == "think", tl["emotions"]
+
+            # Live /api/ira/speak sync endpoint across 2 different voices (verifying real WordBoundary timing!)
+            for vid in ("en-US-AvaMultilingualNeural", "en-GB-SoniaNeural"):
+                r = await cli.post("/api/ira/speak", json={
+                    "text": "[warm] Hey Ansh! [think] Let me check your schedule. [excited] Awesome!",
+                    "voice": vid,
+                    "sync": True,
+                })
+                assert r.status == 200, await r.text()
+                sp = await r.json()
+                assert sp["ok"] and len(sp["audio_b64"]) > 4000, vid
+                assert len(sp["words"]) >= 7, f"{vid} missing WordBoundary: {sp['words']}"
+                vis_set = {v["v"] for v in sp["visemes"]}
+                assert {"closed", "aa", "oo", "ee"}.issubset(vis_set), f"{vid} visemes incomplete: {vis_set}"
+                emos = [e["emo"] for e in sp["emotions"]]
+                assert "warm" in emos and "think" in emos and "excited" in emos, emos
+            print("PASS  Precision WordBoundary lip-sync + multi-voice viseme & emotion timelines (Ava & Sonia)")
 
     print("ALL IRA TESTS PASSED")
 

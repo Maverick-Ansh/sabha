@@ -16,6 +16,7 @@ Key capabilities:
 from __future__ import annotations
 
 import asyncio
+import base64
 import datetime as dt
 import json
 import logging
@@ -29,6 +30,7 @@ from zoneinfo import ZoneInfo
 from aiohttp import web
 
 from . import webtools
+from .ira_lipsync import build_timeline, parse_acted_text
 from .ira_memory import IraMemory, _extract_json
 from .models import auth_headers
 from .personal import agenda as cal_agenda
@@ -1128,12 +1130,9 @@ class IraManager:
         self._save_cfg()
         return self.snapshot()
 
-    async def synthesize_speech(self, text: str, voice: str = "") -> tuple[bytes, str]:
-        """Synthesize natural neural voice via free edge-tts (MP3, 0 GPU VRAM). Returns (bytes, content_type)."""
-        clean = re.sub(r"\[(warm|excited|think|focused|idle|happy|curious)\]", " ", str(text or ""), flags=re.I)
-        clean = re.sub(r"[#*_`>\[\]]+", "", clean)
-        clean = re.sub(r"https?://\S+", "", clean)
-        clean = re.sub(r"\s+", " ", clean).strip()[:900]
+    async def synthesize_speech_sync(self, text: str, voice: str = "") -> dict:
+        """Synthesize free neural TTS (edge-tts) WITH exact millisecond WordBoundary visemes & emotions."""
+        clean, cues = parse_acted_text(text)
         if not clean:
             raise ApiError(400, "nothing to speak")
         v = voice.strip() if voice and voice.strip() in VALID_VOICE_IDS else (self.cfg.get("voice") or "en-US-AvaMultilingualNeural")
@@ -1141,14 +1140,43 @@ class IraManager:
             import edge_tts  # type: ignore
         except ImportError:
             raise ApiError(503, "edge-tts not installed on box") from None
-        comm = edge_tts.Communicate(clean, voice=v, rate="+3%")
+
+        comm = edge_tts.Communicate(clean, voice=v, rate="+2%", boundary="WordBoundary")
         buf = bytearray()
+        word_bounds: list[dict] = []
+        sent_bounds: list[dict] = []
         async for chunk in comm.stream():
-            if chunk.get("type") == "audio" and chunk.get("data"):
+            ctype = chunk.get("type")
+            if ctype == "audio" and chunk.get("data"):
                 buf.extend(chunk["data"])
+            elif ctype == "WordBoundary":
+                word_bounds.append({
+                    "t": round(float(chunk.get("offset") or 0) / 10000.0),
+                    "d": max(40, round(float(chunk.get("duration") or 0) / 10000.0)),
+                    "text": str(chunk.get("text") or ""),
+                })
+            elif ctype == "SentenceBoundary":
+                sent_bounds.append({
+                    "t": round(float(chunk.get("offset") or 0) / 10000.0),
+                    "d": max(150, round(float(chunk.get("duration") or 0) / 10000.0)),
+                    "text": str(chunk.get("text") or ""),
+                })
         if not buf:
             raise ApiError(502, "neural voice returned empty audio")
-        return bytes(buf), "audio/mpeg"
+        tl = build_timeline(clean, cues, word_bounds, sent_bounds)
+        return {
+            "ok": True,
+            "voice": v,
+            "mime": "audio/mpeg",
+            "audio_b64": base64.b64encode(bytes(buf)).decode("ascii"),
+            "text": clean,
+            **tl,
+        }
+
+    async def synthesize_speech(self, text: str, voice: str = "") -> tuple[bytes, str]:
+        """Backward-compatible raw MP3 synthesis."""
+        out = await self.synthesize_speech_sync(text, voice)
+        return base64.b64decode(out["audio_b64"]), out["mime"]
 
 
 # ------------------------------------------------------------ REST routes
@@ -1222,6 +1250,9 @@ def add_routes(router: web.UrlDispatcher, hub_of, body_of) -> None:
 
     async def post_speak(request):
         b = await body_of(request)
+        if b.get("sync") or "application/json" in (request.headers.get("Accept") or ""):
+            out = await ira(request).synthesize_speech_sync(str(b.get("text") or ""), str(b.get("voice") or ""))
+            return web.json_response(out, headers={"Cache-Control": "no-store"})
         audio, ctype = await ira(request).synthesize_speech(str(b.get("text") or ""), str(b.get("voice") or ""))
         return web.Response(body=audio, content_type=ctype, headers={"Cache-Control": "no-store"})
 
