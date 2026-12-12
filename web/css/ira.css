@@ -1,0 +1,478 @@
+/* Ira — Personal Executive Agent view + animated custom avatar */
+
+.ira-av {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+.ira-av svg { display: block; overflow: visible; }
+.ira-av .ira-eyes-sleep,
+.ira-av .ira-mouth-speak,
+.ira-av .ira-orbit-spark { opacity: 0; transition: opacity 0.25s ease; }
+
+.ira-av-idle .ira-eyes-open { animation: ira-blink 5.4s infinite; transform-origin: 32px 34px; }
+.ira-av-idle .ira-ring-pulse { animation: ira-breathe 3.8s ease-in-out infinite; transform-origin: 32px 32px; }
+
+.ira-av-listening .ira-ring-pulse { stroke-opacity: 0.9; animation: ira-listen 1.2s ease-out infinite; transform-origin: 32px 32px; }
+.ira-av-thinking .ira-orbit-spark { opacity: 1; animation: ira-spin 2.2s linear infinite; transform-origin: 32px 32px; }
+.ira-av-speaking .ira-mouth-idle { opacity: 0; }
+.ira-av-speaking .ira-mouth-speak { opacity: 1; animation: ira-speak 0.42s ease-in-out infinite alternate; transform-origin: 32px 41px; }
+.ira-av-speaking .ira-ring-pulse { stroke-opacity: 0.85; animation: ira-listen 1.5s ease-out infinite; transform-origin: 32px 32px; }
+
+.ira-av-dreaming .ira-eyes-open { opacity: 0; }
+.ira-av-dreaming .ira-eyes-sleep { opacity: 1; }
+.ira-av-dreaming .ira-orbit-spark { opacity: 1; animation: ira-spin 4.5s linear infinite; transform-origin: 32px 32px; }
+
+@keyframes ira-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95% { transform: scaleY(0.12); }
+}
+@keyframes ira-breathe {
+  0%, 100% { transform: scale(1); stroke-opacity: 0.32; }
+  50% { transform: scale(1.045); stroke-opacity: 0.65; }
+}
+@keyframes ira-listen {
+  0% { transform: scale(1); stroke-opacity: 0.9; }
+  100% { transform: scale(1.16); stroke-opacity: 0; }
+}
+@keyframes ira-speak {
+  from { transform: scaleY(0.55) scaleX(0.88); }
+  to { transform: scaleY(1.25) scaleX(1.06); }
+}
+@keyframes ira-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Tab pill avatar alignment */
+.mode-switch button .ira-tab-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Page layout */
+.ira-page {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 20px 20px 80px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ira-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 18px 20px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+}
+.ira-hero-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.ira-hero-meta h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ira-mood-pill {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(139, 124, 246, 0.16);
+  color: #C4B5FD;
+  border: 1px solid rgba(139, 124, 246, 0.3);
+}
+[data-theme="light"] .ira-mood-pill {
+  background: rgba(139, 124, 246, 0.12);
+  color: #5B46C6;
+}
+.ira-hero-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+.ira-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Composer */
+.ira-composer {
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ira-comp-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ira-mode-pills {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--border);
+}
+.ira-mode-pills button {
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.ira-mode-pills button.on {
+  background: linear-gradient(135deg, rgba(229, 138, 208, 0.25), rgba(139, 124, 246, 0.35));
+  color: var(--ink);
+}
+.ira-textarea {
+  width: 100%;
+  min-height: 76px;
+  max-height: 220px;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--bg);
+}
+.ira-textarea:focus {
+  outline: none;
+  border-color: rgba(154, 134, 255, 0.65);
+}
+.ira-comp-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ira-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ira-qchip {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.ira-qchip:hover {
+  border-color: rgba(154, 134, 255, 0.55);
+  color: var(--ink);
+}
+.ira-comp-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ira-mic-btn.live {
+  background: rgba(244, 114, 182, 0.22) !important;
+  border-color: #F472B6 !important;
+  color: #F9A8D4 !important;
+}
+
+/* Sub-tabs */
+.ira-subtabs {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+}
+.ira-subtabs button {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.ira-subtabs button.on {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--ink);
+}
+
+/* Tasks & Queue */
+.ira-grid {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 860px) {
+  .ira-grid { grid-template-columns: 1fr; }
+}
+.ira-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ira-sec-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+  margin: 0;
+}
+.ira-task {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ira-task.running { border-color: rgba(139, 124, 246, 0.55); }
+.ira-task.failed { border-color: rgba(248, 113, 113, 0.5); }
+.ira-task-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ira-task-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.ira-task-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ira-kind {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(139, 124, 246, 0.18);
+  color: #C4B5FD;
+}
+.ira-kind-code { background: rgba(56, 189, 248, 0.16); color: #7DD3FC; }
+.ira-kind-paper { background: rgba(232, 121, 249, 0.16); color: #F0ABFC; }
+.ira-kind-research { background: rgba(52, 211, 153, 0.16); color: #6EE7B7; }
+.ira-kind-errand { background: rgba(251, 191, 36, 0.16); color: #FDE68A; }
+.ira-kind-reminder, .ira-kind-calendar { background: rgba(251, 113, 133, 0.16); color: #FDA4AF; }
+[data-theme="light"] .ira-kind { color: #4338CA; }
+[data-theme="light"] .ira-kind-errand { color: #92400E; }
+[data-theme="light"] .ira-kind-research { color: #065F46; }
+[data-theme="light"] .ira-kind-reminder, [data-theme="light"] .ira-kind-calendar { color: #9F1239; }
+
+.ira-status {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+.ira-task-prompt {
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+}
+.ira-task-result {
+  font-size: 13px;
+  line-height: 1.55;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+}
+.ira-task-result table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin: 6px 0;
+}
+.ira-task-result th, .ira-task-result td {
+  border: 1px solid var(--border);
+  padding: 5px 8px;
+  text-align: left;
+}
+.ira-task-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Ira Chat feed */
+.ira-chat-card {
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 560px;
+  overflow-y: auto;
+}
+.ira-msg {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ira-msg.user {
+  justify-content: flex-end;
+}
+.ira-msg-bub {
+  max-width: 88%;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.ira-msg.user .ira-msg-bub {
+  background: rgba(139, 124, 246, 0.16);
+  border-color: rgba(139, 124, 246, 0.3);
+}
+
+/* Memory & Dreaming */
+.ira-mem-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 14px;
+}
+.ira-mem-card {
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ira-mem-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ira-mem-card textarea {
+  width: 100%;
+  min-height: 120px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 10px;
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--bg);
+  resize: vertical;
+}
+.ira-dream-log {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ira-dream-row {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+/* Channels & Wake-Up */
+.ira-chan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+.ira-chan-card {
+  padding: 15px 16px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ira-chan-card h3 {
+  margin: 0;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ira-free-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.16);
+  color: #6EE7B7;
+}
+[data-theme="light"] .ira-free-tag { color: #065F46; }
+.ira-chan-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ira-chan-row label {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+.ira-empty {
+  padding: 20px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-muted);
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+}

@@ -1,0 +1,542 @@
+// Ira — Personal Executive Agent tab:
+// Voice brain-dump -> multi-agent task dispatch & scheduling, Anthropic-style /memories +
+// Dreaming consolidation, zero-cost phone ringing (ntfy Urgent Ring -> Voice Call), & calendar .ics.
+import { h, clear, icon } from './dom.js';
+import { get, post, api, del } from './api.js';
+import { toast } from './notify.js';
+import { md } from './md.js';
+import { nav } from './nav.js';
+import { iraAvatar } from './ira_avatar.js';
+
+const SAMPLES = [
+  {
+    label: 'Multi-task brain-dump',
+    text: 'Study paper 2309.06180, find top 3 South Indian restaurants near Indiranagar for dinner, and remind me in 20 minutes to stretch.',
+  },
+  {
+    label: 'House hunt + schedule',
+    text: 'Find 2BHK apartments near Indiranagar under 45k per month and schedule a calendar reminder tomorrow at 10am to call brokers.',
+  },
+  {
+    label: 'Teach Ira memory',
+    text: 'Remember that I live in Bengaluru near Indiranagar, my monthly apartment budget is 45k, and I prefer concise bullet summaries.',
+  },
+];
+
+function fmtTime(ts) {
+  if (!ts) return '';
+  try {
+    const d = new Date(ts * 1000);
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' · ' + d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  } catch { return ''; }
+}
+
+function speakText(text) {
+  try {
+    if (!window.speechSynthesis || !text) return;
+    window.speechSynthesis.cancel();
+    const clean = String(text).replace(/[#*_`>\[\]]/g, '').slice(0, 600);
+    const u = new SpeechSynthesisUtterance(clean);
+    u.rate = 1.04;
+    u.pitch = 1.04;
+    window.speechSynthesis.speak(u);
+  } catch { /* ignore */ }
+}
+
+export function createIra() {
+  const el = h('section.view.ira-view');
+  let active = false;
+  let subtab = 'queue'; // 'queue' | 'memory' | 'channels'
+  let compMode = 'dump'; // 'dump' | 'chat'
+  let voiceCall = false;
+  let busy = false;
+  let data = null;
+  let timer = null;
+  let recog = null;
+  let listening = false;
+  let pendingVoiceBrief = false;
+
+  const page = h('div.ira-page');
+  el.appendChild(page);
+
+  // Hero elements
+  const heroAv = iraAvatar(64, 'idle');
+  const moodPill = h('span.ira-mood-pill', null, 'Ready');
+  const heroSub = h('p.ira-hero-sub', null, 'Your personal executive agent — speak a chunk of tasks, let Ira schedule & run them.');
+  const voiceCallBtn = h('button.btn.sm.ghost', { onclick: toggleVoiceCall }, icon('mic', 14), h('span', null, 'Voice Call'));
+  const dreamBtn = h('button.btn.sm.ghost', { onclick: triggerDream }, '✨ Dream');
+  const ringBtn = h('button.btn.sm.ghost', { onclick: testRing }, '🔔 Ring Phone');
+
+  const hero = h('div.ira-hero', null,
+    h('div.ira-hero-left', null,
+      heroAv,
+      h('div.ira-hero-meta', null,
+        h('h1', null, 'Ira', moodPill),
+        heroSub)),
+    h('div.ira-hero-actions', null, voiceCallBtn, dreamBtn, ringBtn));
+
+  // Composer
+  const modeDumpBtn = h('button.on', { onclick: () => setCompMode('dump') }, '⚡ Brain-Dump → Tasks');
+  const modeChatBtn = h('button', { onclick: () => setCompMode('chat') }, '💬 Chat with Ira');
+  const input = h('textarea.ira-textarea', {
+    placeholder: 'Speak or drop a whole chunk of work… e.g. "Analyze Maverick-Ansh/sabha, read paper 2309.06180, find 2BHK homes near Indiranagar under 45k, and remind me at 8pm"',
+    onkeydown: (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); submit(); }
+    },
+  });
+  const micBtn = h('button.btn.sm.ghost.ira-mic-btn', { onclick: toggleMic, title: 'Speak to Ira (instant voice)' }, icon('mic', 15), h('span', null, 'Speak'));
+  const sendBtn = h('button.btn.sm.brand', { onclick: submit }, 'Dispatch to Ira');
+
+  const quickChips = h('div.ira-quick-chips', null,
+    ...SAMPLES.map((s) => h('button.ira-qchip', {
+      onclick: () => {
+        input.value = s.text;
+        input.focus();
+      },
+    }, s.label)));
+
+  const composer = h('div.ira-composer', null,
+    h('div.ira-comp-top', null,
+      h('div.ira-mode-pills', null, modeDumpBtn, modeChatBtn),
+      h('span.ira-status', null, 'Ctrl+Enter to send · Voice works out of the box')),
+    input,
+    h('div.ira-comp-foot', null,
+      quickChips,
+      h('div.ira-comp-btns', null, micBtn, sendBtn)));
+
+  // Subtabs
+  const stQueue = h('button.on', { onclick: () => setSub('queue') }, 'Queue & Schedule');
+  const stMem = h('button', { onclick: () => setSub('memory') }, 'Memory & Dreaming');
+  const stChan = h('button', { onclick: () => setSub('channels') }, 'Channels & Phone');
+  const subtabs = h('div.ira-subtabs', null, stQueue, stMem, stChan);
+
+  const body = h('div.ira-body');
+  page.append(hero, composer, subtabs, body);
+
+  function setMood(m) {
+    heroAv.setState(m);
+    const map = { idle: 'Ready', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…', dreaming: 'Dreaming…' };
+    moodPill.textContent = map[m] || 'Ready';
+  }
+
+  function setCompMode(m) {
+    compMode = m;
+    modeDumpBtn.classList.toggle('on', m === 'dump');
+    modeChatBtn.classList.toggle('on', m === 'chat');
+    sendBtn.textContent = m === 'dump' ? 'Dispatch to Ira' : 'Send to Ira';
+    input.placeholder = m === 'dump'
+      ? 'Speak or drop a whole chunk of work… Ira splits it, schedules times, and spins up Code/Study/Research/Scout agents.'
+      : 'Talk directly to Ira — ask about your schedule, say "remember that…", or brainstorm.';
+  }
+
+  function setSub(s) {
+    subtab = s;
+    stQueue.classList.toggle('on', s === 'queue');
+    stMem.classList.toggle('on', s === 'memory');
+    stChan.classList.toggle('on', s === 'channels');
+    renderBody();
+  }
+
+  function toggleVoiceCall() {
+    voiceCall = !voiceCall;
+    voiceCallBtn.classList.toggle('brand', voiceCall);
+    voiceCallBtn.classList.toggle('ghost', !voiceCall);
+    voiceCallBtn.querySelector('span').textContent = voiceCall ? 'Voice Call ON' : 'Voice Call';
+    if (voiceCall) {
+      toast('Ira Voice Call active — speak anytime', { tone: 'mint', timeout: 2600 });
+      if (!listening) startMic();
+    } else {
+      stopMic();
+      try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch { /* ignore */ }
+    }
+  }
+
+  function toggleMic() {
+    if (listening) stopMic();
+    else startMic();
+  }
+
+  function startMic() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      toast('Browser speech recognition unavailable — type your brain-dump instead', { tone: 'sun' });
+      return;
+    }
+    try {
+      recog = new SR();
+      recog.lang = 'en-IN';
+      recog.continuous = false;
+      recog.interimResults = true;
+      listening = true;
+      micBtn.classList.add('live');
+      micBtn.querySelector('span').textContent = 'Listening…';
+      setMood('listening');
+      let finalText = '';
+      recog.onresult = (ev) => {
+        let interim = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const t = ev.results[i][0].transcript;
+          if (ev.results[i].isFinal) finalText += t + ' ';
+          else interim += t;
+        }
+        input.value = (finalText + interim).trim();
+      };
+      recog.onerror = () => stopMic();
+      recog.onend = () => {
+        const heard = input.value.trim();
+        stopMic();
+        if (heard && (voiceCall || finalText.trim())) submit();
+      };
+      recog.start();
+    } catch {
+      stopMic();
+    }
+  }
+
+  function stopMic() {
+    listening = false;
+    micBtn.classList.remove('live');
+    micBtn.querySelector('span').textContent = 'Speak';
+    if (!busy) setMood('idle');
+    try { recog && recog.stop(); } catch { /* ignore */ }
+    recog = null;
+  }
+
+  async function submit() {
+    const text = input.value.trim();
+    if (!text || busy) return;
+    busy = true;
+    sendBtn.disabled = true;
+    setMood('thinking');
+    try {
+      if (compMode === 'dump') {
+        const res = await post('/api/ira/dump', { text, source: voiceCall ? 'voice' : 'text' });
+        input.value = '';
+        toast(`Ira queued ${(res.tasks || []).length} task(s)`, { tone: 'mint', timeout: 3000 });
+        if (voiceCall && res.greeting) {
+          setMood('speaking');
+          speakText(res.greeting);
+          setTimeout(() => { if (active) setMood('idle'); }, 3500);
+        }
+      } else {
+        const res = await post('/api/ira/chat', { text });
+        input.value = '';
+        if (voiceCall && res.message && res.message.text) {
+          setMood('speaking');
+          speakText(res.message.text);
+          setTimeout(() => { if (active) setMood('idle'); }, 4000);
+        }
+      }
+      await refresh();
+    } catch (e) {
+      toast('Ira could not process that', { sub: e.message, tone: 'coral' });
+    } finally {
+      busy = false;
+      sendBtn.disabled = false;
+      if (heroAv.dataset.state === 'thinking') setMood('idle');
+    }
+  }
+
+  async function triggerDream() {
+    dreamBtn.disabled = true;
+    setMood('dreaming');
+    try {
+      const r = await post('/api/ira/memory/dream', {});
+      toast('Ira finished dreaming', { sub: r.summary || 'Memory refined', tone: 'mint', timeout: 4000 });
+      await refresh();
+    } catch (e) {
+      toast('Dream cycle failed', { sub: e.message, tone: 'coral' });
+    } finally {
+      dreamBtn.disabled = false;
+      setMood('idle');
+    }
+  }
+
+  async function testRing() {
+    ringBtn.disabled = true;
+    try {
+      const r = await post('/api/ira/ring', {
+        title: 'Ira is ringing you from Sabha',
+        body: 'Tap to open Ira in Voice Call mode and hear your latest updates.',
+      });
+      const hits = (r.results || []).filter((x) => x.ok).map((x) => x.channel);
+      if (hits.length) {
+        toast('Phone pinged via ' + hits.join(', '), { tone: 'mint', timeout: 3500 });
+      } else {
+        toast('No phone channel configured yet', { sub: 'Add a free ntfy topic or Telegram bot in Channels & Phone.', tone: 'sun', timeout: 4500 });
+        setSub('channels');
+      }
+    } catch (e) {
+      toast('Ring failed', { sub: e.message, tone: 'coral' });
+    } finally {
+      ringBtn.disabled = false;
+    }
+  }
+
+  async function refresh() {
+    try {
+      data = await get('/api/ira');
+      if (!active) return;
+      if (!busy && !listening) setMood(data.mood || 'idle');
+      const c = data.counts || {};
+      const m = data.memory || {};
+      const chanOn = Object.values(data.channels || {}).filter((x) => x.ok).length;
+      heroSub.textContent = `${c.active || 0} active · ${c.done || 0} completed · ${m.total_facts || 0} memory facts · ${chanOn} channel(s) connected`;
+      stQueue.textContent = `Queue & Schedule (${(data.tasks || []).length})`;
+      stMem.textContent = `Memory & Dreaming (${m.total_facts || 0})`;
+      stChan.textContent = `Channels & Phone (${chanOn})`;
+      renderBody();
+
+      if (pendingVoiceBrief) {
+        pendingVoiceBrief = false;
+        const params = new URLSearchParams(location.search);
+        const tid = params.get('task');
+        const t = tid && (data.tasks || []).find((x) => x.id === tid);
+        const spoken = t ? `Hey, I finished ${t.title}. ${String(t.result || '').slice(0, 260)}` : 'Hey, Ira here. What can I take off your plate?';
+        setMood('speaking');
+        speakText(spoken);
+        if (!voiceCall) toggleVoiceCall();
+      }
+    } catch { /* ignore transient poll errors */ }
+  }
+
+  function renderBody() {
+    clear(body);
+    if (!data) {
+      body.appendChild(h('div.ira-empty', null, 'Waking Ira up…'));
+      return;
+    }
+    if (subtab === 'queue') renderQueue();
+    else if (subtab === 'memory') renderMemory();
+    else renderChannels();
+  }
+
+  function renderQueue() {
+    const left = h('div.ira-col');
+    const right = h('div.ira-col');
+    const grid = h('div.ira-grid', null, left, right);
+    body.appendChild(grid);
+
+    // Pending outward approvals banner (if any)
+    const approvals = data.approvals || [];
+    if (approvals.length) {
+      left.appendChild(h('h4.ira-sec-h', null, `Waiting for your approval (${approvals.length})`));
+      for (const a of approvals) {
+        left.appendChild(h('div.ira-task.running', null,
+          h('div.ira-task-top', null,
+            h('div.ira-task-title', null, a.summary || a.tool),
+            h('span.ira-kind', null, a.tool)),
+          h('div.ira-task-actions', null,
+            h('button.btn.sm.brand', { onclick: async () => { await post(`/api/personal/approvals/${a.id}`, { decision: 'approve' }); toast('Approved', { tone: 'mint' }); refresh(); } }, 'Approve'),
+            h('button.btn.sm.ghost', { onclick: async () => { await post(`/api/personal/approvals/${a.id}`, { decision: 'deny' }); toast('Denied', { tone: 'sun' }); refresh(); } }, 'Deny'))));
+      }
+    }
+
+    // Tasks list
+    left.appendChild(h('h4.ira-sec-h', null, 'Dispatched & Scheduled Tasks'));
+    const tasks = data.tasks || [];
+    if (!tasks.length) {
+      left.appendChild(h('div.ira-empty', null, 'No tasks queued yet — tap a sample chip above or speak a brain-dump to Ira!'));
+    } else {
+      for (const t of tasks) {
+        const resEl = t.result ? h('div.ira-task-result') : null;
+        if (resEl) resEl.innerHTML = md(t.result);
+        const lastStep = (t.steps || []).slice(-1)[0];
+        const acts = h('div.ira-task-actions');
+        if (t.ref_tab) {
+          acts.appendChild(h('button.btn.sm.brand', {
+            onclick: () => {
+              if (t.ref_tab === 'codex' && t.ref_id && nav.openCodex) nav.openCodex(t.ref_id);
+              else nav.go && nav.go(t.ref_tab);
+            },
+          }, `Open in ${t.ref_tab === 'codex' ? 'Code' : t.ref_tab === 'council' ? 'Council' : t.ref_tab[0].toUpperCase() + t.ref_tab.slice(1)} →`));
+        }
+        if (t.status === 'scheduled' || t.status === 'failed' || t.status === 'draft') {
+          acts.appendChild(h('button.btn.sm.ghost', { onclick: async () => { await post(`/api/ira/tasks/${t.id}/run`, {}); refresh(); } }, 'Run now'));
+        }
+        if (t.status === 'running' || t.status === 'queued' || t.status === 'scheduled') {
+          acts.appendChild(h('button.btn.sm.ghost', { onclick: async () => { await post(`/api/ira/tasks/${t.id}/cancel`, {}); refresh(); } }, 'Cancel'));
+        }
+        acts.appendChild(h('a.btn.sm.ghost', { href: `/api/ira/tasks/${t.id}/ics`, download: `ira-${t.id}.ics` }, '📅 .ics'));
+        acts.appendChild(h('button.btn.sm.ghost', { onclick: async () => { await del(`/api/ira/tasks/${t.id}`); refresh(); } }, 'Remove'));
+
+        left.appendChild(h(`div.ira-task.${t.status}`, null,
+          h('div.ira-task-top', null,
+            h('div.ira-task-title', null, t.title),
+            h('div.ira-task-badges', null,
+              h(`span.ira-kind.ira-kind-${t.kind}`, null, t.kind),
+              t.recur && t.recur !== 'once' ? h('span.ira-kind', null, t.recur) : null,
+              h('span.ira-status', null, `${t.status}${t.run_at ? ' · ' + fmtTime(t.run_at) : ''}`))),
+          h('div.ira-task-prompt', null, t.prompt),
+          lastStep && t.status === 'running' ? h('div.ira-status', null, `↳ ${lastStep.text}`) : null,
+          t.error ? h('div.ira-status', { style: 'color:#f87171' }, `Error: ${t.error}`) : null,
+          resEl,
+          acts));
+      }
+    }
+
+    // Right column: Ira conversation stream
+    right.appendChild(h('h4.ira-sec-h', null, 'Ira Stream'));
+    const chatCard = h('div.ira-chat-card');
+    const msgs = data.chat || [];
+    if (!msgs.length) {
+      chatCard.appendChild(h('div.ira-empty', null, 'Say hi or speak a list of tasks — Ira keeps your thread & refines her memory as you work together.'));
+    } else {
+      for (const m of msgs.slice(-20)) {
+        const bub = h('div.ira-msg-bub');
+        bub.innerHTML = md(m.text || '');
+        chatCard.appendChild(h(`div.ira-msg.${m.role}`, null,
+          m.role === 'ira' ? iraAvatar(24, 'idle') : null,
+          bub));
+      }
+    }
+    right.appendChild(chatCard);
+  }
+
+  function renderMemory() {
+    const mem = data.memory || {};
+    const top = h('div.ira-dream-log', null,
+      h('div.ira-mem-head', null,
+        h('div', null,
+          h('b', null, 'Anthropic-Style Self-Refining Memory (/memories/*.md)'),
+          h('div.ira-status', null, `${mem.total_facts || 0} facts · ${mem.pending_episodes || 0} unconsolidated episode(s) · ${mem.dream_count || 0} dream cycle(s)`)),
+        h('button.btn.sm.brand', { onclick: triggerDream }, '✨ Dream & Consolidate Now')));
+    body.appendChild(top);
+
+    const grid = h('div.ira-mem-grid', { style: 'margin-top:14px' });
+    for (const f of (mem.files || [])) {
+      const ta = h('textarea', { value: f.content });
+      ta.value = f.content;
+      const saveBtn = h('button.btn.sm.brand', {
+        onclick: async () => {
+          await api('PUT', `/api/ira/memory/${encodeURIComponent(f.name)}`, { content: ta.value });
+          toast(`Saved ${f.name}`, { tone: 'mint', timeout: 2200 });
+          refresh();
+        },
+      }, 'Save');
+      grid.appendChild(h('div.ira-mem-card', null,
+        h('div.ira-mem-head', null,
+          h('div', null, h('b', null, f.title), h('span.ira-status', null, ` · ${f.name} (${f.facts})`)),
+          saveBtn),
+        ta));
+    }
+    body.appendChild(grid);
+
+    const logs = mem.dream_log || [];
+    if (logs.length) {
+      const logBox = h('div.ira-dream-log', { style: 'margin-top:14px' },
+        h('h4.ira-sec-h', null, 'Recent Dream Consolidation Log'));
+      for (const l of logs.slice(0, 8)) {
+        logBox.appendChild(h('div.ira-dream-row', null,
+          h('div', null, h('b', null, l.summary || 'Consolidated memory'), h('span.ira-status', null, ` · ${fmtTime(l.ts)}`)),
+          (l.changes || []).length ? h('div.ira-status', { style: 'margin-top:4px;white-space:pre-wrap' }, l.changes.join('\n')) : null));
+      }
+      body.appendChild(logBox);
+    }
+  }
+
+  function renderChannels() {
+    const ch = data.channels || {};
+    const owner = data.owner || {};
+    const cfg = data.config || {};
+    const grid = h('div.ira-chan-grid');
+
+    // 1. Zero-Cost ntfy Urgent Phone Ring
+    const ntfyIn = h('input.input', { placeholder: 'e.g. sabha-ira-ansh-secret99', autocomplete: 'off' });
+    grid.appendChild(h('div.ira-chan-card', null,
+      h('h3', null, '🔔 Urgent Phone Ring (ntfy.sh)', h('span.ira-free-tag', null, ch.ntfy_ring && ch.ntfy_ring.ok ? 'ON · $0' : 'FREE · $0')),
+      h('div.ira-status', null, 'Install the free ntfy app on your phone, subscribe to a secret topic, paste it here. Priority-5 alarm deep-links straight into Ira Voice Call!'),
+      h('div.ira-chan-row', null, h('label', null, 'Secret ntfy topic'), ntfyIn),
+      h('div.ira-task-actions', null,
+        h('button.btn.sm.brand', {
+          onclick: async () => {
+            if (!ntfyIn.value.trim()) return;
+            await api('PUT', '/api/notify', { channels: { ntfy: { topic: ntfyIn.value.trim(), level: 'all' } } });
+            toast('ntfy Urgent Ring saved', { tone: 'mint' });
+            refresh();
+          },
+        }, 'Save ntfy'),
+        h('button.btn.sm.ghost', { onclick: testRing }, 'Test Ring'))));
+
+    // 2. Telegram 2-Way + Free CallMeBot Voice Call
+    const tgTok = h('input.input', { type: 'password', placeholder: 'Bot token from @BotFather', autocomplete: 'off' });
+    const tgChat = h('input.input', { placeholder: 'Chat ID (or click Find after messaging bot)', autocomplete: 'off' });
+    const tgUser = h('input.input', { placeholder: '@username for free CallMeBot Telegram voice call', autocomplete: 'off' });
+    grid.appendChild(h('div.ira-chan-card', null,
+      h('h3', null, '✈️ Telegram 2-Way & Free Call', h('span.ira-free-tag', null, ch.telegram && ch.telegram.ok ? 'ON · $0' : 'FREE · $0')),
+      h('div.ira-status', null, 'Text or send voice notes to Ira anytime. Add @username (authorize @CallMeBot_txtbot once) for free automated Telegram voice calls.'),
+      h('div.ira-chan-row', null, tgTok, tgChat, tgUser),
+      h('div.ira-task-actions', null,
+        h('button.btn.sm.brand', {
+          onclick: async () => {
+            const channels = {};
+            if (tgTok.value.trim() || tgChat.value.trim()) {
+              channels.telegram = { bot_token: tgTok.value.trim(), chat_id: tgChat.value.trim(), level: 'all' };
+            }
+            if (tgUser.value.trim()) {
+              channels.call = { provider: 'telegram', telegram_user: tgUser.value.trim(), level: 'important' };
+            }
+            await api('PUT', '/api/notify', { channels });
+            toast('Telegram channels saved', { tone: 'mint' });
+            refresh();
+          },
+        }, 'Save Telegram'))));
+
+    // 3. Discord Webhook (Free)
+    const discIn = h('input.input', { type: 'password', placeholder: cfg.discord_webhook === '(set)' ? '(saved — paste to replace)' : 'https://discord.com/api/webhooks/…', autocomplete: 'off' });
+    grid.appendChild(h('div.ira-chan-card', null,
+      h('h3', null, '💬 Discord Webhook', h('span.ira-free-tag', null, ch.discord && ch.discord.ok ? 'ON · $0' : 'FREE · $0')),
+      h('div.ira-status', null, 'Drop Ira summaries and clickable Voice Call links straight into your private Discord server.'),
+      h('div.ira-chan-row', null, discIn),
+      h('div.ira-task-actions', null,
+        h('button.btn.sm.brand', {
+          onclick: async () => {
+            await api('PUT', '/api/ira/config', { discord_webhook: discIn.value.trim() });
+            toast('Discord webhook saved', { tone: 'mint' });
+            refresh();
+          },
+        }, 'Save Discord'))));
+
+    // 4. Owner Profile & Google Calendar iCal
+    const oName = h('input.input', { placeholder: 'Your name', value: owner.name || '' });
+    const oEmail = h('input.input', { placeholder: 'Your email', value: owner.email || '' });
+    const oTz = h('input.input', { placeholder: 'Timezone (e.g. Asia/Kolkata)', value: owner.tz || 'Asia/Kolkata' });
+    const icsUrl = h('input.input', { type: 'password', placeholder: ch.calendar && ch.calendar.ok ? '(iCal linked — paste to replace)' : 'Google Calendar Secret iCal URL', autocomplete: 'off' });
+    grid.appendChild(h('div.ira-chan-card', null,
+      h('h3', null, '📅 You & Calendar', h('span.ira-free-tag', null, ch.calendar && ch.calendar.ok ? 'LINKED' : 'iCal + .ics')),
+      h('div.ira-status', null, 'Every Ira task also has a 1-click .ics export. Paste your Google Calendar private iCal link so Ira can read your real schedule.'),
+      h('div.ira-chan-row', null, oName, oEmail, oTz, icsUrl),
+      h('div.ira-task-actions', null,
+        h('button.btn.sm.brand', {
+          onclick: async () => {
+            const payload = { owner: { name: oName.value.trim(), email: oEmail.value.trim(), tz: oTz.value.trim() || 'Asia/Kolkata' } };
+            if (icsUrl.value.trim()) payload.calendar = { ics_url: icsUrl.value.trim() };
+            await api('PUT', '/api/personal', payload);
+            toast('Profile & calendar saved', { tone: 'mint' });
+            refresh();
+          },
+        }, 'Save Profile'))));
+
+    body.appendChild(grid);
+  }
+
+  // Deep-link detection: ?voice=1 opens Ira Voice Call immediately
+  if (new URLSearchParams(location.search).get('voice') === '1') {
+    pendingVoiceBrief = true;
+  }
+
+  return {
+    el,
+    setActive(on) {
+      active = on;
+      if (on) {
+        refresh();
+        if (!timer) timer = setInterval(() => { if (active) refresh(); }, 5000);
+      } else if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    },
+    toTop() { el.scrollTo({ top: 0, behavior: 'smooth' }); },
+  };
+}
