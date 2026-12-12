@@ -16,9 +16,11 @@ INTRO = {
     "kaggle": """
 # Sabha on Kaggle (2-Cell Phone-Ready Launcher)
 
-Your own **2-Agent Code Codex + AI Council** running on **Kaggle 2x Tesla T4** with **Dual Qwen3.5-9B (4-bit, one per GPU)** by default:
-- **Code Codex (default tab):** drop any long PDF (with code cells & outputs), `.ipynb`, or source file — **Agent 1 (Vyakhya)** explains every single line behind a tappable `▸` triangle, while **Agent 2 (Rachana)** runs 3 passes to dynamically bracket functional blocks, relate them across the whole codebase, and compose nested Multi-Blocks into an interactive & downloadable artifact.
-- **Plus:** Research, Desk, Talk, Work, Council, and Nirmana.
+Your own **Dual-9B AI Council, Code Codex, Research & Paper Study Studio** running on **Kaggle 2x Tesla T4** with **Dual Qwen3.5-9B (4-bit, one per GPU)** by default:
+- **Watch (default tab):** live lotus orbit of your agents, full transcript, and session timeline.
+- **Code Codex:** open any GitHub repo, `.ipynb`, PDF, or source file for line-by-line explanations, code-proven architecture maps, and Ask the Map.
+- **Council (Study):** read any arXiv paper with 4 interactive guides (*Atlas*, *Vernier*, *Lantern*, *Horizon*), KaTeX math, and exact highlights.
+- **Talk, Research, Desk & Nirmana:** multi-agent Talk with instant voice, continuous multi-wave research, verified file analysis, visual `MakeYourWorkFlow` plays, and `Fan Favourites`.
 
 ### How to run (even from your phone):
 1. Right panel → **Session options**: Accelerator **GPU T4 x2**, Internet **ON**.
@@ -49,7 +51,7 @@ os.environ["SABHA_KEEPALIVE"] = "0"  # return as soon as the link is printed (Ce
 # os.environ["SABHA_NEW_LINK"] = "1"          # optional: fresh tunnel link (models stay loaded)
 # os.environ["NTFY_TOPIC"] = "sabha-..."      # optional: phone push alerts via ntfy app
 
-BRANCH = os.environ.get("SABHA_BRANCH") or "claudi_agy"
+BRANCH = os.environ.get("SABHA_BRANCH") or "main"
 BASE = next((d for d in ("/kaggle/working", "/content") if os.path.isdir(d)), os.path.expanduser("~"))
 APP = os.path.join(BASE, "sabha")
 if os.path.isdir(os.path.join(APP, ".git")):

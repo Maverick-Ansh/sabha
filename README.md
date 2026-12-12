@@ -11,8 +11,8 @@ from any browser, including your phone.
 ```
 your laptop / phone                     Colab or Kaggle box
 ┌──────────────────┐   one tunnel link   ┌─────────────────────────────────────┐
-│  Sabha web UI    │ <─────────────────> │  hub (python -m sabha)              │
-│  Watch·Talk·Work │                     │   ├─ models: vLLM, any OpenAI-style │
+│  Sabha web UI       │ <─────────────────> │  hub (python -m sabha)              │
+│  Code·Study·Talk·.. │                     │   ├─ models: vLLM, any OpenAI-style │
 └──────────────────┘                     │   ├─ agents: DeepSeek Harness (dsh) │
                                          │   └─ every event saved to disk      │
                                          └─────────────────────────────────────┘
@@ -27,21 +27,19 @@ your laptop / phone                     Colab or Kaggle box
 2. Run the one cell. About **1 minute** later it prints one link. Open it on your laptop or phone.
 3. The app shows your box coming up in a strip under the top bar. The two models are ready about
    **15 minutes** after you ran the cell. Then use any tab:
-   - **Research**: write a question and choose how the agents work. **Instant** is one pass of about 20 minutes.
+   - **Watch (default):** live lotus orbit of every active agent, full transcript, and session timeline.
+   - **Code (Codex):** open any GitHub repo, `.ipynb`, PDF, or source file — get line-by-line explanations, interactive code-proven system maps, and *Ask the Map*.
+   - **Research:** write a question and choose how the agents work. **Instant** is one pass of about 20 minutes.
      **Continuous** keeps them at it for the hours you pick (or until the session ends), in waves: after every wave
      they add a chapter to the report, compact what they know, keep lessons in long-term memory, clear their
      context and re-plan where the open questions are. **Report** shows where things stand at any moment.
      **Finish now** writes the final answer early. **Download results** gives you everything as a zip.
-   - **Talk**: think out loud with an agent (Lead, Scout, Critic, Builder are made for you). It remembers everything
-     the box has done (research runs, paper cards, councils, missions, earlier chats) and searches that or the web
-     before it answers; each lookup shows in the reply. Flip the composer to Mission for long work.
-   - **Council**: give it an arXiv id; the agents split the paper, discuss it and write a verdict.
-   - **Work**: give an agent a task; it plans, searches the web, runs tools and reports back.
-   - **Nirmana**: the workshop. Load any model from Hugging Face onto a GPU, remove it, drag its context window,
-     try it, and chain models into flows (a small model can gate a big one) whose every step you watch as it runs.
+   - **Desk:** drop spreadsheets or data files; agents analyze them for hours and cryptographically verify every number.
+   - **Talk:** chat with one or multiple agents (or run any Nirmana play directly in chat) with instant browser/box voice, inline `+ Agent` creation, and full box memory search. Flip the composer to Mission for long work.
+   - **Council (Study):** give it an arXiv id or PDF; four interactive guides (*Atlas*, *Vernier*, *Lantern*, *Horizon*) walk you through the paper with KaTeX math and exact character highlights.
+   - **Nirmana:** the workshop. Load any Hugging Face model (pack multiple small models or swap in a 27B across both GPUs), save reusable **Model Combinations**, wire visual multi-agent loops in **MakeYourWorkFlow**, or recruit curated plays & agents from **Fan Favourites**.
 
-Measured on a fresh Kaggle 2x T4 session: the link in 47 s, the agent tools and vLLM installed in 4 min, model
-downloads under 2 min (while installing), then 10.5 min of model warm-up: about 15 min in all. Qwen3.5-9B (4-bit) on GPU 0 does the deep thinking, Qwen3.5-4B on GPU 1 reads.
+Measured on a fresh Kaggle 2x T4 session: the link in ~1 min, agent tools and vLLM installed in ~4 min, single shared weight download for **Dual Qwen3.5-9B (4-bit)** (one per T4), then warm-up (~12–15 min total).
 
 Good to know:
 - **Keep the cell running and the Kaggle tab open on an awake computer.** The cell prints a status line every 4 minutes,
@@ -137,7 +135,7 @@ the crew and research keep working.
 
 | Box | Default | Also ready |
 |---|---|---|
-| Kaggle 2x T4 | Qwen3.5 9B (4-bit) deep + 4B reader | Qwen3.5 27B (4-bit) over both GPUs |
+| Kaggle 2x T4 | Dual Qwen3.5 9B (4-bit) — one per GPU | Qwen3.5 27B (4-bit) TP=2, 4× Small Swarm (2B), Dual 14B, Balanced 9B+4B |
 | Colab T4 | Qwen3.5 9B (4-bit) | Qwen3.5 4B |
 | Colab L4 | Qwen3.5 9B (4-bit) | full 9B, Qwen3.5 35B-A3B MoE (4-bit) |
 | Colab A100 40 GB | Qwen3.5 27B (4-bit) | + a 9B reader, 35B-A3B MoE, gpt-oss 20B |
