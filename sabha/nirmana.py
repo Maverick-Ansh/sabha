@@ -40,6 +40,7 @@ from .models import auth_headers
 from .research_run import read_boot
 from .talk import ChatError, stream_chat
 from .util import ApiError, mock_speed, new_id, now, short
+from .workflows import WorkflowEngine
 
 log = logging.getLogger("sabha.nirmana")
 
@@ -80,6 +81,19 @@ TEMPLATES = [
 ]
 
 
+def _min_util(m: dict, gpus: list[dict], ctx: int = 8192) -> float:
+    """Minimum GPU memory utilization fraction model m needs on these GPUs for ctx tokens."""
+    if not gpus:
+        return 0.9
+    tp = len(gpus)
+    mem = min(g["mem_mb"] for g in gpus) / 1024
+    w = float(m.get("weights_gib") or 0) / tp
+    overhead = 1.5 + 0.015 * w + (0.4 if tp > 1 else 0)
+    kv_tok = float(m.get("kv_kib") or 64) / tp / (1024 * 1024)
+    need = w + overhead + kv_tok * max(ctx, 4096) * 1.35
+    return round(min(max(need / max(mem, 1.0) + 0.03, 0.24), 0.90 if mem < 30 else 0.92), 3)
+
+
 def _ctx_ceiling(m: dict, gpus: list[dict], share: float) -> int:
     """The longest context (from CTX_STEPS) whose KV cache fits next to the weights on these GPUs."""
     if not gpus:
@@ -109,6 +123,7 @@ class Nirmana:
         self._spark: dict[str, list[float]] = {}
         self._remote_cache: list[dict] | None = None
         self._remote_at = 0.0
+        self.workflows = WorkflowEngine(self)
         self._load_runs()
 
     # ------------------------------------------------------------ files
@@ -134,6 +149,7 @@ class Nirmana:
                 self.runs[r["id"]] = r
 
     async def close(self) -> None:
+        await self.workflows.close()
         for t in list(self.tasks.values()):
             t.cancel()
         if self.tasks:
@@ -339,41 +355,142 @@ class Nirmana:
         self._write(p, {"servers": servers, "by": why, "ts": time.time()})
 
     def plan(self, body: dict) -> dict:
-        """How a model would sit on the chosen GPUs: fit verdict, the longest context that fits, the share it gets."""
+        """How a model would sit on the chosen GPUs: fit verdict, smart multi-small packing rebalance,
+        AND 1-click seamless replace verdict when target GPUs are currently occupied."""
         m = catalog.lookup(_hf_id(body.get("hf")))
         gpus = self._gpus()
-        servers = self._layout().get("servers") or []
-        want = [int(x) for x in body.get("gpus") or []] or [gpus[0]["index"]] if gpus else []
+        servers = [dict(s) for s in self._layout().get("servers") or [] if isinstance(s, dict)]
+        want = [int(x) for x in body.get("gpus") or []] or ([gpus[0]["index"]] if gpus else [])
         by_index = {g["index"]: g for g in gpus}
         use = [by_index[i] for i in want if i in by_index]
         if not use:
             raise ApiError(409, "no GPU on this box to load a model on")
+        ctx_want = int(body.get("ctx") or 32768)
+        replace_gpu = bool(body.get("replace_gpu"))
         replace = str(body.get("replace") or "")
+        overlapping = [s for s in servers if set(s.get("gpus") or []) & set(want)]
+        replace_roles = [{"role": s["role"], "label": s.get("label") or s.get("hf"), "hf": s.get("hf"),
+                          "gpus": s.get("gpus") or []} for s in overlapping]
+
+        # Full-GPU plan if overlapping models on target GPUs are swapped out
+        rep_plan = catalog.plan_for(m, use, 1.0, ctx_want)
+        rep_ctx_fit = _ctx_ceiling(m, use, 1.0)
+        if replace_gpu or replace == "all":
+            return {"model": m, "fits": rep_plan["fits"], "why": rep_plan["why"], "share": 1.0, "gpus": want,
+                    "ctx_fit": rep_ctx_fit, "ctx": rep_plan.get("ctx", 0), "util": rep_plan.get("util"),
+                    "rebalance": [], "replace_roles": replace_roles,
+                    "fits_replace": rep_plan["fits"], "replace_why": rep_plan["why"],
+                    "replace_ctx_fit": rep_ctx_fit, "replace_util": rep_plan.get("util")}
+
+        max_budget = 0.90 if min(g["mem_mb"] for g in use) / 1024 < 30 else 0.92
         taken = max((sum(float(s.get("util") or 0) for s in servers if i in (s.get("gpus") or []) and s.get("role") != replace) for i in want),
                     default=0.0)
-        share = round(max(0.92 - taken, 0.0) / 0.9, 3)
+        free_util = max(max_budget - taken, 0.0)
+        share = round(min(free_util / max_budget, 1.0), 3)
+        rebalance: list[dict] = []
+
+        # Smart multi-small packing: if GPUs look full only because an existing small model holds greedy util,
+        # compute whether shrinking existing small model(s) on those GPUs cleanly makes room for both.
+        if share < 0.25 and overlapping and len(want) == 1:
+            gi = want[0]
+            on_gpu = [s for s in servers if gi in (s.get("gpus") or []) and s.get("role") != replace]
+            if on_gpu and all(len(s.get("gpus") or []) == 1 for s in on_gpu):
+                mins = []
+                for s in on_gpu:
+                    sm_entry = catalog.entry(s.get("hf") or "") or {"weights_gib": s.get("weights_gib") or 8,
+                                                                     "kv_kib": s.get("kv_kib") or 64, "max_ctx": s.get("max_ctx") or 32768}
+                    mins.append((s, _min_util(sm_entry, use, min(int(s.get("ctx") or 16384), 16384))))
+                new_min = _min_util(m, use, min(ctx_want, 16384))
+                total_min = sum(mu for _, mu in mins) + new_min
+                if total_min <= max_budget:
+                    slack = max(max_budget - total_min, 0.0) / (len(mins) + 1)
+                    reb_list = []
+                    for s, mu in mins:
+                        nu = round(min(float(s.get("util") or max_budget), mu + slack), 3)
+                        if nu < float(s.get("util") or 0) - 0.02:
+                            reb_list.append({"role": s["role"], "label": s.get("label") or s.get("hf"),
+                                             "old_util": round(float(s.get("util") or 0), 3), "new_util": nu})
+                    new_u = round(min(new_min + slack, max_budget - sum(
+                        next((r["new_util"] for r in reb_list if r["role"] == s["role"]), float(s.get("util") or 0))
+                        for s in on_gpu)), 3)
+                    cand_share = round(min(new_u / max_budget, 1.0), 3)
+                    cand = catalog.plan_for(m, use, cand_share, min(ctx_want, 16384))
+                    if cand["fits"] != "no" and reb_list:
+                        rebalance = reb_list
+                        share = cand_share
+                        return {"model": m, "fits": cand["fits"],
+                                "why": cand["why"] + f" (packs alongside {', '.join(r['label'] for r in reb_list)})",
+                                "share": share, "gpus": want, "ctx_fit": _ctx_ceiling(m, use, share),
+                                "ctx": cand.get("ctx", 0), "util": cand.get("util"), "rebalance": rebalance,
+                                "replace_roles": replace_roles, "fits_replace": rep_plan["fits"],
+                                "replace_why": rep_plan["why"], "replace_ctx_fit": rep_ctx_fit,
+                                "replace_util": rep_plan.get("util")}
+
         if share < 0.2:
-            return {"model": m, "fits": "no", "share": share, "ctx_fit": 0,
-                    "why": f"GPU {','.join(map(str, want))} is full: remove a model there first, or pick another GPU"}
-        plan = catalog.plan_for(m, use, min(share, 1.0), int(body.get("ctx") or 32768))
-        return {"model": m, "fits": plan["fits"], "why": plan["why"], "share": min(share, 1.0), "gpus": want,
-                "ctx_fit": _ctx_ceiling(m, use, min(share, 1.0)), "ctx": plan.get("ctx", 0), "util": plan.get("util")}
+            why = f"GPU {','.join(map(str, want))} is occupied" + (
+                f" by {', '.join(r['label'] for r in replace_roles)}" if replace_roles else "")
+            return {"model": m, "fits": "no", "share": share, "ctx_fit": 0, "why": why,
+                    "gpus": want, "rebalance": [], "replace_roles": replace_roles,
+                    "fits_replace": rep_plan["fits"], "replace_why": rep_plan["why"],
+                    "replace_ctx_fit": rep_ctx_fit, "replace_util": rep_plan.get("util")}
+
+        p = catalog.plan_for(m, use, min(share, 1.0), ctx_want)
+        return {"model": m, "fits": p["fits"], "why": p["why"], "share": min(share, 1.0), "gpus": want,
+                "ctx_fit": _ctx_ceiling(m, use, min(share, 1.0)), "ctx": p.get("ctx", 0), "util": p.get("util"),
+                "rebalance": [], "replace_roles": replace_roles,
+                "fits_replace": rep_plan["fits"], "replace_why": rep_plan["why"],
+                "replace_ctx_fit": rep_ctx_fit, "replace_util": rep_plan.get("util")}
+
+    def _cleanup_dropped_models(self, kept_roles: set[str]) -> None:
+        """Delete hub model entries for dropped extra roles (m3+) so model dropdowns stay clean."""
+        keep = self._hub_model("deep") or self._hub_model("reader")
+        for m in list(self.hub.store.models.values()):
+            notes = m.get("notes") or ""
+            if "box launcher" not in notes:
+                continue
+            mm = re.search(r"\((m\d+)\)$", m.get("name") or "")
+            if not mm or mm.group(1) in kept_roles:
+                continue
+            for a in self.hub.store.agents.values():
+                if a.get("model_id") == m["id"] and keep:
+                    a["model_id"] = keep["id"]
+                    self.hub.bus.emit("agent.updated", {"agent": a}, agent_id=a["id"])
+            self.hub.store.models.pop(m["id"], None)
+            self.hub.bus.emit("model.removed", {"id": m["id"]})
+            self.hub.store.mark_dirty()
 
     def load(self, body: dict) -> dict:
-        """{hf, gpus, ctx, replace?}: add a server for this model (or put it in the seat of `replace`)."""
+        """{hf, gpus, ctx, replace?, replace_gpu?}: add a model (auto-packing small models or swapping occupied GPUs)."""
         p = self.plan(body)
         if p["fits"] == "no":
             raise ApiError(409, p["why"])
         m, gpus = p["model"], self._gpus()
         servers = [dict(s) for s in self._layout().get("servers") or [] if isinstance(s, dict)]
-        replace = str(body.get("replace") or "")
+        replace_gpu = bool(body.get("replace_gpu")) or str(body.get("replace") or "") == "all"
+        replace = "" if replace_gpu else str(body.get("replace") or "")
+        want_set = set(p["gpus"])
         ctx = int(body.get("ctx") or p["ctx_fit"] or 16384)
         ctx = max(2048, min(ctx, p["ctx_fit"] or ctx))
-        if replace:
+
+        if replace_gpu:
+            dropped = [s for s in servers if set(s.get("gpus") or []) & want_set]
+            servers = [s for s in servers if not (set(s.get("gpus") or []) & want_set)]
+            # Preserve a core seat if one was vacated
+            vacated_roles = [s.get("role") for s in dropped]
+            if "deep" in vacated_roles or not any(s.get("role") == "deep" for s in servers):
+                role = "deep"
+            elif "reader" in vacated_roles or not any(s.get("role") == "reader" for s in servers):
+                role = "reader"
+            else:
+                n = 3
+                while any(s.get("role") == f"m{n}" for s in servers):
+                    n += 1
+                role = f"m{n}"
+        elif replace:
             if not any(s.get("role") == replace for s in servers):
                 raise ApiError(404, f"no {replace} server to replace")
             role = replace
-        elif not body.get("extra") and not any(s.get("role") == "deep" for s in servers):  # extra: an agent's model never takes a crew seat
+        elif not body.get("extra") and not any(s.get("role") == "deep" for s in servers):
             role = "deep"
         elif not body.get("extra") and not any(s.get("role") == "reader" for s in servers):
             role = "reader"
@@ -382,6 +499,15 @@ class Nirmana:
             while any(s.get("role") == f"m{n}" for s in servers):
                 n += 1
             role = f"m{n}"
+
+        # Apply smart packing rebalance to existing small models on the same GPU
+        reb_map = {r["role"]: r["new_util"] for r in p.get("rebalance") or []}
+        for s in servers:
+            if s.get("role") in reb_map:
+                s["util"] = reb_map[s["role"]]
+                if int(s.get("ctx") or 0) > 16384:
+                    s["ctx"] = 16384
+
         used_ports = {int(s.get("port") or 0) for s in servers if s.get("role") != role}
         port = catalog.PORTS.get(role) or 8003
         while port in used_ports:
@@ -391,7 +517,147 @@ class Nirmana:
         srv.update({"port": port, "kv_kib": m.get("kv_kib"), "max_ctx": m.get("max_ctx")})
         servers = [s for s in servers if s.get("role") != role] + [srv]
         self._save_layout(servers, f"Nirmana: {m['label']} as {role}")
-        return {"role": role, "server": srv, "note": self._note(m)}
+        self._cleanup_dropped_models({s["role"] for s in servers})
+        return {"role": role, "server": srv, "rebalanced": list(reb_map.keys()), "note": self._note(m)}
+
+    # ------------------------------------------------------------ task-specific model combinations (saved stacks)
+
+    def _combos_path(self) -> Path:
+        return self.home / "combos.json"
+
+    def _load_combos(self) -> list[dict]:
+        data = self._read(self._combos_path(), None)
+        if data is None:
+            lib = getattr(self.hub, "library", None)
+            if lib is not None and lib._gh()[0]:
+                try:
+                    data = json.loads(lib._call("GET", "config/model_combos.json", raw=True, timeout=15) or b"null")
+                except Exception:  # noqa: BLE001
+                    data = None
+        items = (data.get("combos") if isinstance(data, dict) else data) or []
+        return [c for c in items if isinstance(c, dict) and c.get("id") and c.get("servers")]
+
+    def _save_combos_store(self, items: list[dict]) -> tuple[bool, str]:
+        doc = {"combos": items, "updated_ts": time.time()}
+        self._write(self._combos_path(), doc)
+        in_github, err = False, ""
+        lib = getattr(self.hub, "library", None)
+        if lib is not None and lib._gh()[0]:
+            try:
+                lib._put("config/model_combos.json", json.dumps(doc, indent=1), f"model combos ({len(items)})")
+                in_github = True
+            except Exception as e:  # noqa: BLE001
+                err = f"saved locally (GitHub sync skipped: {str(e)[:100]})"
+        return in_github, err
+
+    def combos(self) -> dict:
+        gpus = self._gpus()
+        builtin = catalog.presets(gpus) if gpus else []
+        saved = self._load_combos()
+        saved.sort(key=lambda c: -(c.get("updated_ts") or 0))
+        return {
+            "builtin": builtin,
+            "saved": saved,
+            "tasks": ["General", "Coding", "Deep Research", "Multi-Agent Play", "Fast Swarm", "Paper Council", "Custom"],
+        }
+
+    def save_combo(self, body: dict) -> dict:
+        name = short(str(body.get("name") or "").strip(), 60)
+        if not name:
+            raise ApiError(400, "give this model combination a name")
+        task = short(str(body.get("task") or "General").strip(), 32)
+        note = short(str(body.get("note") or "").strip(), 180)
+        raw_servers = body.get("servers")
+        if raw_servers is None:
+            raw_servers = [dict(s) for s in self._layout().get("servers") or [] if isinstance(s, dict)]
+        if not isinstance(raw_servers, list) or not raw_servers:
+            raise ApiError(409, "no models on the box to save as a combination")
+        gpus = self._gpus()
+        by_index = {g["index"]: g for g in gpus}
+        cleaned = []
+        used_ports: set[int] = set()
+        for idx, s in enumerate(raw_servers):
+            if not isinstance(s, dict) or not s.get("hf"):
+                continue
+            hf = _hf_id(s["hf"])
+            role = str(s.get("role") or ("deep" if idx == 0 else ("reader" if idx == 1 else f"m{idx + 1}")))
+            gp = [int(x) for x in (s.get("gpus") or [gpus[idx % len(gpus)]["index"]] if gpus else [0])]
+            m = catalog.entry(hf) or catalog.lookup(hf)
+            use = [by_index[i] for i in gp if i in by_index] or gpus[:1]
+            same_gpu_count = sum(1 for o in raw_servers if isinstance(o, dict) and set(o.get("gpus") or [0]) & set(gp))
+            share = round(min(float(s.get("util") or 0) / 0.9, 1.0), 3) if s.get("util") else round(1.0 / max(same_gpu_count, 1), 3)
+            pl = catalog.plan_for(m, use, share, int(s.get("ctx") or 32768)) if use else {"gpus": gp, "tp": len(gp), "util": 0.9, "ctx": 16384, "fits": "yes", "why": ""}
+            srv = catalog.server(role, m, {**pl, "gpus": gp, "tp": len(gp),
+                                           "util": float(s.get("util") or pl.get("util") or 0.9),
+                                           "ctx": int(s.get("ctx") or pl.get("ctx") or 16384)}, use)
+            port = int(s.get("port") or catalog.PORTS.get(role, 8003))
+            while port in used_ports:
+                port += 1
+            used_ports.add(port)
+            srv["port"] = port
+            srv["kv_kib"] = m.get("kv_kib")
+            srv["max_ctx"] = m.get("max_ctx")
+            cleaned.append(srv)
+        if not cleaned:
+            raise ApiError(400, "combination needs at least one valid model")
+        items = self._load_combos()
+        cid = str(body.get("id") or "") or new_id("cb")
+        rec = {"id": cid, "name": name, "task": task, "note": note, "servers": cleaned, "updated_ts": now()}
+        items = [c for c in items if c.get("id") != cid] + [rec]
+        in_gh, err = self._save_combos_store(items)
+        return {"combo": rec, "in_github": in_gh, "error": err}
+
+    def delete_combo(self, cid: str) -> dict:
+        items = self._load_combos()
+        rest = [c for c in items if c.get("id") != cid]
+        if len(rest) == len(items):
+            raise ApiError(404, "model combination not found")
+        self._save_combos_store(rest)
+        return {"ok": True, "id": cid}
+
+    def apply_combo(self, body: dict) -> dict:
+        gpus = self._gpus()
+        if not gpus:
+            raise ApiError(409, "no GPU on this box")
+        have = {g["index"] for g in gpus}
+        servers = None
+        title = ""
+        if body.get("builtin_id"):
+            pre = next((p for p in catalog.presets(gpus) if p["id"] == body["builtin_id"]), None)
+            if not pre:
+                raise ApiError(404, "built-in preset not found for these GPUs")
+            servers = [dict(s) for s in pre["servers"]]
+            title = pre["title"]
+        elif body.get("combo_id"):
+            cb = next((c for c in self._load_combos() if c["id"] == body["combo_id"]), None)
+            if not cb:
+                raise ApiError(404, "saved model combination not found")
+            servers = [dict(s) for s in cb["servers"]]
+            title = cb["name"]
+        else:
+            raise ApiError(400, "provide builtin_id or combo_id")
+        # Remap GPU indices if this box has fewer GPUs or different indices
+        gpu_ids = [g["index"] for g in gpus]
+        used_ports: set[int] = set()
+        for idx, s in enumerate(servers):
+            gp = [i for i in (s.get("gpus") or [gpu_ids[0]]) if i in have]
+            if not gp:
+                gp = [gpu_ids[idx % len(gpu_ids)]]
+            s["gpus"] = gp
+            s["tp"] = len(gp)
+            port = int(s.get("port") or catalog.PORTS.get(s.get("role", ""), 8003))
+            while port in used_ports:
+                port += 1
+            used_ports.add(port)
+            s["port"] = port
+        self._save_layout(servers, f"Nirmana combo: {title}")
+        self._cleanup_dropped_models({s["role"] for s in servers})
+        return {
+            "applied": title,
+            "servers": servers,
+            "note": "Demo: combo applied." if self.hub.cfg.demo else
+                    f"Switching box to {title} ({len(servers)} model server{'s' if len(servers) != 1 else ''}). Old servers stop and the new ones start automatically.",
+        }
 
     def _note(self, m: dict) -> str:
         if self.hub.cfg.demo:
@@ -939,3 +1205,58 @@ def add_routes(router, hub_of, body_of) -> None:
     router.add_post("/api/nirmana/runs", run)
     router.add_get("/api/nirmana/runs/{id}", get_run)
     router.add_post("/api/nirmana/runs/{id}/stop", stop_run)
+
+    # Model combinations (task-specific saved stacks)
+    async def get_combos(request):
+        return web.json_response(await asyncio.to_thread(nm(request).combos))
+
+    async def post_combo(request):
+        b = await body_of(request)
+        return web.json_response(await asyncio.to_thread(nm(request).save_combo, b), status=201)
+
+    async def del_combo(request):
+        return web.json_response(await asyncio.to_thread(nm(request).delete_combo, request.match_info["id"]))
+
+    async def apply_combo(request):
+        b = await body_of(request)
+        return web.json_response(await asyncio.to_thread(nm(request).apply_combo, b))
+
+    router.add_get("/api/nirmana/combos", get_combos)
+    router.add_post("/api/nirmana/combos", post_combo)
+    router.add_delete("/api/nirmana/combos/{id}", del_combo)
+    router.add_post("/api/nirmana/combos/apply", apply_combo)
+
+    # MakeYourWorkFlow (visual multi-agent plays & feedback loops)
+    async def get_wfs(request):
+        return web.json_response(nm(request).workflows.listing())
+
+    async def new_wf(request):
+        return web.json_response(nm(request).workflows.save(await body_of(request)), status=201)
+
+    async def put_wf(request):
+        return web.json_response(nm(request).workflows.save(await body_of(request), request.match_info["id"]))
+
+    async def del_wf(request):
+        nm(request).workflows.delete(request.match_info["id"])
+        return web.json_response({"ok": True})
+
+    async def start_wf_run(request):
+        return web.json_response(nm(request).workflows.start_run(await body_of(request)), status=201)
+
+    async def get_wf_run(request):
+        return web.json_response(nm(request).workflows.get_run(request.match_info["id"]))
+
+    async def stop_wf_run(request):
+        return web.json_response(nm(request).workflows.stop_run(request.match_info["id"]))
+
+    async def fb_wf_run(request):
+        return web.json_response(nm(request).workflows.add_feedback(request.match_info["id"], await body_of(request)))
+
+    router.add_get("/api/nirmana/workflows", get_wfs)
+    router.add_post("/api/nirmana/workflows", new_wf)
+    router.add_put("/api/nirmana/workflows/{id}", put_wf)
+    router.add_delete("/api/nirmana/workflows/{id}", del_wf)
+    router.add_post("/api/nirmana/workflows/runs", start_wf_run)
+    router.add_get("/api/nirmana/workflows/runs/{id}", get_wf_run)
+    router.add_post("/api/nirmana/workflows/runs/{id}/stop", stop_wf_run)
+    router.add_post("/api/nirmana/workflows/runs/{id}/feedback", fb_wf_run)

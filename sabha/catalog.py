@@ -27,7 +27,7 @@ from .util import ApiError
 HF_API = "https://huggingface.co/api/"
 GIB = 2 ** 30
 UA = {"User-Agent": "sabha-box/1"}
-PORTS = {"deep": 8001, "reader": 8002}
+PORTS = {"deep": 8001, "reader": 8002, "m3": 8003, "m4": 8004, "m5": 8005, "m6": 8006, "m7": 8007, "m8": 8008}
 DTYPE_BYTES = {"F64": 8, "I64": 8, "F32": 4, "I32": 4, "U32": 4, "BF16": 2, "F16": 2, "I16": 2, "U16": 2,
                "F8_E4M3": 1, "F8_E5M2": 1, "I8": 1, "U8": 1, "BOOL": 1}
 LLM_TAGS = {"text-generation", "image-text-to-text", "text2text-generation", "conversational", "any-to-any", "visual-question-answering"}
@@ -195,6 +195,9 @@ def presets(gpus: list[dict]) -> list[dict]:
             [("deep", "Qwen/Qwen3-14B-AWQ", [gpus[0]["index"]], 1.0), ("reader", "Qwen/Qwen2.5-Coder-14B-Instruct-AWQ", [gpus[1]["index"]], 1.0)])
         lay("Balanced 9B + 4B", "Qwen3.5 9B (4-bit) deep + Qwen3.5 4B reader, one per GPU: fastest throughput for long literature runs",
             [("deep", "cyankiwi/Qwen3.5-9B-AWQ-4bit", [gpus[0]["index"]], 1.0), ("reader", "Qwen/Qwen3.5-4B", [gpus[1]["index"]], 1.0)])
+        lay("4× Small Swarm (2B)", "Four Qwen3.5 2B servers packed 2 per GPU: high-parallel multi-agent workflows & fast loops",
+            [("deep", "Qwen/Qwen3.5-2B", [gpus[0]["index"]], 0.49), ("reader", "Qwen/Qwen3.5-2B", [gpus[1]["index"]], 0.49),
+             ("m3", "Qwen/Qwen3.5-2B", [gpus[0]["index"]], 0.49), ("m4", "Qwen/Qwen3.5-2B", [gpus[1]["index"]], 0.49)])
     elif mem >= 70:  # A100 80 GB / H100
         lay("Big (default)", "Qwen3.5 27B in full precision serves every role: 7/7 on our agent probes",
             [("deep", "Qwen/Qwen3.5-27B", [gpus[0]["index"]], 1.0)])
