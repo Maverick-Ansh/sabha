@@ -486,12 +486,18 @@ class CodexManager:
         self.slots: dict[str, asyncio.Semaphore] = {}
         self.explain_tasks: dict[str, asyncio.Task] = {}
         self.find_cache: dict[tuple[str, str], dict] = {}
+        self._resume_on_start: list[str] = []
         self._load_existing()
 
     def start(self) -> None:
-        """Warm cloud archive index in the background on boot so fresh boxes never start blank."""
+        """Warm cloud archive index in the background on boot so fresh boxes never start blank, and carry on
+        with the analyses a hub restart interrupted."""
         if not self.hub.cfg.demo and self._sync_token():
             asyncio.get_running_loop().create_task(asyncio.to_thread(self.refresh_cloud, False))
+        for cid in self._resume_on_start:
+            if cid in self.jobs and self.jobs[cid].get("status") == "paused":
+                self.resume(cid)
+        self._resume_on_start = []
 
     def _job_dir(self, cid: str) -> Path:
         return self.home / cid
@@ -514,9 +520,15 @@ class CodexManager:
             try:
                 art = json.loads(p.read_text("utf-8"))
                 cid = art.get("id") or d.name
-                if art.get("status") == "running":
+                if art.get("status") in ("running", "queued"):
+                    # the hub restarted mid-run (a new link, an update): carry on by itself, a few times at most
                     art["status"] = "paused"
-                    art["note"] = "Hub restarted mid-run — click Resume to continue from checkpoint."
+                    if int(art.get("auto_resumes") or 0) < 3:
+                        art["auto_resumes"] = int(art.get("auto_resumes") or 0) + 1
+                        art["note"] = "The hub restarted; picking up where it stopped..."
+                        self._resume_on_start.append(cid)
+                    else:
+                        art["note"] = "The hub restarted during this analysis several times. Press Resume to continue."
                 self.jobs[cid] = art
             except Exception:
                 log.exception("Failed loading codex job %s", d.name)
@@ -1180,9 +1192,11 @@ class CodexManager:
             async with sem:
                 if art["id"] in self.cancel_flags:
                     return
-                ag["detail"] = f"{c['label']} · L{batch[0]['n']}–L{batch[-1]['n']}"
+                off = c["start_line"] - 1 if art["doc"].get("source_type") == "repo" else 0   # repo: the file's own numbers
+                span = f"L{batch[0]['n'] - off}–L{batch[-1]['n'] - off}"
+                ag["detail"] = f"{c['label']} · {span}"
                 self._save(art)
-                self._emit_run(art, "cx:vyakhya", "run.thinking", {"text": f"Explaining {c['label']} L{batch[0]['n']}–L{batch[-1]['n']} ({c['title'][:60]})"})
+                self._emit_run(art, "cx:vyakhya", "run.thinking", {"text": f"Explaining {c['label']} {span} ({c['title'][:60]})"})
 
                 async def ask_lines(lines: list[dict]) -> dict[int, dict]:
                     prompt = LINE_PROMPT.format(
