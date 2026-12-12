@@ -7,7 +7,6 @@ import { h, icon } from './dom.js';
 import { createTopbar, MODES } from './shell.js';
 import { createWatch } from './watch.js';
 import { createTalk } from './talk.js';
-import { createWork } from './work.js';
 import { createCouncil } from './council.js';
 import { createResearch, researchAvailable } from './research.js';
 import { createNirmana } from './nirmana.js';
@@ -43,7 +42,7 @@ let helloHead = 0, helloSeen = false, pongSeen = false, conn = null, gateEl = nu
 initToken();
 
 // ---------- views ----------
-const views = { codex: createCodex(), research: createResearch(), desk: createDesk(), watch: createWatch(), talk: createTalk(), work: createWork(), council: createCouncil(), nirmana: createNirmana() };
+const views = { codex: createCodex(), research: createResearch(), desk: createDesk(), watch: createWatch(), talk: createTalk(), council: createCouncil(), nirmana: createNirmana() };
 let topbar = null;
 const archive = createArchive({ onCount: (n) => topbar && topbar.setArchiveCount(n) });
 topbar = createTopbar({
@@ -79,12 +78,12 @@ function setMode(next) {
   inEl.classList.remove('entering'); void inEl.offsetWidth; inEl.classList.add('entering');
   views[mode].setActive(true);
 }
-const modeFromHash = () => { const m = location.hash.match(/^#\/(codex|research|desk|watch|talk|work|council|nirmana)\b/); return m ? m[1] : null; };
+const modeFromHash = () => { const m = location.hash.match(/^#\/(codex|research|desk|watch|talk|council|nirmana)\b/); return m ? m[1] : null; };
 addEventListener('hashchange', () => { const m = modeFromHash(); if (m) setMode(m); });
 
 nav.go = setMode;
 nav.openCodex = (id) => { setMode('codex'); views.codex.openJob && views.codex.openJob(id); };
-nav.openMission = (id, tab) => { setMode('work'); openDrawer(id, tab); };
+nav.openMission = (id, tab) => { openDrawer(id, tab); };
 nav.watchMission = (id) => {
   const m = store.getState().missions[id];
   store.setUI({ focusAgent: m ? m.agent_id : null, focusMission: id });
@@ -100,7 +99,7 @@ addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
   if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
   if (document.querySelector('.modal, .drawer, .slideover, .r-sheet')) return;
-  const i = ['1', '2', '3', '4', '5', '6', '7', '8'].indexOf(e.key);
+  const i = ['1', '2', '3', '4', '5', '6', '7'].indexOf(e.key);
   if (i >= 0) { e.preventDefault(); setMode(MODES[i]); }
 });
 

@@ -8,9 +8,9 @@ import { currentTheme, toggleTheme } from './theme.js';
 import { openProfile, initials } from './profile.js';
 import { get } from './api.js';
 
-export const MODES = ['codex', 'research', 'desk', 'watch', 'talk', 'work', 'council', 'nirmana'];
-const LABEL = { codex: 'Code', research: 'Research', desk: 'Desk', watch: 'Watch', talk: 'Talk', work: 'Work', council: 'Council', nirmana: 'Nirmana' };
-const TAB_ICON = { codex: 'braces', research: 'flask', desk: 'desk', watch: 'orbit', talk: 'chat', work: 'board', council: 'crew', nirmana: 'loom' };
+export const MODES = ['codex', 'research', 'desk', 'watch', 'talk', 'council', 'nirmana'];
+const LABEL = { codex: 'Code', research: 'Research', desk: 'Desk', watch: 'Watch', talk: 'Talk', council: 'Council', nirmana: 'Nirmana' };
+const TAB_ICON = { codex: 'braces', research: 'flask', desk: 'desk', watch: 'orbit', talk: 'chat', council: 'crew', nirmana: 'loom' };
 
 function shortGpu(name) {
   const s = String(name || 'GPU').replace(/NVIDIA|Tesla|GeForce|Corporation/gi, '').trim();
@@ -64,7 +64,7 @@ export function createTopbar({ onMode, onCrew, onPalette, onArchive, onArchiveHo
   const wordmark = h('a.wordmark.ar-trigger', {
     href: '#/codex',
     'aria-label': 'Sabha — hover or tap to open workspace sidebar',
-    title: 'Hover or tap to browse all Sabha work (Code, Research, Desk, Talk, Work, Council)',
+    title: 'Hover or tap to browse all Sabha work (Code, Research, Desk, Talk, Council)',
     onmouseenter: () => onArchiveHover && onArchiveHover(),
     onmouseleave: () => onArchiveLeave && onArchiveLeave(),
     onclick: (e) => { e.preventDefault(); onArchive && onArchive(); },

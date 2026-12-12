@@ -35,9 +35,13 @@ export function openPalette() {
 
   function actions() {
     const out = [
-      { label: 'Go to Watch', hint: '1', ic: 'orbit', kw: 'watch orbit stream mode', run: () => nav.go('watch') },
-      { label: 'Go to Talk', hint: '2', ic: 'chat', kw: 'talk chat mode', run: () => nav.go('talk') },
-      { label: 'Go to Work', hint: '3', ic: 'board', kw: 'work board mode missions', run: () => nav.go('work') },
+      { label: 'Go to Code', hint: '1', ic: 'braces', kw: 'code codex mode', run: () => nav.go('codex') },
+      { label: 'Go to Research', hint: '2', ic: 'flask', kw: 'research papers mode', run: () => nav.go('research') },
+      { label: 'Go to Desk', hint: '3', ic: 'desk', kw: 'desk files data mode', run: () => nav.go('desk') },
+      { label: 'Go to Watch', hint: '4', ic: 'orbit', kw: 'watch orbit stream mode', run: () => nav.go('watch') },
+      { label: 'Go to Talk', hint: '5', ic: 'chat', kw: 'talk chat mode', run: () => nav.go('talk') },
+      { label: 'Go to Council', hint: '6', ic: 'crew', kw: 'council paper debate mode', run: () => nav.go('council') },
+      { label: 'Go to Nirmana', hint: '7', ic: 'loom', kw: 'nirmana models flows gpu mode', run: () => nav.go('nirmana') },
       { label: 'New mission…', hint: 'composer', ic: 'plus', kw: 'new mission dispatch compose', run: () => openComposerModal() },
       { label: 'Open crew', hint: 'agents', ic: 'crew', kw: 'crew agents persona', run: () => nav.openCrew('crew') },
       { label: 'Open models', hint: 'endpoints', ic: 'zap', kw: 'models endpoints vllm launch gpu', run: () => nav.openCrew('models') },
