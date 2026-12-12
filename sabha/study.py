@@ -72,7 +72,7 @@ At most 8 values. Use only this text. If it has no such numbers, answer {"values
 VERNIER_PICK = """Above are measured values found in the paper, numbered. Pick the 5 to 8 that best show why this paper
 matters, ordered as a story with the headline result first. Answer with ONE JSON object only:
 {"headline": "one or two sentences: what the numbers say about this paper, strong or weak",
- "stops": [{"n": the value's number, "title": "3 to 6 words", "why": "2 sentences: what this number shows and why it is impressive, or what it means if it is modest"}],
+ "stops": [{"n": the value's number, "title": "3 to 6 words that name exactly what this value measures (same task, same dataset as its line)", "why": "2 sentences: what this number shows and why it is impressive, or what it means if it is modest"}],
  "caveat": "one sentence on something important the numbers do not show: a test that is missing, a cost, a setting not covered"}"""
 
 LANTERN_TASK = """Explain the paragraph above to a smart learner who is new to this field. Use this markdown shape:
