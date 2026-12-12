@@ -105,7 +105,7 @@ a:hover { text-decoration-color: var(--link); }
 
 /* ---------- type ---------- */
 .display, .md h1, .md h2, .md h3, .greeting h1 { font-family: var(--f-display); font-weight: 600; letter-spacing: -.035em; font-style: normal; }
-.wm-text { font: 600 21px/1 var(--f-display); letter-spacing: -.04em; font-style: normal; text-transform: lowercase; }
+.wm-text { font: 600 21px/1 var(--f-display); letter-spacing: -.035em; font-style: normal; text-transform: none; color: var(--ink); }
 .micro { font: 500 10.5px/1.2 var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
 .mono { font-family: var(--f-mono); }
 
@@ -218,7 +218,7 @@ a:hover { text-decoration-color: var(--link); }
 /* the Talk field is the composer itself: no box inside the box */
 .talk-input, .talk-input:focus { background: none !important; border: 0 !important; box-shadow: none !important; border-radius: 0; padding-left: 0; }
 
-/* the mark: full-strength petals and a soft glow in its own hues */
-.wordmark svg, .gate svg.lotus { filter: drop-shadow(0 0 7px rgba(var(--core-a-rgb), .55)) drop-shadow(0 0 14px rgba(var(--core-b-rgb), .25)) saturate(1.25); }
-.lotus-petal { fill-opacity: .92; }
-.lotus-petal:last-child, .lotus-petal:nth-last-child(2) { fill-opacity: 1; }
+/* the mark: classic layered orchid-to-violet petals with a soft lavender glow */
+.wordmark .lotus-glyph, .gate svg.lotus {
+  filter: drop-shadow(0 0 9px rgba(139, 124, 246, .52)) drop-shadow(0 2px 6px rgba(229, 138, 208, .28));
+}
