@@ -73,7 +73,7 @@ VERNIER_PICK = """Above are measured values found in the paper, numbered. Pick t
 matters, ordered as a story with the headline result first. Answer with ONE JSON object only:
 {"headline": "one or two sentences: what the numbers say about this paper, strong or weak",
  "stops": [{"n": the value's number, "title": "3 to 6 words", "why": "2 sentences: what this number shows and why it is impressive, or what it means if it is modest"}],
- "caveat": "one sentence on what the numbers do not show"}"""
+ "caveat": "one sentence on something important the numbers do not show: a test that is missing, a cost, a setting not covered"}"""
 
 LANTERN_TASK = """Explain the paragraph above to a smart learner who is new to this field. Use this markdown shape:
 **In plain words** 2 to 4 sentences.
@@ -205,6 +205,11 @@ class Locator:
                 if score > best:
                     best, where = score, {"i": p["i"], "s": s, "e": e}
         return where if best >= 0.55 else None
+
+
+def has_number(text: str, num: str) -> bool:
+    """num appears as a whole number: 1 is not found inside 41.0, 3.5 is found in $3.5$."""
+    return bool(num) and re.search(r"(?<![0-9.])" + re.escape(num) + r"(?![0-9])", text.replace(",", "")) is not None
 
 
 def first_number(value: str) -> str:
@@ -539,13 +544,15 @@ class StudyManager:
         for v in found:
             value = _s(v.get("value"), 60)
             num = first_number(value)
-            if not num or num not in whole or (num, _s(v.get("what"), 80).lower()) in seen:
+            if not num or not has_number(whole, num) or (num, _s(v.get("what"), 80).lower()) in seen:
                 continue  # a number that is not in the paper is not reported
             at = loc.find(_s(v.get("quote"), 500), near_number=num)
             if at:
                 at_text = paper["paras"][at["i"]]["text"][at["s"]:at["e"]].replace(",", "")
-                if num not in at_text:
+                if not has_number(at_text, num):
                     at = None
+            if at is None and "." not in num and len(num) < 3:
+                continue  # a small whole number we cannot point at proves nothing
             seen.add((num, _s(v.get("what"), 80).lower()))
             cands.append({"value": value, "what": _s(v.get("what"), 200), "compare": _s(v.get("compare"), 200),
                           "quote": _s(v.get("quote"), 500), "at": at})

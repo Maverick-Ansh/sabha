@@ -30,6 +30,23 @@ function mathNode(tex, display) {
   return el;
 }
 
+// Paper text with only its math rendered (Study): pieces {s, e, tex} in order, tex null for plain text, so a caller
+// can rebuild the text and wrap any character range in a <mark> while every formula stays whole.
+const MATH_ONLY = /\$\$([^$]+?)\$\$|\\\(([\s\S]+?)\\\)|\$([^\s$](?:[^$\n]*?[^\s$\\])?)\$(?![\d$])/g;
+export function mathPieces(text) {
+  const out = [];
+  let last = 0, m;
+  MATH_ONLY.lastIndex = 0;
+  while ((m = MATH_ONLY.exec(text))) {
+    if (m.index > last) out.push({ s: last, e: m.index, tex: null });
+    out.push({ s: m.index, e: m.index + m[0].length, tex: m[1] || m[2] || m[3] });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push({ s: last, e: text.length, tex: null });
+  return out;
+}
+export const texNode = (tex) => mathNode(tex, false);
+
 const INLINE = /\$\$([^$]+?)\$\$|\\\(([\s\S]+?)\\\)|\$([^\s$](?:[^$\n]*?[^\s$\\])?)\$(?![\d$])|(`+)([\s\S]*?[^`]|[^`])\4(?!`)|\*\*([^*][\s\S]*?)\*\*|__([^_][\s\S]*?)__|\*([^*\s][^*]*?)\*|(^|[^\w])_([^_\s][^_]*?)_(?!\w)|\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"*_])/g;
 
 function safeHref(url) {

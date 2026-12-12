@@ -4,7 +4,7 @@
 //   window that highlights the exact sentence it is talking about, with a line from the window to it.
 import { h, icon, setText, clear } from './dom.js';
 import { get, post, del, enc } from './api.js';
-import { renderInto } from './md.js';
+import { renderInto, mathPieces, texNode } from './md.js';
 import { toast } from './notify.js';
 import { fmtAgo, fmtNum } from './format.js';
 
@@ -30,6 +30,21 @@ function glyph(id, size = 20) {
 const chev = (dir) => h('svg', { viewBox: '0 0 24 24', width: 15, height: 15, fill: 'none', stroke: 'currentColor', 'stroke-width': 2,
   'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('path', { d: dir === 'l' ? 'M14.5 6l-6 6 6 6' : 'M9.5 6l6 6-6 6' }));
 const md = (text, cls = '') => { const d = h('div', { class: 'md st-md ' + cls }); renderInto(d, text || ''); return d; };
+
+// A paragraph of the paper: plain text with its formulas rendered; characters s..e wrapped in <mark> when given.
+function paintPara(el, text, s = null, e = null) {
+  const nodes = [];
+  const on = (a, b) => s != null && a < e && b > s;
+  for (const pc of mathPieces(text)) {
+    if (pc.tex != null) { const m = texNode(pc.tex); nodes.push(on(pc.s, pc.e) ? h('mark.st-hl', null, m) : m); continue; }
+    if (!on(pc.s, pc.e)) { nodes.push(document.createTextNode(text.slice(pc.s, pc.e))); continue; }
+    const a = Math.max(s, pc.s), b = Math.min(e, pc.e);
+    if (a > pc.s) nodes.push(document.createTextNode(text.slice(pc.s, a)));
+    nodes.push(h('mark.st-hl', null, text.slice(a, b)));
+    if (b < pc.e) nodes.push(document.createTextNode(text.slice(b, pc.e)));
+  }
+  el.replaceChildren(...nodes);
+}
 
 export function createStudy() {
   let currentId = null, study = null, paper = null, pollT = 0, active = false, list = [];
@@ -191,7 +206,9 @@ export function createStudy() {
     for (const p of paper.paras) {
       if (p.sec !== sec) { sec = p.sec; const t = (paper.sections[sec] || {}).title; if (t) paperEl.append(h('h2.st-sec', null, t)); }
       const table = p.kind === 'p' && /^\|/.test(p.text);
-      paperEl.append(h(p.kind === 'h' ? 'h3' : table ? 'pre' : 'p', { class: `st-p${p.kind === 'h' ? ' st-sub' : ''}${table ? ' st-table' : ''}`, 'data-i': p.i, 'data-kind': p.kind }, p.text));
+      const node = h(p.kind === 'h' ? 'h3' : table ? 'pre' : 'p', { class: `st-p${p.kind === 'h' ? ' st-sub' : ''}${table ? ' st-table' : ''}`, 'data-i': p.i, 'data-kind': p.kind });
+      paintPara(node, p.text);
+      paperEl.append(node);
     }
   }
 
@@ -244,7 +261,7 @@ export function createStudy() {
   const narrow = () => innerWidth < 1100;
 
   function unmark() {
-    if (mark) { const p = paraEl(mark.i); if (p) p.textContent = paper.paras[mark.i].text; mark = null; }
+    if (mark) { const p = paraEl(mark.i); if (p) paintPara(p, paper.paras[mark.i].text); mark = null; }
     for (const f of paperEl.querySelectorAll('.st-focus')) { f.classList.remove('st-focus'); f.removeAttribute('data-hue'); }
   }
   const paraEl = (i) => paperEl.querySelector(`.st-p[data-i="${i}"]`);
@@ -256,8 +273,7 @@ export function createStudy() {
     if (!p) return null;
     p.classList.add('st-focus'); p.setAttribute('data-hue', hue);
     if (at.s != null && at.e > at.s) {
-      const t = paper.paras[at.i].text;
-      p.replaceChildren(document.createTextNode(t.slice(0, at.s)), h('mark.st-hl', null, t.slice(at.s, at.e)), document.createTextNode(t.slice(at.e)));
+      paintPara(p, paper.paras[at.i].text, at.s, at.e);
       mark = { i: at.i };
     }
     bring(p);
@@ -273,7 +289,8 @@ export function createStudy() {
     raf = 0;
     if (!tour || win.hidden) return;
     raf = requestAnimationFrame(drawWire);
-    const target = paperEl.querySelector('.st-hl') || paperEl.querySelector('.st-focus');
+    const marks = paperEl.querySelectorAll('.st-hl');
+    const target = marks[marks.length - 1] || paperEl.querySelector('.st-focus');
     const hide = () => { wirePath.setAttribute('d', ''); wireDot.setAttribute('cx', -10); };
     if (!target || narrow()) return hide();
     const rects = target.getClientRects();

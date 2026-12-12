@@ -18,7 +18,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from sabha.study import Locator, first_number, paragraphs  # noqa: E402
+from sabha.study import Locator, first_number, has_number, paragraphs  # noqa: E402
 
 FAILS: list[str] = []
 
@@ -76,6 +76,8 @@ def unit() -> None:
     check("locator: paraphrase finds the right sentence", bool(at) and "2.4" in paras[at["i"]]["text"][at["s"]:at["e"]], str(at))
     check("locator: unrelated text finds nothing", loc.find("The weather in Paris was sunny all week long.") is None)
     check("first_number", first_number("61.4%") == "61.4" and first_number("1,000 tokens") == "1000" and first_number("none") == "")
+    check("has_number: whole numbers only", not has_number("a BLEU score of 41.0", "1") and has_number("took $3.5$ days", "3.5")
+          and has_number("1,000 steps", "1000") and not has_number("28.45", "28.4"))
 
 
 def call(base: str, token: str, method: str, path: str, body=None, timeout=120):
@@ -111,7 +113,7 @@ def live(base: str, token: str, source: str, text: str, limit_s: int) -> None:
     for s in st["guides"]["vernier"]["tour"]:
         if s.get("kind") == "value" and s.get("at"):
             span = paras[s["at"]["i"]]["text"][s["at"]["s"]:s["at"]["e"]].replace(",", "")
-            check(f"vernier: {s['value']} is in its highlighted sentence", first_number(s["value"]) in span, span[:120])
+            check(f"vernier: {s['value']} is in its highlighted sentence", has_number(span, first_number(s["value"])), span[:120])
     first = next(p["i"] for p in paras if p["kind"] == "p")
     t1 = time.time()
     r = call(base, token, "POST", f"/api/studies/{sid}/explain", {"i": first}, timeout=300)
