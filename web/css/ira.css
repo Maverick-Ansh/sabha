@@ -1,4 +1,12 @@
-/* Ira — Personal Executive Agent view + Pixar-3D Living Portrait Engine */
+/* Ira — Personal Executive Agent view + Box-Free Floating Pixar-3D Portrait */
+
+/* CRITICAL: enable smooth scrolling on desktop & mobile phones */
+.ira-view {
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
 
 /* Compact circular badge (nav tab & chat bubbles) */
 .ira-av-badge {
@@ -10,7 +18,7 @@
   overflow: hidden;
   border: 1.5px solid rgba(196, 181, 253, 0.55);
   box-shadow: 0 0 10px rgba(139, 124, 246, 0.28);
-  background: #171226;
+  background: radial-gradient(circle at 50% 35%, #2a1d44, #0f0b1a);
   vertical-align: middle;
 }
 .ira-av-badge img {
@@ -20,124 +28,106 @@
   display: block;
 }
 
-/* Living 3D Hero Stage */
+/* Floating Pixar-3D Hero Stage — NO BOX, NO BORDER, PURE SILHOUETTE */
 .ira-stage {
   position: relative;
   display: flex;
   align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 .ira-stage-frame {
   position: relative;
-  width: 136px;
-  height: 150px;
-  border-radius: 22px;
-  overflow: hidden;
-  background: radial-gradient(circle at 50% 35%, #291c44 0%, #140f24 72%, #0c0916 100%);
-  border: 1.5px solid rgba(196, 181, 253, 0.34);
-  box-shadow:
-    0 14px 34px rgba(0, 0, 0, 0.42),
-    0 0 28px rgba(139, 124, 246, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  width: 172px;
+  height: 184px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  overflow: visible;
   cursor: pointer;
   transform-style: preserve-3d;
-  transition: box-shadow 0.28s ease, border-color 0.28s ease;
   will-change: transform;
   user-select: none;
-}
-.ira-stage-frame:hover {
-  border-color: rgba(242, 156, 224, 0.62);
-  box-shadow:
-    0 18px 40px rgba(0, 0, 0, 0.48),
-    0 0 36px rgba(229, 138, 208, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 .ira-stage-frame.poked {
   animation: ira-poke 0.42s cubic-bezier(0.22, 1.35, 0.36, 1);
 }
 @keyframes ira-poke {
   0% { transform: scale(1); }
-  35% { transform: scale(1.06) rotate(-1.5deg); }
-  70% { transform: scale(0.985) rotate(1deg); }
+  35% { transform: scale(1.065) rotate(-1.6deg); }
+  70% { transform: scale(0.985) rotate(1.1deg); }
   100% { transform: scale(1); }
+}
+
+/* Soft ambient glow halo behind Ira (zero box edge) */
+.ira-aura {
+  position: absolute;
+  inset: 14px 12px 18px 12px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(139, 124, 246, 0.24) 0%, rgba(229, 138, 208, 0.1) 46%, transparent 72%);
+  filter: blur(18px);
+  pointer-events: none;
+  transition: opacity 0.35s ease, transform 0.35s ease, background 0.35s ease;
+}
+.ira-st-listening .ira-aura {
+  background: radial-gradient(circle, rgba(244, 114, 182, 0.44) 0%, rgba(139, 124, 246, 0.18) 52%, transparent 74%);
+  animation: ira-aura-pulse 1.35s ease-in-out infinite;
+}
+.ira-st-speaking .ira-aura {
+  background: radial-gradient(circle, rgba(154, 134, 255, 0.42) 0%, rgba(242, 156, 224, 0.2) 52%, transparent 75%);
+  animation: ira-aura-pulse 1.1s ease-in-out infinite;
+}
+.ira-st-dreaming .ira-aura {
+  background: radial-gradient(circle, rgba(245, 196, 105, 0.3) 0%, rgba(139, 124, 246, 0.18) 52%, transparent 74%);
+}
+@keyframes ira-aura-pulse {
+  0%, 100% { transform: scale(0.96); opacity: 0.8; }
+  50% { transform: scale(1.12); opacity: 1; }
 }
 
 .ira-puppet {
   position: absolute;
   inset: -4px;
-  transform-origin: 50% 82%;
+  transform-origin: 50% 85%;
   will-change: transform;
+  filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.48));
 }
 .ira-layer {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: 50% 16%;
+  object-fit: contain;
+  object-position: 50% 100%;
   pointer-events: none;
   user-select: none;
 }
 .ira-layer-idle { opacity: 1; }
-.ira-layer-think { opacity: 0; transition: opacity 0.22s ease; }
-.ira-layer-talk { opacity: 0; transition: opacity 0.065s linear; }
-.ira-layer-blink { opacity: 0; transition: opacity 0.055s linear; }
+.ira-layer-warm,
+.ira-layer-focused,
+.ira-layer-think { opacity: 0; transition: opacity 0.2s ease; }
+.ira-layer-excited { opacity: 0; transition: opacity 0.12s ease; }
+.ira-layer-talk { opacity: 0; transition: opacity 0.05s linear; }
+.ira-layer-blink { opacity: 0; transition: opacity 0.05s linear; }
 
-.ira-sheen {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  mix-blend-mode: screen;
-}
-
-/* Listening ripple rings */
-.ira-rings {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.25s ease;
-}
-.ira-st-listening .ira-stage-frame {
-  border-color: rgba(244, 114, 182, 0.85);
-  box-shadow: 0 0 34px rgba(244, 114, 182, 0.42), 0 14px 32px rgba(0, 0, 0, 0.45);
-}
-.ira-st-listening .ira-rings { opacity: 1; }
-.ira-rings span {
-  position: absolute;
-  inset: 6px;
-  border-radius: 18px;
-  border: 2px solid rgba(244, 114, 182, 0.72);
-  animation: ira-ring-out 1.45s ease-out infinite;
-}
-.ira-rings span:nth-child(2) { animation-delay: 0.72s; }
-@keyframes ira-ring-out {
-  0% { transform: scale(0.95); opacity: 0.85; }
-  100% { transform: scale(1.08); opacity: 0; }
-}
-
-/* Speaking live equalizer bars */
+/* Speaking live equalizer pills floating cleanly at Ira's base */
 .ira-eq {
   position: absolute;
   left: 50%;
-  bottom: 8px;
+  bottom: 4px;
   transform: translateX(-50%);
   display: flex;
   align-items: flex-end;
   gap: 3px;
   height: 18px;
-  padding: 3px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
-  background: rgba(14, 10, 24, 0.72);
+  background: rgba(14, 10, 24, 0.78);
   backdrop-filter: blur(8px);
-  border: 1px solid rgba(196, 181, 253, 0.32);
+  border: 1px solid rgba(196, 181, 253, 0.34);
   opacity: 0;
   transition: opacity 0.2s ease;
   pointer-events: none;
-}
-.ira-st-speaking .ira-stage-frame {
-  border-color: rgba(154, 134, 255, 0.85);
-  box-shadow: 0 0 36px rgba(154, 134, 255, 0.45), 0 14px 32px rgba(0, 0, 0, 0.45);
 }
 .ira-st-speaking .ira-eq { opacity: 1; }
 .ira-eq i {
@@ -146,18 +136,18 @@
   height: 5px;
   border-radius: 3px;
   background: linear-gradient(180deg, #F29CE0, #8B7CF6);
-  animation: ira-eq-bar 0.55s ease-in-out infinite alternate;
+  animation: ira-eq-bar 0.48s ease-in-out infinite alternate;
 }
-.ira-eq i:nth-child(2) { animation-delay: 0.12s; animation-duration: 0.42s; }
-.ira-eq i:nth-child(3) { animation-delay: 0.24s; animation-duration: 0.5s; }
-.ira-eq i:nth-child(4) { animation-delay: 0.08s; animation-duration: 0.38s; }
-.ira-eq i:nth-child(5) { animation-delay: 0.19s; animation-duration: 0.48s; }
+.ira-eq i:nth-child(2) { animation-delay: 0.1s; animation-duration: 0.38s; }
+.ira-eq i:nth-child(3) { animation-delay: 0.2s; animation-duration: 0.46s; }
+.ira-eq i:nth-child(4) { animation-delay: 0.07s; animation-duration: 0.35s; }
+.ira-eq i:nth-child(5) { animation-delay: 0.16s; animation-duration: 0.44s; }
 @keyframes ira-eq-bar {
   from { height: 4px; }
   to { height: 13px; }
 }
 
-/* Thinking & Dreaming stardust sparks */
+/* Thinking & Dreaming floating stardust sparks */
 .ira-stars {
   position: absolute;
   inset: 0;
@@ -167,59 +157,20 @@
 }
 .ira-st-thinking .ira-stars,
 .ira-st-dreaming .ira-stars { opacity: 1; }
-.ira-st-dreaming .ira-stage-frame {
-  border-color: rgba(245, 196, 105, 0.72);
-  box-shadow: 0 0 38px rgba(245, 196, 105, 0.28), 0 14px 32px rgba(0, 0, 0, 0.45);
-}
 .ira-stars i {
   position: absolute;
   font-style: normal;
   font-size: 13px;
   color: #F5C469;
   text-shadow: 0 0 8px rgba(245, 196, 105, 0.85);
-  animation: ira-float-star 2.6s ease-in-out infinite;
+  animation: ira-float-star 2.5s ease-in-out infinite;
 }
-.ira-stars i:nth-child(1) { top: 14px; right: 14px; animation-delay: 0s; }
-.ira-stars i:nth-child(2) { top: 28px; left: 12px; color: #F29CE0; animation-delay: 0.7s; }
-.ira-stars i:nth-child(3) { bottom: 34px; right: 10px; font-size: 11px; animation-delay: 1.3s; }
-.ira-stars i:nth-child(4) { top: 10px; left: 32px; color: #C4B5FD; animation-delay: 1.9s; }
+.ira-stars i:nth-child(1) { top: 12px; right: 14px; animation-delay: 0s; }
+.ira-stars i:nth-child(2) { top: 26px; left: 10px; color: #F29CE0; animation-delay: 0.7s; }
+.ira-stars i:nth-child(3) { bottom: 38px; right: 6px; font-size: 11px; animation-delay: 1.3s; }
 @keyframes ira-float-star {
   0%, 100% { transform: translateY(4px) scale(0.8); opacity: 0.25; }
   50% { transform: translateY(-6px) scale(1.15); opacity: 1; }
-}
-
-/* Floating spontaneous speech bubble */
-.ira-bubble {
-  position: absolute;
-  left: 148px;
-  top: 6px;
-  z-index: 6;
-  max-width: 245px;
-  padding: 8px 12px;
-  border-radius: 14px 14px 14px 4px;
-  background: rgba(24, 18, 42, 0.94);
-  color: #F5F2FF;
-  border: 1px solid rgba(196, 181, 253, 0.36);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
-  font-size: 12px;
-  line-height: 1.4;
-  pointer-events: none;
-  opacity: 0;
-  transform: translateY(6px) scale(0.95);
-  transition: opacity 0.26s ease, transform 0.26s cubic-bezier(0.22, 1.2, 0.36, 1);
-}
-[data-theme="light"] .ira-bubble {
-  background: rgba(255, 252, 255, 0.96);
-  color: #1E1633;
-  border-color: rgba(139, 124, 246, 0.32);
-}
-.ira-bubble.show {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-}
-@media (max-width: 640px) {
-  .ira-stage-frame { width: 104px; height: 116px; border-radius: 18px; }
-  .ira-bubble { left: 112px; max-width: 195px; font-size: 11.5px; }
 }
 
 /* Tab pill avatar alignment */
@@ -233,10 +184,10 @@
 .ira-page {
   max-width: 1080px;
   margin: 0 auto;
-  padding: 20px 20px 80px;
+  padding: 16px 20px 130px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .ira-hero {
@@ -246,18 +197,24 @@
   justify-content: space-between;
   gap: 18px;
   flex-wrap: wrap;
-  padding: 18px 22px;
+  padding: 12px 18px 14px;
   border-radius: 20px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.16);
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+[data-theme="light"] .ira-hero {
+  border-color: rgba(20, 16, 40, 0.08);
 }
 .ira-hero-left {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 18px;
   min-width: 0;
   flex: 1 1 360px;
+}
+.ira-hero-meta {
+  min-width: 0;
+  flex: 1 1 220px;
 }
 .ira-hero-meta h1 {
   margin: 0;
@@ -266,7 +223,8 @@
   letter-spacing: -0.02em;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .ira-mood-pill {
   font-size: 11px;
@@ -277,21 +235,38 @@
   color: #C4B5FD;
   border: 1px solid rgba(139, 124, 246, 0.3);
 }
-[data-theme="light"] .ira-mood-pill {
-  background: rgba(139, 124, 246, 0.12);
-  color: #5B46C6;
+.ira-emo-pill {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(242, 156, 224, 0.14);
+  color: #F5B7EA;
+  border: 1px solid rgba(242, 156, 224, 0.28);
 }
+[data-theme="light"] .ira-mood-pill { background: rgba(139, 124, 246, 0.12); color: #5B46C6; }
+[data-theme="light"] .ira-emo-pill { background: rgba(229, 138, 208, 0.14); color: #9D174D; }
+
+/* Clean wide inline speech caption (never squeezes or overlaps tabs!) */
+.ira-caption {
+  margin-top: 8px;
+  padding: 9px 13px;
+  border-radius: 12px 12px 12px 4px;
+  background: rgba(139, 124, 246, 0.11);
+  border: 1px solid rgba(196, 181, 253, 0.24);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.48;
+  max-width: 560px;
+  transition: opacity 0.25s ease;
+}
+.ira-caption:empty { display: none; }
+
 .ira-hero-sub {
   margin: 6px 0 0;
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--ink-muted);
   line-height: 1.45;
-}
-.ira-hero-hint {
-  margin: 6px 0 0;
-  font-size: 11.5px;
-  color: var(--ink-muted);
-  opacity: 0.78;
 }
 .ira-hero-actions {
   display: flex;
@@ -299,16 +274,30 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+.ira-voice-sel {
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid rgba(196, 181, 253, 0.28);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11.5px;
+  padding: 0 10px;
+  cursor: pointer;
+}
+[data-theme="light"] .ira-voice-sel {
+  background: rgba(20, 16, 40, 0.05);
+}
 
 /* Composer */
 .ira-composer {
-  padding: 16px 18px;
+  padding: 15px 17px;
   border-radius: 18px;
   background: var(--surface);
   border: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
 }
 .ira-comp-top {
   display: flex;
@@ -321,7 +310,7 @@
   display: inline-flex;
   padding: 3px;
   border-radius: 999px;
-  background: var(--surface-2, rgba(255, 255, 255, 0.04));
+  background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border);
 }
 .ira-mode-pills button {
@@ -345,18 +334,22 @@
   min-height: 76px;
   max-height: 220px;
   resize: vertical;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(196, 181, 253, 0.26);
   border-radius: 12px;
   padding: 12px 14px;
   font: inherit;
   font-size: 14px;
   line-height: 1.5;
   color: var(--ink);
-  background: var(--bg);
+  background: rgba(255, 255, 255, 0.04);
+}
+[data-theme="light"] .ira-textarea {
+  background: rgba(20, 16, 40, 0.03);
+  border-color: rgba(20, 16, 40, 0.16);
 }
 .ira-textarea:focus {
   outline: none;
-  border-color: rgba(154, 134, 255, 0.65);
+  border-color: rgba(154, 134, 255, 0.72);
 }
 .ira-comp-foot {
   display: flex;
@@ -371,7 +364,7 @@
   gap: 6px;
 }
 .ira-qchip {
-  border: 1px solid var(--border);
+  border: 1px solid rgba(196, 181, 253, 0.22);
   background: transparent;
   color: var(--ink-muted);
   font-size: 11.5px;
@@ -380,7 +373,7 @@
   cursor: pointer;
 }
 .ira-qchip:hover {
-  border-color: rgba(154, 134, 255, 0.55);
+  border-color: rgba(154, 134, 255, 0.6);
   color: var(--ink);
 }
 .ira-comp-btns {
@@ -398,6 +391,7 @@
 .ira-subtabs {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--border);
   padding-bottom: 10px;
 }
@@ -414,7 +408,7 @@
 }
 .ira-subtabs button.on {
   background: var(--surface);
-  border-color: var(--border);
+  border-color: rgba(196, 181, 253, 0.38);
   color: var(--ink);
 }
 
@@ -459,6 +453,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
 }
 .ira-task-title {
   font-size: 14px;
@@ -492,7 +487,7 @@
 [data-theme="light"] .ira-kind-reminder, [data-theme="light"] .ira-kind-calendar { color: #9F1239; }
 
 .ira-status {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-muted);
 }
 .ira-task-prompt {
@@ -536,8 +531,9 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 560px;
+  max-height: 520px;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .ira-msg {
   display: flex;
@@ -546,9 +542,7 @@
   font-size: 13px;
   line-height: 1.5;
 }
-.ira-msg.user {
-  justify-content: flex-end;
-}
+.ira-msg.user { justify-content: flex-end; }
 .ira-msg-bub {
   max-width: 88%;
   padding: 9px 12px;
@@ -568,14 +562,14 @@
   font-size: 11px;
   padding: 2px 5px;
   margin-top: 4px;
-  opacity: 0.72;
+  opacity: 0.78;
 }
 .ira-msg-say:hover { opacity: 1; color: var(--ink); }
 
 /* Memory & Dreaming */
 .ira-mem-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 14px;
 }
 .ira-mem-card {
@@ -592,18 +586,19 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  flex-wrap: wrap;
 }
 .ira-mem-card textarea {
   width: 100%;
   min-height: 120px;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(196, 181, 253, 0.28);
   border-radius: 10px;
   padding: 9px 10px;
   font-family: var(--mono, monospace);
   font-size: 12px;
   line-height: 1.5;
   color: var(--ink);
-  background: var(--bg);
+  background: rgba(255, 255, 255, 0.04);
   resize: vertical;
 }
 .ira-dream-log {
@@ -623,17 +618,17 @@
   font-size: 12.5px;
 }
 
-/* Channels & Wake-Up */
+/* Channels & Phone — crisp, clearly visible paste inputs */
 .ira-chan-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 14px;
 }
 .ira-chan-card {
-  padding: 15px 16px;
+  padding: 16px;
   border-radius: 14px;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid rgba(196, 181, 253, 0.2);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -658,11 +653,33 @@
 .ira-chan-row {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 .ira-chan-row label {
   font-size: 11.5px;
-  color: var(--ink-muted);
+  font-weight: 500;
+  color: var(--ink);
+  opacity: 0.85;
+}
+.ira-chan-card .input,
+.ira-chan-card select {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(196, 181, 253, 0.34) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: var(--ink) !important;
+  font-size: 13px;
+}
+[data-theme="light"] .ira-chan-card .input,
+[data-theme="light"] .ira-chan-card select {
+  background: rgba(20, 16, 40, 0.04) !important;
+  border-color: rgba(20, 16, 40, 0.2) !important;
+}
+.ira-chan-card .input:focus {
+  outline: none;
+  border-color: rgba(154, 134, 255, 0.85) !important;
 }
 .ira-empty {
   padding: 20px;
@@ -671,4 +688,17 @@
   color: var(--ink-muted);
   border: 1px dashed var(--border);
   border-radius: 12px;
+}
+
+/* Mobile polish */
+@media (max-width: 720px) {
+  .ira-page { padding: 12px 12px 135px; gap: 14px; }
+  .ira-hero { flex-direction: column; align-items: stretch; padding: 12px 14px; }
+  .ira-hero-left { flex-direction: column; text-align: center; gap: 10px; }
+  .ira-hero-meta h1 { justify-content: center; }
+  .ira-caption { text-align: left; max-width: 100%; }
+  .ira-hero-actions { justify-content: center; }
+  .ira-stage-frame { width: 144px; height: 156px; }
+  .ira-textarea, .ira-chan-card .input { font-size: 16px; } /* prevents iOS zoom */
+  .ira-chan-grid, .ira-mem-grid { grid-template-columns: 1fr; }
 }

@@ -1,12 +1,12 @@
 // Ira — Personal Executive Agent tab:
-// Voice brain-dump -> multi-agent task dispatch & scheduling, Anthropic-style /memories +
-// Dreaming consolidation, zero-cost phone ringing (ntfy Urgent Ring -> Voice Call), & calendar .ics.
+// Box-free Pixar-3D living avatar, real neural TTS (edge-tts -> Web Audio lip-sync + live emotion shifts),
+// auto-greet on visit, voice brain-dump dispatcher, Anthropic-style /memories + Dreaming, & crisp phone UX.
 import { h, clear, icon } from './dom.js';
-import { get, post, api, del } from './api.js';
+import { get, post, api, del, getToken } from './api.js';
 import { toast } from './notify.js';
 import { md } from './md.js';
 import { nav } from './nav.js';
-import { iraAvatar, createIraStage } from './ira_avatar.js';
+import { iraAvatar, createIraStage, detectEmotion } from './ira_avatar.js';
 
 const SAMPLES = [
   {
@@ -23,19 +23,27 @@ const SAMPLES = [
   },
 ];
 
-function fmtTime(ts) {
-  if (!ts) return '';
-  try {
-    const d = new Date(ts * 1000);
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' · ' + d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-  } catch { return ''; }
-}
+const DEFAULT_VOICES = [
+  { id: 'en-US-AvaMultilingualNeural', label: 'Ava · Warm & Natural' },
+  { id: 'en-IN-NeerjaExpressiveNeural', label: 'Neerja · Indian Expressive' },
+  { id: 'en-US-EmmaMultilingualNeural', label: 'Emma · Bright & Friendly' },
+  { id: 'en-US-AriaNeural', label: 'Aria · Crisp & Confident' },
+  { id: 'en-GB-SoniaNeural', label: 'Sonia · Warm British' },
+];
+
+const EMO_LABELS = {
+  idle: '',
+  warm: 'Warm',
+  excited: 'Excited',
+  think: 'Curious',
+  focused: 'Focused',
+};
 
 function pickFemaleVoice() {
   try {
     const voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
     if (!voices.length) return null;
-    const pref = [/Aria|Jenny|Zira|Samantha|Google UK English Female|Google US English|Neerja|Raveena|Heera|Victoria|Karen|Moira/i, /en-IN/i, /en-/i];
+    const pref = [/Ava|Jenny|Aria|Zira|Samantha|Google UK English Female|Google US English|Neerja|Raveena|Victoria|Karen/i, /en-IN/i, /en-/i];
     for (const rx of pref) {
       const hit = voices.find((v) => rx.test(v.name) || rx.test(v.lang));
       if (hit) return hit;
@@ -44,88 +52,169 @@ function pickFemaleVoice() {
   } catch { return null; }
 }
 
+function fmtTime(ts) {
+  if (!ts) return '';
+  try {
+    const d = new Date(ts * 1000);
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' · ' + d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  } catch { return ''; }
+}
+
 export function createIra() {
   const el = h('section.view.ira-view');
   let active = false;
   let subtab = 'queue'; // 'queue' | 'memory' | 'channels'
   let compMode = 'dump'; // 'dump' | 'chat'
-  let voiceCall = false;
+  let voiceAuto = true; // Auto-talk ON by default so Ira speaks whenever she answers!
+  let handsFree = false;
   let busy = false;
   let data = null;
   let timer = null;
   let recog = null;
   let listening = false;
-  let pendingVoiceBrief = false;
+  let speakingNow = false;
+  let greetedOnce = false;
+  let pendingVoiceBrief = new URLSearchParams(location.search).get('voice') === '1';
+  let selectedVoice = 'en-US-AvaMultilingualNeural';
+  let captionTimer = 0;
 
   const page = h('div.ira-page');
   el.appendChild(page);
 
-  // Hero elements — Pixar-3D Living Portrait Stage
-  let speakingNow = false;
+  const moodPill = h('span.ira-mood-pill', null, 'Ready');
+  const emoPill = h('span.ira-emo-pill', { hidden: true }, '');
+  const captionEl = h('div.ira-caption');
+  const heroSub = h('p.ira-hero-sub', null, 'Your personal executive agent — speak a chunk of tasks, let Ira schedule & run them.');
+
+  function showCaption(text, ms = 6000) {
+    const clean = String(text || '').replace(/[#*_`>\[\]]+/g, '').replace(/\s+/g, ' ').trim();
+    captionEl.textContent = clean.length > 210 ? clean.slice(0, 207) + '…' : clean;
+    clearTimeout(captionTimer);
+    if (ms > 0) {
+      captionTimer = setTimeout(() => { if (!speakingNow) captionEl.textContent = ''; }, ms);
+    }
+  }
+
+  // Floating Box-Free Pixar-3D Living Stage with 7 emotion expressions
   const stage = createIraStage({
+    onCaption: (txt, ms) => showCaption(txt, ms),
+    onEmotion: (emo) => {
+      const lbl = EMO_LABELS[emo] || '';
+      emoPill.textContent = lbl;
+      emoPill.hidden = !lbl;
+    },
     getContextQuip: () => {
       if (!data) return null;
       const c = data.counts || {};
       const m = data.memory || {};
-      if (c.running) return `Working on ${c.running} task${c.running > 1 ? 's' : ''} right now — I'll ping you when done!`;
-      if (c.scheduled) return `${c.scheduled} scheduled item${c.scheduled > 1 ? 's' : ''} on our radar today ✨`;
-      if (m.pending_episodes >= 3) return `I have ${m.pending_episodes} fresh notes — tap ✨ Dream so I refine my memory!`;
+      if (c.running) return { text: `Working on ${c.running} task${c.running > 1 ? 's' : ''} right now — I'll ping you when done!`, emo: 'focused' };
+      if (c.scheduled) return { text: `${c.scheduled} scheduled item${c.scheduled > 1 ? 's' : ''} on our radar today!`, emo: 'warm' };
+      if (m.pending_episodes >= 3) return { text: `I have ${m.pending_episodes} fresh notes — tap Dream so I refine my memory!`, emo: 'think' };
       return null;
     },
     onPoke: () => {
       const lines = [
         'Hey! Ready whenever you are — drop a voice brain-dump!',
-        'Click Speak and tell me everything on your plate today.',
-        'Want me to scout a repo, a paper, or dinner spots?',
+        'Awesome, I am listening! Tell me everything on your plate today.',
+        'Hmm, want me to scout a repo, a paper, or dinner spots?',
       ];
       const msg = lines[Math.floor(Math.random() * lines.length)];
-      if (voiceCall) speakWithIra(msg);
+      if (voiceAuto) speakWithIra(msg);
       return msg;
     },
   });
 
-  function speakWithIra(text) {
+  // Real neural TTS (/api/ira/speak via edge-tts -> Web Audio AnalyserNode lip-sync) + graceful browser fallback
+  async function speakWithIra(text) {
+    const clean = String(text || '').replace(/[#*_`>\[\]]+/g, '').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 700);
+    if (!clean) return;
+    stage.stopAudio();
+    showCaption(clean, Math.max(5500, clean.length * 68));
+
+    if (!voiceAuto) {
+      stage.sayCaption(clean, detectEmotion(clean), 5000, true);
+      return;
+    }
+
+    speakingNow = true;
+    setMood('speaking');
+
+    // 1. Try crisp free Neural Voice from hub (edge-tts MP3 + real audio amplitude lip-sync!)
     try {
-      const clean = String(text || '').replace(/[#*_`>\[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 650);
-      if (!clean) return;
-      stage.sayBubble(clean.length > 125 ? clean.slice(0, 122) + '…' : clean, Math.max(4000, clean.length * 55), true);
-      if (!window.speechSynthesis) return;
+      const headers = { 'Content-Type': 'application/json' };
+      const tok = getToken();
+      if (tok) headers.Authorization = `Bearer ${tok}`;
+      const res = await fetch('/api/ira/speak', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ text: clean, voice: selectedVoice }),
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        if (blob && blob.size > 400) {
+          const played = await stage.playAudioBlob(blob, clean, () => {
+            speakingNow = false;
+            if (active && !busy && !listening) setMood('idle');
+            if (handsFree && active && !listening) setTimeout(() => { if (handsFree && active && !listening) startMic(); }, 450);
+          });
+          if (played) return;
+        }
+      }
+    } catch { /* fall through to browser voice */ }
+
+    // 2. Graceful fallback: Browser Web Speech API with emotion timeline + word boundary lip pulses
+    try {
+      if (!window.speechSynthesis) {
+        speakingNow = false;
+        setMood('idle');
+        return;
+      }
       window.speechSynthesis.cancel();
+      stage.startSpeechTimeline(clean);
       const u = new SpeechSynthesisUtterance(clean);
       const v = pickFemaleVoice();
       if (v) u.voice = v;
       u.rate = 1.03;
       u.pitch = 1.06;
-      speakingNow = true;
-      setMood('speaking');
       u.onboundary = () => stage.pulseWord();
       const finish = () => {
         speakingNow = false;
+        stage.clearSpeechTimeline();
         if (active && !busy && !listening) setMood('idle');
+        if (handsFree && active && !listening) setTimeout(() => { if (handsFree && active && !listening) startMic(); }, 450);
       };
       u.onend = finish;
       u.onerror = finish;
       window.speechSynthesis.speak(u);
     } catch {
       speakingNow = false;
+      stage.clearSpeechTimeline();
+      setMood('idle');
     }
   }
 
-  const moodPill = h('span.ira-mood-pill', null, 'Ready');
-  const heroSub = h('p.ira-hero-sub', null, 'Your personal executive agent — speak a chunk of tasks, let Ira schedule & run them.');
-  const heroHint = h('p.ira-hero-hint', null, 'Tip: hover or tap Ira · she blinks, reacts, lip-syncs when speaking, and dreams to refine memory.');
-  const voiceCallBtn = h('button.btn.sm.ghost', { onclick: toggleVoiceCall }, icon('mic', 14), h('span', null, 'Voice Call'));
+  // Hero controls
+  const voiceToggleBtn = h('button.btn.sm.brand', { onclick: toggleVoiceAuto, title: 'Toggle Ira speaking her answers aloud' }, '🔊 Voice ON');
+  const voiceSel = h('select.ira-voice-sel', {
+    'aria-label': 'Ira neural voice',
+    onchange: async () => {
+      selectedVoice = voiceSel.value;
+      try { await api('PUT', '/api/ira/config', { voice: selectedVoice }); } catch { /* ignore */ }
+      speakWithIra('Hey! Switched my voice — how do I sound now?');
+    },
+  }, ...DEFAULT_VOICES.map((v) => h('option', { value: v.id }, v.label)));
+  const callBtn = h('button.btn.sm.ghost', { onclick: toggleHandsFree }, icon('mic', 14), h('span', null, 'Hands-Free'));
   const dreamBtn = h('button.btn.sm.ghost', { onclick: triggerDream }, '✨ Dream');
-  const ringBtn = h('button.btn.sm.ghost', { onclick: testRing }, '🔔 Ring Phone');
+  const ringBtn = h('button.btn.sm.ghost', { onclick: testRing }, '🔔 Ring');
 
   const hero = h('div.ira-hero', null,
     h('div.ira-hero-left', null,
       stage.el,
       h('div.ira-hero-meta', null,
-        h('h1', null, 'Ira', moodPill),
-        heroSub,
-        heroHint)),
-    h('div.ira-hero-actions', null, voiceCallBtn, dreamBtn, ringBtn));
+        h('h1', null, 'Ira', moodPill, emoPill),
+        captionEl,
+        heroSub)),
+    h('div.ira-hero-actions', null, voiceToggleBtn, voiceSel, callBtn, dreamBtn, ringBtn));
   stage.attachParallax(hero);
 
   // Composer
@@ -137,21 +226,18 @@ export function createIra() {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); submit(); }
     },
   });
-  const micBtn = h('button.btn.sm.ghost.ira-mic-btn', { onclick: toggleMic, title: 'Speak to Ira (instant voice)' }, icon('mic', 15), h('span', null, 'Speak'));
+  const micBtn = h('button.btn.sm.ghost.ira-mic-btn', { onclick: toggleMic, title: 'Speak to Ira' }, icon('mic', 15), h('span', null, 'Speak'));
   const sendBtn = h('button.btn.sm.brand', { onclick: submit }, 'Dispatch to Ira');
 
   const quickChips = h('div.ira-quick-chips', null,
     ...SAMPLES.map((s) => h('button.ira-qchip', {
-      onclick: () => {
-        input.value = s.text;
-        input.focus();
-      },
+      onclick: () => { input.value = s.text; input.focus(); },
     }, s.label)));
 
   const composer = h('div.ira-composer', null,
     h('div.ira-comp-top', null,
       h('div.ira-mode-pills', null, modeDumpBtn, modeChatBtn),
-      h('span.ira-status', null, 'Ctrl+Enter to send · Voice works out of the box')),
+      h('span.ira-status', null, 'Ctrl+Enter to send · Ira speaks & shifts emotions live')),
     input,
     h('div.ira-comp-foot', null,
       quickChips,
@@ -190,17 +276,30 @@ export function createIra() {
     renderBody();
   }
 
-  function toggleVoiceCall() {
-    voiceCall = !voiceCall;
-    voiceCallBtn.classList.toggle('brand', voiceCall);
-    voiceCallBtn.classList.toggle('ghost', !voiceCall);
-    voiceCallBtn.querySelector('span').textContent = voiceCall ? 'Voice Call ON' : 'Voice Call';
-    if (voiceCall) {
-      toast('Ira Voice Call active — speak anytime', { tone: 'mint', timeout: 2600 });
+  function toggleVoiceAuto() {
+    voiceAuto = !voiceAuto;
+    voiceToggleBtn.textContent = voiceAuto ? '🔊 Voice ON' : '🔇 Muted';
+    voiceToggleBtn.classList.toggle('brand', voiceAuto);
+    voiceToggleBtn.classList.toggle('ghost', !voiceAuto);
+    if (!voiceAuto) {
+      stage.stopAudio();
+      speakingNow = false;
+      if (!busy && !listening) setMood('idle');
+    }
+  }
+
+  function toggleHandsFree() {
+    handsFree = !handsFree;
+    callBtn.classList.toggle('brand', handsFree);
+    callBtn.classList.toggle('ghost', !handsFree);
+    callBtn.querySelector('span').textContent = handsFree ? 'Hands-Free ON' : 'Hands-Free';
+    if (handsFree) {
+      if (!voiceAuto) toggleVoiceAuto();
+      toast('Hands-Free Voice Call active — speak anytime', { tone: 'mint', timeout: 2600 });
       if (!listening) startMic();
     } else {
       stopMic();
-      try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch { /* ignore */ }
+      stage.stopAudio();
     }
   }
 
@@ -216,6 +315,7 @@ export function createIra() {
       return;
     }
     try {
+      stage.stopAudio();
       recog = new SR();
       recog.lang = 'en-IN';
       recog.continuous = false;
@@ -238,7 +338,7 @@ export function createIra() {
       recog.onend = () => {
         const heard = input.value.trim();
         stopMic();
-        if (heard && (voiceCall || finalText.trim())) submit();
+        if (heard && (handsFree || finalText.trim())) submit();
       };
       recog.start();
     } catch {
@@ -250,7 +350,7 @@ export function createIra() {
     listening = false;
     micBtn.classList.remove('live');
     micBtn.querySelector('span').textContent = 'Speak';
-    if (!busy) setMood('idle');
+    if (!busy && !speakingNow) setMood('idle');
     try { recog && recog.stop(); } catch { /* ignore */ }
     recog = null;
   }
@@ -263,20 +363,14 @@ export function createIra() {
     setMood('thinking');
     try {
       if (compMode === 'dump') {
-        const res = await post('/api/ira/dump', { text, source: voiceCall ? 'voice' : 'text' });
+        const res = await post('/api/ira/dump', { text, source: handsFree ? 'voice' : 'text' });
         input.value = '';
         toast(`Ira queued ${(res.tasks || []).length} task(s)`, { tone: 'mint', timeout: 3000 });
-        if (res.greeting) {
-          if (voiceCall) speakWithIra(res.greeting);
-          else stage.sayBubble(res.greeting, 4800, true);
-        }
+        if (res.greeting) speakWithIra(res.greeting);
       } else {
         const res = await post('/api/ira/chat', { text });
         input.value = '';
-        if (res.message && res.message.text) {
-          if (voiceCall) speakWithIra(res.message.text);
-          else stage.sayBubble(res.message.text.slice(0, 125), 4800, true);
-        }
+        if (res.message && res.message.text) speakWithIra(res.message.text);
       }
       await refresh();
     } catch (e) {
@@ -291,15 +385,17 @@ export function createIra() {
   async function triggerDream() {
     dreamBtn.disabled = true;
     setMood('dreaming');
+    showCaption('Dreaming… reviewing recent episodes and refining your personal memory.', 6000);
     try {
       const r = await post('/api/ira/memory/dream', {});
       toast('Ira finished dreaming', { sub: r.summary || 'Memory refined', tone: 'mint', timeout: 4000 });
+      if (r.summary) speakWithIra(r.summary);
       await refresh();
     } catch (e) {
       toast('Dream cycle failed', { sub: e.message, tone: 'coral' });
     } finally {
       dreamBtn.disabled = false;
-      setMood('idle');
+      if (!speakingNow) setMood('idle');
     }
   }
 
@@ -314,7 +410,7 @@ export function createIra() {
       if (hits.length) {
         toast('Phone pinged via ' + hits.join(', '), { tone: 'mint', timeout: 3500 });
       } else {
-        toast('No phone channel configured yet', { sub: 'Add a free ntfy topic or Telegram bot in Channels & Phone.', tone: 'sun', timeout: 4500 });
+        toast('No phone channel configured yet', { sub: 'Paste your free ntfy topic or Telegram token in Channels & Phone below.', tone: 'sun', timeout: 4500 });
         setSub('channels');
       }
     } catch (e) {
@@ -324,10 +420,29 @@ export function createIra() {
     }
   }
 
+  function greetOnFirstVisit() {
+    if (greetedOnce || !active || !data) return;
+    greetedOnce = true;
+    const ownerName = (data.owner && data.owner.name) || '';
+    const c = data.counts || {};
+    const hr = new Date().getHours();
+    const tod = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+    const who = ownerName ? ` ${ownerName}` : '';
+    const taskPart = c.active
+      ? ` You've got ${c.active} active task${c.active > 1 ? 's' : ''} rolling right now.`
+      : ' Drop a voice brain-dump or tell me what we should tackle today!';
+    const greeting = `${tod}${who}! I'm Ira.${taskPart}`;
+    speakWithIra(greeting);
+  }
+
   async function refresh() {
     try {
       data = await get('/api/ira');
       if (!active) return;
+      if (data.config && data.config.voice && voiceSel.value !== data.config.voice) {
+        selectedVoice = data.config.voice;
+        voiceSel.value = selectedVoice;
+      }
       if (!busy && !listening && !speakingNow) setMood(data.mood || 'idle');
       const c = data.counts || {};
       const m = data.memory || {};
@@ -340,12 +455,15 @@ export function createIra() {
 
       if (pendingVoiceBrief) {
         pendingVoiceBrief = false;
+        greetedOnce = true;
         const params = new URLSearchParams(location.search);
         const tid = params.get('task');
         const t = tid && (data.tasks || []).find((x) => x.id === tid);
-        const spoken = t ? `Hey, I finished ${t.title}. ${String(t.result || '').slice(0, 260)}` : 'Hey, Ira here. What can I take off your plate?';
+        const spoken = t ? `Hey! I finished ${t.title}. ${String(t.result || '').slice(0, 260)}` : 'Hey, Ira here! What can I take off your plate?';
         speakWithIra(spoken);
-        if (!voiceCall) toggleVoiceCall();
+        if (!handsFree) toggleHandsFree();
+      } else if (!greetedOnce) {
+        greetOnFirstVisit();
       }
     } catch { /* ignore transient poll errors */ }
   }
@@ -364,10 +482,8 @@ export function createIra() {
   function renderQueue() {
     const left = h('div.ira-col');
     const right = h('div.ira-col');
-    const grid = h('div.ira-grid', null, left, right);
-    body.appendChild(grid);
+    body.appendChild(h('div.ira-grid', null, left, right));
 
-    // Pending outward approvals banner (if any)
     const approvals = data.approvals || [];
     if (approvals.length) {
       left.appendChild(h('h4.ira-sec-h', null, `Waiting for your approval (${approvals.length})`));
@@ -382,7 +498,6 @@ export function createIra() {
       }
     }
 
-    // Tasks list
     left.appendChild(h('h4.ira-sec-h', null, 'Dispatched & Scheduled Tasks'));
     const tasks = data.tasks || [];
     if (!tasks.length) {
@@ -407,6 +522,9 @@ export function createIra() {
         if (t.status === 'running' || t.status === 'queued' || t.status === 'scheduled') {
           acts.appendChild(h('button.btn.sm.ghost', { onclick: async () => { await post(`/api/ira/tasks/${t.id}/cancel`, {}); refresh(); } }, 'Cancel'));
         }
+        if (t.result) {
+          acts.appendChild(h('button.btn.sm.ghost', { onclick: () => speakWithIra(`${t.title}. ${t.result}`) }, '🔊 Read'));
+        }
         acts.appendChild(h('a.btn.sm.ghost', { href: `/api/ira/tasks/${t.id}/ics`, download: `ira-${t.id}.ics` }, '📅 .ics'));
         acts.appendChild(h('button.btn.sm.ghost', { onclick: async () => { await del(`/api/ira/tasks/${t.id}`); refresh(); } }, 'Remove'));
 
@@ -425,7 +543,6 @@ export function createIra() {
       }
     }
 
-    // Right column: Ira conversation stream
     right.appendChild(h('h4.ira-sec-h', null, 'Ira Stream'));
     const chatCard = h('div.ira-chat-card');
     const msgs = data.chat || [];
@@ -451,29 +568,27 @@ export function createIra() {
 
   function renderMemory() {
     const mem = data.memory || {};
-    const top = h('div.ira-dream-log', null,
+    body.appendChild(h('div.ira-dream-log', null,
       h('div.ira-mem-head', null,
         h('div', null,
           h('b', null, 'Anthropic-Style Self-Refining Memory (/memories/*.md)'),
           h('div.ira-status', null, `${mem.total_facts || 0} facts · ${mem.pending_episodes || 0} unconsolidated episode(s) · ${mem.dream_count || 0} dream cycle(s)`)),
-        h('button.btn.sm.brand', { onclick: triggerDream }, '✨ Dream & Consolidate Now')));
-    body.appendChild(top);
+        h('button.btn.sm.brand', { onclick: triggerDream }, '✨ Dream & Consolidate Now'))));
 
     const grid = h('div.ira-mem-grid', { style: 'margin-top:14px' });
     for (const f of (mem.files || [])) {
       const ta = h('textarea', { value: f.content });
       ta.value = f.content;
-      const saveBtn = h('button.btn.sm.brand', {
-        onclick: async () => {
-          await api('PUT', `/api/ira/memory/${encodeURIComponent(f.name)}`, { content: ta.value });
-          toast(`Saved ${f.name}`, { tone: 'mint', timeout: 2200 });
-          refresh();
-        },
-      }, 'Save');
       grid.appendChild(h('div.ira-mem-card', null,
         h('div.ira-mem-head', null,
           h('div', null, h('b', null, f.title), h('span.ira-status', null, ` · ${f.name} (${f.facts})`)),
-          saveBtn),
+          h('button.btn.sm.brand', {
+            onclick: async () => {
+              await api('PUT', `/api/ira/memory/${encodeURIComponent(f.name)}`, { content: ta.value });
+              toast(`Saved ${f.name}`, { tone: 'mint', timeout: 2200 });
+              refresh();
+            },
+          }, 'Save')),
         ta));
     }
     body.appendChild(grid);
@@ -498,15 +613,15 @@ export function createIra() {
     const grid = h('div.ira-chan-grid');
 
     // 1. Zero-Cost ntfy Urgent Phone Ring
-    const ntfyIn = h('input.input', { placeholder: 'e.g. sabha-ira-ansh-secret99', autocomplete: 'off' });
+    const ntfyIn = h('input.input', { type: 'text', placeholder: 'Paste secret topic, e.g. sabha-ira-ansh99', autocomplete: 'off' });
     grid.appendChild(h('div.ira-chan-card', null,
       h('h3', null, '🔔 Urgent Phone Ring (ntfy.sh)', h('span.ira-free-tag', null, ch.ntfy_ring && ch.ntfy_ring.ok ? 'ON · $0' : 'FREE · $0')),
-      h('div.ira-status', null, 'Install the free ntfy app on your phone, subscribe to a secret topic, paste it here. Priority-5 alarm deep-links straight into Ira Voice Call!'),
-      h('div.ira-chan-row', null, h('label', null, 'Secret ntfy topic'), ntfyIn),
+      h('div.ira-status', null, '1. Install the free ntfy app on your phone & subscribe to any private topic name. 2. Paste that exact topic below. Priority-5 ring opens Ira in Voice Call!'),
+      h('div.ira-chan-row', null, h('label', null, 'Paste your secret ntfy topic code'), ntfyIn),
       h('div.ira-task-actions', null,
         h('button.btn.sm.brand', {
           onclick: async () => {
-            if (!ntfyIn.value.trim()) return;
+            if (!ntfyIn.value.trim()) { toast('Paste a topic name first', { tone: 'sun' }); return; }
             await api('PUT', '/api/notify', { channels: { ntfy: { topic: ntfyIn.value.trim(), level: 'all' } } });
             toast('ntfy Urgent Ring saved', { tone: 'mint' });
             refresh();
@@ -515,13 +630,16 @@ export function createIra() {
         h('button.btn.sm.ghost', { onclick: testRing }, 'Test Ring'))));
 
     // 2. Telegram 2-Way + Free CallMeBot Voice Call
-    const tgTok = h('input.input', { type: 'password', placeholder: 'Bot token from @BotFather', autocomplete: 'off' });
-    const tgChat = h('input.input', { placeholder: 'Chat ID (or click Find after messaging bot)', autocomplete: 'off' });
-    const tgUser = h('input.input', { placeholder: '@username for free CallMeBot Telegram voice call', autocomplete: 'off' });
+    const tgTok = h('input.input', { type: 'password', placeholder: 'Paste Bot Token from @BotFather', autocomplete: 'off' });
+    const tgChat = h('input.input', { type: 'text', placeholder: 'Paste Chat ID (numbers)', autocomplete: 'off' });
+    const tgUser = h('input.input', { type: 'text', placeholder: 'Paste @username for free CallMeBot voice call', autocomplete: 'off' });
     grid.appendChild(h('div.ira-chan-card', null,
       h('h3', null, '✈️ Telegram 2-Way & Free Call', h('span.ira-free-tag', null, ch.telegram && ch.telegram.ok ? 'ON · $0' : 'FREE · $0')),
-      h('div.ira-status', null, 'Text or send voice notes to Ira anytime. Add @username (authorize @CallMeBot_txtbot once) for free automated Telegram voice calls.'),
-      h('div.ira-chan-row', null, tgTok, tgChat, tgUser),
+      h('div.ira-status', null, 'Text or send voice notes to Ira on Telegram. Add @username (authorize @CallMeBot_txtbot once) for free Telegram voice calls.'),
+      h('div.ira-chan-row', null,
+        h('label', null, 'Bot Token (@BotFather)'), tgTok,
+        h('label', null, 'Your Chat ID'), tgChat,
+        h('label', null, 'Telegram @username (Free Voice Call)'), tgUser),
       h('div.ira-task-actions', null,
         h('button.btn.sm.brand', {
           onclick: async () => {
@@ -539,11 +657,11 @@ export function createIra() {
         }, 'Save Telegram'))));
 
     // 3. Discord Webhook (Free)
-    const discIn = h('input.input', { type: 'password', placeholder: cfg.discord_webhook === '(set)' ? '(saved — paste to replace)' : 'https://discord.com/api/webhooks/…', autocomplete: 'off' });
+    const discIn = h('input.input', { type: 'text', placeholder: cfg.discord_webhook === '(set)' ? '(saved — paste new URL to replace)' : 'Paste https://discord.com/api/webhooks/…', autocomplete: 'off' });
     grid.appendChild(h('div.ira-chan-card', null,
       h('h3', null, '💬 Discord Webhook', h('span.ira-free-tag', null, ch.discord && ch.discord.ok ? 'ON · $0' : 'FREE · $0')),
       h('div.ira-status', null, 'Drop Ira summaries and clickable Voice Call links straight into your private Discord server.'),
-      h('div.ira-chan-row', null, discIn),
+      h('div.ira-chan-row', null, h('label', null, 'Paste Discord Webhook URL'), discIn),
       h('div.ira-task-actions', null,
         h('button.btn.sm.brand', {
           onclick: async () => {
@@ -554,14 +672,18 @@ export function createIra() {
         }, 'Save Discord'))));
 
     // 4. Owner Profile & Google Calendar iCal
-    const oName = h('input.input', { placeholder: 'Your name', value: owner.name || '' });
-    const oEmail = h('input.input', { placeholder: 'Your email', value: owner.email || '' });
-    const oTz = h('input.input', { placeholder: 'Timezone (e.g. Asia/Kolkata)', value: owner.tz || 'Asia/Kolkata' });
-    const icsUrl = h('input.input', { type: 'password', placeholder: ch.calendar && ch.calendar.ok ? '(iCal linked — paste to replace)' : 'Google Calendar Secret iCal URL', autocomplete: 'off' });
+    const oName = h('input.input', { type: 'text', placeholder: 'Your name (so Ira greets you!)', value: owner.name || '' });
+    const oEmail = h('input.input', { type: 'email', placeholder: 'Your email', value: owner.email || '' });
+    const oTz = h('input.input', { type: 'text', placeholder: 'Timezone (e.g. Asia/Kolkata)', value: owner.tz || 'Asia/Kolkata' });
+    const icsUrl = h('input.input', { type: 'text', placeholder: ch.calendar && ch.calendar.ok ? '(iCal linked — paste to replace)' : 'Paste Google Calendar Secret iCal URL', autocomplete: 'off' });
     grid.appendChild(h('div.ira-chan-card', null,
       h('h3', null, '📅 You & Calendar', h('span.ira-free-tag', null, ch.calendar && ch.calendar.ok ? 'LINKED' : 'iCal + .ics')),
-      h('div.ira-status', null, 'Every Ira task also has a 1-click .ics export. Paste your Google Calendar private iCal link so Ira can read your real schedule.'),
-      h('div.ira-chan-row', null, oName, oEmail, oTz, icsUrl),
+      h('div.ira-status', null, 'Every Ira task also has a 1-click .ics export. Paste your Google Calendar private iCal link so Ira reads your schedule.'),
+      h('div.ira-chan-row', null,
+        h('label', null, 'Your Name'), oName,
+        h('label', null, 'Your Email'), oEmail,
+        h('label', null, 'Timezone'), oTz,
+        h('label', null, 'Paste Google Calendar Secret iCal URL'), icsUrl),
       h('div.ira-task-actions', null,
         h('button.btn.sm.brand', {
           onclick: async () => {
@@ -576,11 +698,6 @@ export function createIra() {
     body.appendChild(grid);
   }
 
-  // Deep-link detection: ?voice=1 opens Ira Voice Call immediately
-  if (new URLSearchParams(location.search).get('voice') === '1') {
-    pendingVoiceBrief = true;
-  }
-
   return {
     el,
     setActive(on) {
@@ -588,9 +705,10 @@ export function createIra() {
       if (on) {
         refresh();
         if (!timer) timer = setInterval(() => { if (active) refresh(); }, 5000);
-      } else if (timer) {
-        clearInterval(timer);
-        timer = null;
+      } else {
+        stage.stopAudio();
+        speakingNow = false;
+        if (timer) { clearInterval(timer); timer = null; }
       }
     },
     toTop() { el.scrollTo({ top: 0, behavior: 'smooth' }); },

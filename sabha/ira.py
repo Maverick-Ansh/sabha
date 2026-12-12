@@ -42,6 +42,15 @@ MAX_CONCURRENT_TASKS = 3
 AUTO_DREAM_MIN_EPISODES = 6
 AUTO_DREAM_IDLE_S = 180.0
 
+IRA_VOICES = [
+    {"id": "en-US-AvaMultilingualNeural", "label": "Ava · Warm & Natural (Default)"},
+    {"id": "en-IN-NeerjaExpressiveNeural", "label": "Neerja · Expressive Indian English"},
+    {"id": "en-US-EmmaMultilingualNeural", "label": "Emma · Bright & Conversational"},
+    {"id": "en-US-AriaNeural", "label": "Aria · Crisp & Confident"},
+    {"id": "en-GB-SoniaNeural", "label": "Sonia · Warm British"},
+]
+VALID_VOICE_IDS = {v["id"] for v in IRA_VOICES}
+
 DECOMPOSE_SYSTEM = (
     "You are Ira, the owner's personal executive agent inside Sabha. "
     "The owner just gave you a spoken or typed brain-dump containing one or more tasks. "
@@ -321,7 +330,8 @@ class IraManager:
             "name": "Ira",
             "auto_dispatch": True,
             "auto_dream": True,
-            "voice_autoplay": False,
+            "voice_autoplay": True,
+            "voice": "en-US-AvaMultilingualNeural",
             "discord_webhook": "",
             "slack_webhook": "",
             "persona_note": "",
@@ -451,6 +461,7 @@ class IraManager:
         return {
             "mood": self.state_mood,
             "config": cfg_pub,
+            "voices": IRA_VOICES,
             "owner": personal_pub.get("owner") or {},
             "channels": self.channels_status(),
             "approvals": [a for a in (personal_pub.get("approvals") or []) if a.get("status") == "pending"],
@@ -1073,6 +1084,8 @@ class IraManager:
         for k in ("name", "persona_note"):
             if isinstance(body.get(k), str):
                 self.cfg[k] = body[k].strip()[:500]
+        if isinstance(body.get("voice"), str) and body["voice"].strip() in VALID_VOICE_IDS:
+            self.cfg["voice"] = body["voice"].strip()
         for k in ("auto_dispatch", "auto_dream", "voice_autoplay"):
             if k in body:
                 self.cfg[k] = bool(body[k])
@@ -1081,6 +1094,27 @@ class IraManager:
                 self.cfg[k] = body[k].strip()
         self._save_cfg()
         return self.snapshot()
+
+    async def synthesize_speech(self, text: str, voice: str = "") -> tuple[bytes, str]:
+        """Synthesize natural neural voice via free edge-tts (MP3, 0 GPU VRAM). Returns (bytes, content_type)."""
+        clean = re.sub(r"[#*_`>\[\]]+", "", str(text or ""))
+        clean = re.sub(r"https?://\S+", "", clean)
+        clean = re.sub(r"\s+", " ", clean).strip()[:900]
+        if not clean:
+            raise ApiError(400, "nothing to speak")
+        v = voice.strip() if voice and voice.strip() in VALID_VOICE_IDS else (self.cfg.get("voice") or "en-US-AvaMultilingualNeural")
+        try:
+            import edge_tts  # type: ignore
+        except ImportError:
+            raise ApiError(503, "edge-tts not installed on box") from None
+        comm = edge_tts.Communicate(clean, voice=v, rate="+3%")
+        buf = bytearray()
+        async for chunk in comm.stream():
+            if chunk.get("type") == "audio" and chunk.get("data"):
+                buf.extend(chunk["data"])
+        if not buf:
+            raise ApiError(502, "neural voice returned empty audio")
+        return bytes(buf), "audio/mpeg"
 
 
 # ------------------------------------------------------------ REST routes
@@ -1152,6 +1186,11 @@ def add_routes(router: web.UrlDispatcher, hub_of, body_of) -> None:
         out = await ira(request).ring_owner(title, msg, task_id=str(b.get("task_id") or ""), urgent=True)
         return web.json_response(out)
 
+    async def post_speak(request):
+        b = await body_of(request)
+        audio, ctype = await ira(request).synthesize_speech(str(b.get("text") or ""), str(b.get("voice") or ""))
+        return web.Response(body=audio, content_type=ctype, headers={"Cache-Control": "no-store"})
+
     router.add_get("/api/ira", get_state)
     router.add_put("/api/ira/config", put_config)
     router.add_post("/api/ira/dump", post_dump)
@@ -1166,3 +1205,4 @@ def add_routes(router: web.UrlDispatcher, hub_of, body_of) -> None:
     router.add_delete("/api/ira/memory/{name}", del_memory)
     router.add_post("/api/ira/memory/dream", post_dream)
     router.add_post("/api/ira/ring", post_ring)
+    router.add_post("/api/ira/speak", post_speak)
