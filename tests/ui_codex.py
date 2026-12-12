@@ -49,7 +49,7 @@ with sync_playwright() as pw:
     for theme, (w, hgt, tag) in (("dark", (1440, 900, "desk")), ("dark", (390, 844, "phone")), ("light", (1440, 900, "desk"))):
         ctx = browser.new_context(viewport={"width": w, "height": hgt}, device_scale_factor=1)
         ctx.add_init_script(f"localStorage.setItem('sabha.mode', 'codex'); localStorage.setItem('sabha.theme', '{theme}');"
-                            "localStorage.setItem('sabha.codex.source', 'github');")
+                            f"localStorage.setItem('sabha.codex.source', '\"github\"'); localStorage.setItem('sabha.codex.job', '\"{cid}\"');")
         page = ctx.new_page()
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(f"{base}/#/codex&token={token}")
@@ -70,8 +70,8 @@ with sync_playwright() as pw:
                 first.locator(".cx-mode-b", has_text="Lines").click()
                 check(f"{pre}: a file switches to Lines", "lines" in (page.locator(".cx-row.file").first.get_attribute("class") or ""))
                 page.locator(".cx-chip-b", has_text="Suggested").click()
-        # the job (most recent first, which is the one under test when the caller just made it)
-        page.locator(f".cx-job-chip").first.click()
+        # the job under test
+        page.locator(f'.cx-job-chip[data-id="{cid}"]').click()
         page.wait_for_selector(".cx-agents", timeout=30000)
         tab(page, "Code")
         page.wait_for_selector(".cx-loc", timeout=30000)

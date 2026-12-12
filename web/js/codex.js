@@ -422,7 +422,8 @@ export function createCodex() {
       paintSeats();
       renderJobsBar();
       if (!selectedId && jobs.length) {
-        selectedId = jobs[0].id;
+        const last = store('sabha.codex.job');   // a reload comes back to the job you had open
+        selectedId = jobs.some((j) => j.id === last) ? last : jobs[0].id;
         await loadJob(selectedId);
       } else if (!jobs.length) {
         art = null;
@@ -434,6 +435,7 @@ export function createCodex() {
   async function loadJob(id) {
     if (!id) return;
     selectedId = id;
+    store('sabha.codex.job', id);
     renderJobsBar();
     try {
       const next = await get(`/api/codex/${enc(id)}`);
@@ -471,6 +473,7 @@ export function createCodex() {
       const done = j.counts ? j.counts.lines_done : 0, tot = j.counts ? j.counts.lines_total : 0;
       jobsBar.appendChild(h('button', {
         class: 'cx-job-chip' + (j.id === selectedId ? ' active' : ''),
+        'data-id': j.id,
         title: j.note || j.title,
         onclick: () => loadJob(j.id),
       },
