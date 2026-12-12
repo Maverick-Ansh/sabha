@@ -29,7 +29,7 @@ export function createBoot() {
     }
     const busy = (b.steps || []).find((s) => ['running', 'downloading', 'starting'].includes(s.status));
     const anyReady = (b.steps || []).some((s) => s.status === 'ready');
-    setText(note, b.note || (b.ready ? 'All set. Talk, Council, Work and Research are ready.'
+    setText(note, b.note || (b.ready ? 'All set. Talk, Council and Research are ready.'
       : !b.alive ? 'The setup helper is not reporting (run the notebook cell again).'
       : busy && busy.id === 'tools' ? busy.detail || ''
       : busy ? `Models load, compile and warm up: about 10 minutes the first time.${anyReady ? ' The ready one already answers in Talk, Council and Work.' : ''}` : ''));

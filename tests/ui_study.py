@@ -68,7 +68,7 @@ with sync_playwright() as pw:
             shot(page, f"{pre}_horizon_last")
             if tag == "desk":
                 page.keyboard.press("Escape")
-                page.locator(".rail-head button").click()
+                page.get_by_title("Read a new paper").click()
                 shot(page, f"{pre}_hero")
             ctx.close()
     browser.close()

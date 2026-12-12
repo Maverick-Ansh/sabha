@@ -295,17 +295,17 @@ export function createStudy() {
     if (!target || narrow()) return hide();
     const rects = target.getClientRects();
     const r = rects[rects.length - 1] || target.getBoundingClientRect();
-    const w = win.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
+    const w = win.getBoundingClientRect(), sr = scroller.getBoundingClientRect(), o = wire.getBoundingClientRect();
     if (r.bottom < sr.top + 8 || r.top > sr.bottom - 8) return hide();
-    const sx = w.left - 4, sy = w.top + 38;
-    const ex = Math.min(r.right + 10, sx - 40), ey = r.top + r.height / 2;
+    const sx = w.left - 4 - o.left, sy = w.top + 38 - o.top;   // in the wire's own box, which sits under the top bar
+    const ex = Math.min(r.right + 10 - o.left, sx - 40), ey = r.top + r.height / 2 - o.top;
     if (ex >= sx - 20) return hide();
     const dx = sx - ex;
     wirePath.setAttribute('d', `M${sx},${sy} C${sx - dx * 0.45},${sy} ${ex + dx * 0.35},${ey} ${ex},${ey}`);
     wireDot.setAttribute('cx', ex); wireDot.setAttribute('cy', ey);
   }
 
-  function frame(gid, sub, body, foot, askFor) {
+  function frame(gid, sub, body, foot, askFor, last = false) {
     const meta = G[gid];
     const closeBtn = h('button.btn.ghost.icon.st-x', { title: 'Close (Esc)', onclick: closeTour }, icon('x', 15));
     win.setAttribute('data-hue', meta.hue);
@@ -325,7 +325,7 @@ export function createStudy() {
       } catch (e) { box.lastChild.replaceWith(h('div.st-err', null, e.message)); }
     };
     askIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
-    const qs = gid === 'atlas' ? ((study.guides.atlas.extra || {}).questions || []) : [];
+    const qs = gid === 'atlas' && last ? ((study.guides.atlas.extra || {}).questions || []) : [];
     const inner = h('div.st-win-body.scroll', null, h('div.st-stop', null, body), askOut);
     win.replaceChildren(
       h('div.st-win-glow'),
@@ -380,7 +380,8 @@ export function createStudy() {
       ? h('button.btn.brand.sm.st-next', { onclick: () => step(1) }, 'Next', chev('r'))
       : h('button.btn.brand.sm.st-next', { onclick: closeTour }, 'Done', icon('check', 14));
     frame(gid, `${meta.role} · ${k + 1} of ${stops.length}`, body, [dots, h('span.spacer'), back, next],
-      () => ({ stop: { title: s.title, say: [s.value, s.what, s.say].filter(Boolean).join(' ') }, ...(s.at ? { i: s.at.i } : {}) }));
+      () => ({ stop: { title: s.title, say: [s.value, s.what, s.say].filter(Boolean).join(' ') }, ...(s.at ? { i: s.at.i } : {}) }),
+      k === stops.length - 1);
   }
 
   function step(d) {

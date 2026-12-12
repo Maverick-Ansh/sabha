@@ -75,6 +75,10 @@ def unit() -> None:
     at = loc.find("Skim is 2.4 times quicker than the full reader on A100", near_number="2.4")
     check("locator: paraphrase finds the right sentence", bool(at) and "2.4" in paras[at["i"]]["text"][at["s"]:at["e"]], str(at))
     check("locator: unrelated text finds nothing", loc.find("The weather in Paris was sunny all week long.") is None)
+    at = loc.find("with a score under 0.3 are skipped and never enter the attention layers.")
+    check("locator: a partial quote widens to the whole sentence", bool(at) and paras[at["i"]]["text"][at["s"]:at["e"]].startswith("Blocks with"), str(at))
+    one = paragraphs([{"title": "T", "text": "Some text that is long enough to be a paragraph of the paper, it goes on.\n\n| Transformer (big)\n| 28.4\n| 41.8"}])[0]
+    check("paragraphs: a cell-per-line table row becomes one line", any(p["text"] == "| Transformer (big) | 28.4 | 41.8" for p in one), str(one))
     check("first_number", first_number("61.4%") == "61.4" and first_number("1,000 tokens") == "1000" and first_number("none") == "")
     check("has_number: whole numbers only", not has_number("a BLEU score of 41.0", "1") and has_number("took $3.5$ days", "3.5")
           and has_number("1,000 steps", "1000") and not has_number("28.45", "28.4"))

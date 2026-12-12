@@ -106,7 +106,11 @@ def paragraphs(sections: list[dict]) -> tuple[list[dict], list[dict]]:
         secs.append({"title": s["title"], "first": len(paras)})
         for raw in re.split(r"\n\s*\n", s["text"]):
             t = re.sub(r"[ \t]+", " ", raw).strip()
-            t = re.sub(r"\s*\n\s*", " ", t) if not t.lstrip().startswith("|") else t
+            if t.startswith("|"):  # a table: real rows keep their lines; one cell per line (arXiv HTML) becomes one row
+                lines = [ln.strip() for ln in t.split("\n") if ln.strip()]
+                t = "\n".join(lines) if all(ln.count("|") >= 2 for ln in lines) else " ".join(lines)
+            else:
+                t = re.sub(r"\s*\n\s*", " ", t)
             if not t:
                 continue
             if re.match(r"^#{1,6} ", t):
@@ -187,8 +191,14 @@ class Locator:
                 for p in self.paras:
                     n, idx = self.norm[p["i"]]
                     k = n.find(probe)
-                    if k >= 0:
-                        return {"i": p["i"], "s": idx[k], "e": idx[k + len(probe) - 1] + 1}
+                    if k >= 0:  # widen to whole sentences, so a match on the tail of a quote never starts mid-word
+                        s, e = idx[k], idx[k + len(probe) - 1] + 1
+                        for ss, ee, _ in _sentences(p["text"]):
+                            if ss <= s < ee:
+                                s = ss
+                            if ss < e <= ee:
+                                e = ee
+                        return {"i": p["i"], "s": s, "e": e}
         words = set(_WORD.findall(q))
         if len(words) < 3 and not near_number:
             return None
