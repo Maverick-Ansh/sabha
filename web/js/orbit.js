@@ -192,16 +192,20 @@ export function createOrbit(canvas, { onFocus, onResearch } = {}) {
         null, dark ? 0.15 : 0.55, PINK, SUN);
     }
 
-    // outer ring removed so the luminous lotus petals float cleanly without busy concentric circles
+    // just the single outer ring connecting the stations, with one slow glint running round it
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = rgba(SUN, (dark ? 0.16 : 0.2) * open); ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
+    if (ctx.createConicGradient && open === 1) {
+      const sweep = reduce.matches ? -0.6 : t * 0.22;
+      const g = ctx.createConicGradient(sweep, cx, cy);
+      g.addColorStop(0, rgba(SUN, 0)); g.addColorStop(0.07, rgba(SUN, dark ? 0.38 : 0.55));
+      g.addColorStop(0.095, rgba(CORAL, dark ? 0.48 : 0.5)); g.addColorStop(0.11, rgba(SUN, 0)); g.addColorStop(1, rgba(SUN, 0));
+      ctx.strokeStyle = g; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke(); ctx.lineWidth = 1;
+    }
 
-    // agent orbit trails (only show a whisper-light guide ring when a single agent is focused)
+    // agent orbit trails only (no inner concentric rings)
     for (const o of orbs.values()) {
       const dim = focus && focus !== o.id;
-      if (focus === o.id) {
-        ctx.strokeStyle = rgba(o.rgb, 0.16);
-        ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.arc(cx, cy, o.radius, 0, TAU); ctx.stroke();
-      }
       if (o.energy > 0.05 && !dim) {
         ctx.lineCap = 'round';
         for (let i = 0; i < 5; i++) {
