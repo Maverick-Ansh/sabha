@@ -348,14 +348,49 @@ def _parse_json_obj(raw: str) -> dict | None:
         j = s.rfind("}")
         if i != -1 and j > i:
             s = s[i : j + 1]
-    for candidate in (s, re.sub(r",(\s*[}\]])", r"\1", s)):
+    no_commas = re.sub(r",(\s*[}\]])", r"\1", s)
+    # models write \' (not a JSON escape) and stray backslashes from code ("\d"); keep the text, drop the error
+    escapes = re.sub(r'\\(?!["\\/bfnrtu])', r"\\\\", no_commas.replace("\\'", "'"))
+    for candidate in (s, no_commas, escapes, _close_truncated(escapes)):
+        if not candidate:
+            continue
         try:
-            obj = json.loads(candidate)
+            obj = json.loads(candidate, strict=False)   # strict=False: raw newlines inside strings are fine
             if isinstance(obj, dict):
                 return obj
         except ValueError:
             pass
     return None
+
+
+def _close_truncated(s: str) -> str:
+    """An answer cut off by the token limit: keep everything up to the last complete item and close the brackets.
+    Returns '' when there is nothing to save."""
+    stack: list[str] = []
+    in_str = esc = False
+    best = ""
+    for i, ch in enumerate(s):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]":
+            if not stack:
+                return best
+            stack.pop()
+            if stack:   # a complete item inside a list or object: everything so far can be closed
+                best = s[: i + 1] + "".join(reversed(stack))
+            else:
+                return s[: i + 1]
+    return best
 
 
 def _heuristic_line_explain(text: str) -> tuple[str, str, str]:
@@ -1140,10 +1175,7 @@ class CodexManager:
                 self._save(art)
                 self._emit_run(art, "cx:vyakhya", "run.thinking", {"text": f"Explaining {c['label']} L{batch[0]['n']}–L{batch[-1]['n']} ({c['title'][:60]})"})
 
-                if demo:
-                    await asyncio.sleep(0.08)
-                    parsed = None
-                else:
+                async def ask_lines(lines: list[dict]) -> dict[int, dict]:
                     prompt = LINE_PROMPT.format(
                         doc_map=doc_map,
                         cell_label=c["label"],
@@ -1153,28 +1185,38 @@ class CodexManager:
                         lang=c.get("language") or "python",
                         output_snippet=(c.get("output") or "(no output)")[:1200],
                         ctx_before="\n".join(f"L{x['n']}: {x['text']}" for x in ctx_before) or "(start of cell)",
-                        target_lines="\n".join(f"L{x['n']}: {x['text']}" for x in batch),
+                        target_lines="\n".join(f"L{x['n']}: {x['text']}" for x in lines),
                         ctx_after="\n".join(f"L{x['n']}: {x['text']}" for x in ctx_after) or "(end of cell)",
-                        example_n=batch[0]["n"],
+                        example_n=lines[0]["n"],
                     )
-                    parsed = await self._call(art, "line_explainer", LINE_SYSTEM, prompt, min(4096, 120 * len(batch) + 300))
+                    parsed = await self._call(art, "line_explainer", LINE_SYSTEM, prompt, min(4096, 120 * len(lines) + 300))
+                    out: dict[int, dict] = {}
+                    if isinstance(parsed, dict) and isinstance(parsed.get("lines"), list):
+                        for item in parsed["lines"]:
+                            if not isinstance(item, dict):
+                                continue
+                            try:
+                                n = int(item.get("n"))
+                            except (TypeError, ValueError):
+                                continue
+                            detail = str(item.get("detail") or "").strip()
+                            short_s = str(item.get("short") or "").strip()
+                            role = str(item.get("role") or "compute").strip().lower()
+                            if role not in ROLES:
+                                role = "compute"
+                            if detail or short_s:
+                                out[n] = {"short": (short_s or detail[:60])[:110], "detail": (detail or short_s)[:700], "role": role}
+                    return out
 
                 got: dict[int, dict] = {}
-                if isinstance(parsed, dict) and isinstance(parsed.get("lines"), list):
-                    for item in parsed["lines"]:
-                        if not isinstance(item, dict):
-                            continue
-                        try:
-                            n = int(item.get("n"))
-                        except (TypeError, ValueError):
-                            continue
-                        detail = str(item.get("detail") or "").strip()
-                        short_s = str(item.get("short") or "").strip()
-                        role = str(item.get("role") or "compute").strip().lower()
-                        if role not in ROLES:
-                            role = "compute"
-                        if detail or short_s:
-                            got[n] = {"short": (short_s or detail[:60])[:110], "detail": (detail or short_s)[:700], "role": role}
+                if demo:
+                    await asyncio.sleep(0.08)
+                else:
+                    got = await ask_lines(batch)
+                    # an answer cut short by the token limit keeps what it has; the lines it never reached are asked once more
+                    missed = [x for x in batch if x["n"] not in got and x["text"].strip()]
+                    if len(missed) >= 2 and art["id"] not in self.cancel_flags:
+                        got.update(await ask_lines(missed))
 
                 # Fill every line in batch (using LLM output, deterministic fallback only for missed lines)
                 for ln in batch:
