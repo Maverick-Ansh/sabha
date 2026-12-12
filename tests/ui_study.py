@@ -64,8 +64,9 @@ with sync_playwright() as pw:
             shot(page, f"{pre}_lantern2")
             tour(page, "rose", 1)
             shot(page, f"{pre}_horizon2")
-            page.locator(".st-dot").last.click()
-            shot(page, f"{pre}_horizon_last")
+            if tag == "desk":  # the stop dots are hidden on phones (Back / Next only)
+                page.locator(".st-dot").last.click()
+                shot(page, f"{pre}_horizon_last")
             if tag == "desk":
                 page.keyboard.press("Escape")
                 page.get_by_title("Read a new paper").click()

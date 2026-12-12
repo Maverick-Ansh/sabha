@@ -221,6 +221,11 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
         blocks: (m.block_ids || []).map((id) => blockById.get(id)).filter(Boolean), order: m.start_line || i, tag: m.id,
       }));
       for (const g of sysGroups) for (const b of g.blocks) blockSys.set(b.id, g.id);
+      const stray = blocks.filter((b) => !blockSys.has(b.id));
+      if (stray.length) {
+        sysGroups.push({ id: 'S:other', raw: null, title: 'Not yet in a system', sub: '', color: '#8A8A96', blocks: stray, order: 1e9, tag: '' });
+        for (const b of stray) blockSys.set(b.id, 'S:other');
+      }
     } else sysGroups = null;
     // Files lens: one region per file (repo) or per cell (notebook / PDF)
     const byFile = new Map();
@@ -887,11 +892,11 @@ export function createConstellation({ art, search = '', onJumpBlock, ask }) {
     e.preventDefault();
     const r = canvas.getBoundingClientRect();
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-    if (e.ctrlKey || Math.abs(dy) >= 30 || e.deltaMode === 1 || !e.deltaX) {
-      // mouse wheel or pinch: zoom around the pointer
+    if (e.ctrlKey || Math.abs(dy) >= Math.abs(e.deltaX)) {
+      // wheel, vertical scroll or pinch: zoom around the pointer
       zoomBy(Math.exp(-dy * (e.ctrlKey ? 0.012 : 0.0022)), e.clientX - r.left, e.clientY - r.top);
     } else {
-      // two-finger scroll on a trackpad: pan
+      // a sideways swipe on a trackpad: pan
       fly = null; goal = null; vel = null;
       cam.x += e.deltaX / cam.z; cam.y += dy / cam.z;
       dirty = true;
