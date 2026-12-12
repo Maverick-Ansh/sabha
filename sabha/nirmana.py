@@ -40,6 +40,7 @@ from .models import auth_headers
 from .research_run import read_boot
 from .talk import ChatError, stream_chat
 from .util import ApiError, mock_speed, new_id, now, short
+from .favorites import FavoritesStore
 from .workflows import WorkflowEngine
 
 log = logging.getLogger("sabha.nirmana")
@@ -123,6 +124,7 @@ class Nirmana:
         self._spark: dict[str, list[float]] = {}
         self._remote_cache: list[dict] | None = None
         self._remote_at = 0.0
+        self.favorites = FavoritesStore(self)
         self.workflows = WorkflowEngine(self)
         self._load_runs()
 
@@ -1260,3 +1262,23 @@ def add_routes(router, hub_of, body_of) -> None:
     router.add_get("/api/nirmana/workflows/runs/{id}", get_wf_run)
     router.add_post("/api/nirmana/workflows/runs/{id}/stop", stop_wf_run)
     router.add_post("/api/nirmana/workflows/runs/{id}/feedback", fb_wf_run)
+
+    # Fan Favourites (curated + user-saved royal agent configs & multi-agent plays)
+    async def get_favs(request):
+        return web.json_response(await asyncio.to_thread(nm(request).favorites.listing))
+
+    async def save_fav(request):
+        b = await body_of(request)
+        return web.json_response(await asyncio.to_thread(nm(request).favorites.save, b), status=201)
+
+    async def del_fav(request):
+        return web.json_response(await asyncio.to_thread(nm(request).favorites.delete, request.match_info["id"]))
+
+    async def recruit_fav(request):
+        b = await body_of(request)
+        return web.json_response(nm(request).favorites.recruit_agent(b))
+
+    router.add_get("/api/nirmana/favorites", get_favs)
+    router.add_post("/api/nirmana/favorites", save_fav)
+    router.add_delete("/api/nirmana/favorites/{id}", del_fav)
+    router.add_post("/api/nirmana/favorites/recruit", recruit_fav)

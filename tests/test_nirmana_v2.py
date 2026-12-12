@@ -170,6 +170,36 @@ async def test_makeyourworkflow_engine() -> None:
             r = await cli.delete(f"/api/nirmana/workflows/{wf['id']}")
             assert r.status == 200
 
+            # Fan Favourites: list, publish custom agent & play, recruit into live crew, and run favorite play!
+            favs = await (await cli.get("/api/nirmana/favorites")).json()
+            assert len(favs["plays"]) >= 6 and len(favs["agents"]) >= 6, favs
+
+            # Recruit curated agent Vikram into live Crew & Talk
+            rec = await (await cli.post("/api/nirmana/favorites/recruit", json={"id": "fav_ag_vikram"})).json()
+            assert rec["agent"]["name"] == "Vikram" and rec["agent"]["avatar"] == "crown" and rec["already"] is False
+            rec2 = await (await cli.post("/api/nirmana/favorites/recruit", json={"id": "fav_ag_vikram"})).json()
+            assert rec2["already"] is True
+
+            # Publish a user-saved agent config + play to Fan Favourites
+            sa = await (await cli.post("/api/nirmana/favorites", json={
+                "kind": "agent", "name": "Chanakya", "role": "Grand Strategist", "hue": "sun", "avatar": "shield", "model_role": "deep",
+            })).json()
+            assert sa["item"]["name"] == "Chanakya"
+
+            # Run a curated Fan Favourite play by its id
+            r = await cli.post("/api/nirmana/workflows/runs", json={"workflow_id": "fav_play_code_court", "input": "Tiny Python ring buffer"})
+            assert r.status == 201, await r.text()
+            fid_run = (await r.json())["id"]
+            fr = {}
+            for _ in range(60):
+                await asyncio.sleep(0.1)
+                fr = await (await cli.get(f"/api/nirmana/workflows/runs/{fid_run}")).json()
+                if fr["status"] != "running":
+                    break
+            assert fr["status"] == "done" and fr["rounds"] == 2
+            assert await (await cli.delete(f"/api/nirmana/favorites/{sa['item']['id']}")).json() == {"ok": True, "id": sa["item"]["id"]}
+            print("PASS  Fan Favourites (curated plays + royal agent configs + 1-click recruit + save/delete)")
+
 
 def main() -> None:
     asyncio.run(test_models_packing_swap_and_combos())

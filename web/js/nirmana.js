@@ -14,6 +14,7 @@ import { fmtNum, fmtDur, truncate } from './format.js';
 import { renderInto } from './md.js';
 import { toast } from './notify.js';
 import { createMakeYourWorkflow } from './workflow.js';
+import { createFanFavourites } from './favorites.js';
 
 const HUES = ['lilac', 'sky', 'mint', 'sun', 'coral', 'rose'];
 const CTX_STEPS = [2048, 4096, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072];
@@ -28,25 +29,28 @@ export function createNirmana() {
   let pane = 'models', active = false, timer = 0, forge = null, combosData = null;
   const el = h('section.view.nirmana');
 
-  // ---------- header (2 clean tabs: Models | MakeYourWorkFlow) ----------
-  const PANES = [['models', 'Models'], ['workflow', 'MakeYourWorkFlow']];
+  // ---------- header (3 clean tabs: Models | MakeYourWorkFlow | Fan Favourites) ----------
+  const PANES = [['models', 'Models'], ['workflow', 'MakeYourWorkFlow'], ['favorites', 'Fan Favourites']];
   const segBtns = PANES.map(([p, lbl]) => h('button', { 'aria-pressed': String(p === pane), onclick: () => setPane(p) }, lbl));
   const head = h('header.nm-head', null,
     h('div.nm-title', null,
       h('h1', null, 'Nirmana'),
-      h('p', null, 'Shape your GPUs into any model combo — one big 27B or a swarm of smaller models — then wire them into playful multi-agent workflows.')),
+      h('p', null, 'Shape your GPUs into any model combo — one big 27B or a swarm of smaller models — wire playful workflows, or pick Fan Favourites.')),
     h('div.seg.nm-seg', { role: 'tablist' }, segBtns));
 
   const modelsEl = h('div.nm-pane.nm-models');
   const wfEl = h('div.nm-pane.nm-wf', { hidden: true });
-  el.append(h('div.nm-scroll.scroll', null, head, modelsEl, wfEl));
+  const favEl = h('div.nm-pane.nm-fav', { hidden: true });
+  el.append(h('div.nm-scroll.scroll', null, head, modelsEl, wfEl, favEl));
 
   function setPane(p) {
     pane = p;
     segBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(PANES[i][0] === p)));
     modelsEl.hidden = p !== 'models';
     wfEl.hidden = p !== 'workflow';
+    favEl.hidden = p !== 'favorites';
     if (p === 'workflow') wfApi.show();
+    if (p === 'favorites') favApi.show();
   }
 
   // =====================================================================================  MODELS (TOP-FOCUSED)
@@ -714,8 +718,14 @@ export function createNirmana() {
     paintDetail(null);
   }
 
-  // =====================================================================================  MAKEYOURWORKFLOW
+  // =====================================================================================  MAKEYOURWORKFLOW & FAN FAVOURITES
   const wfApi = createMakeYourWorkflow(wfEl);
+  const favApi = createFanFavourites(favEl, {
+    onOpenPlay(play, autoRun) {
+      setPane('workflow');
+      wfApi.loadPlay(play, autoRun);
+    },
+  });
 
   subscribe('nirmana', (ev) => {
     const d = ev.data || {};
@@ -727,7 +737,7 @@ export function createNirmana() {
     el,
     setActive(on) {
       active = on;
-      if (on) { loop(); if (pane === 'workflow') wfApi.show(); }
+      if (on) { loop(); if (pane === 'workflow') wfApi.show(); if (pane === 'favorites') favApi.show(); }
       else clearTimeout(timer);
     },
   };

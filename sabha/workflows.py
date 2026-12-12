@@ -52,11 +52,11 @@ WF_TEMPLATES = [
         "blurb": "Agent 1 drafts on GPU 0, Agent 2 critiques on GPU 1, and a live feedback wire loops back for revision until approved.",
         "nodes": [
             {"id": "n1", "kind": "agent", "name": "Agent 1", "role": "Drafter", "hue": "lilac", "model": "deep",
-             "system": "You are Agent 1 (Drafter). Write a clear, sharp, high-craft response to the user's request. If you receive feedback from Agent 2, apply every valid fix and produce an improved version.",
-             "max_tokens": 900, "x": 70, "y": 115},
+             "system": "You are Agent 1 (Drafter). Write a clear, sharp, complete response to the user's request. If you receive feedback from Agent 2, keep what works and fix every cited issue cleanly.",
+             "max_tokens": 1400, "x": 70, "y": 115},
             {"id": "n2", "kind": "judge", "name": "Agent 2", "role": "Critic", "hue": "sky", "model": "reader",
-             "system": "You are Agent 2 (Critic). Review Agent 1's draft ruthlessly for gaps, logic bugs, or fluff. If it is genuinely strong, start with APPROVED and give a crisp 2-line verdict. Otherwise list 2-3 specific fixes for Agent 1.",
-             "max_tokens": 500, "x": 460, "y": 115},
+             "system": "You are Agent 2 (Critic). Review Agent 1's draft carefully for gaps, logic bugs, or fluff. If it is genuinely solid, start with APPROVED and give a crisp 2-line verdict. Otherwise list 2-3 exact fixes for Agent 1.",
+             "max_tokens": 650, "x": 460, "y": 115},
         ],
         "edges": [
             {"id": "e1", "from": "n1", "to": "n2", "comm": "prompt_plus", "note": "Review draft against the original goal", "max_rounds": 1},
@@ -177,7 +177,7 @@ class WorkflowEngine:
                 "hue": hue,
                 "model": str(n.get("model") or ("" if kind == "search" else ("deep" if i % 2 == 0 else "reader")))[:80],
                 "system": str(n.get("system") or "")[:4000],
-                "max_tokens": max(64, min(int(n.get("max_tokens") or 800), 4096)),
+                "max_tokens": max(64, min(int(n.get("max_tokens") or 1200), 4096)),
                 "x": int(float(n.get("x") if n.get("x") is not None else 60 + i * 330)),
                 "y": int(float(n.get("y") if n.get("y") is not None else 110)),
             })
@@ -221,7 +221,8 @@ class WorkflowEngine:
                 wfs.append(w)
         wfs.sort(key=lambda w: -(w.get("updated_ts") or 0))
         runs = sorted(self.runs.values(), key=lambda r: -(r.get("created_ts") or 0))[:30]
-        return {"workflows": wfs, "templates": WF_TEMPLATES, "comms": COMM_TYPES,
+        favs = self.nm.favorites.listing()["plays"] if getattr(self.nm, "favorites", None) else []
+        return {"workflows": wfs, "favorites": favs, "templates": WF_TEMPLATES, "comms": COMM_TYPES,
                 "runs": [self._brief(r) for r in runs]}
 
     def save(self, body: dict, wid: str | None = None) -> dict:
@@ -267,6 +268,8 @@ class WorkflowEngine:
             raise ApiError(400, "give the workflow a prompt or task to play")
         if body.get("workflow_id"):
             wf = self._read(self.wf_dir / f"{body['workflow_id']}.json")
+            if not wf and getattr(self.nm, "favorites", None):
+                wf = self.nm.favorites.find_play(body["workflow_id"])
             if not wf:
                 wf = next((dict(t) for t in WF_TEMPLATES if t["id"] == body["workflow_id"]), None)
             if not wf:
@@ -430,7 +433,8 @@ class WorkflowEngine:
                         ns = r["node_state"][nid]
                         ts = time.time()
                         incoming = list(edge_payloads.get(nid) or [])
-                        out = await self._run_node(r, node, ns, cur_round, incoming)
+                        prev_own = outputs.get(nid, "") if cur_round > 1 else ""
+                        out = await self._run_node(r, node, ns, cur_round, incoming, prev_own)
                         ns["ms"] = int((time.time() - ts) * 1000)
                         ns["status"] = "done"
                         ns["output"] = out
@@ -502,7 +506,7 @@ class WorkflowEngine:
         r["ms"] = int((time.time() - t0) * 1000)
         self._emit(r)
 
-    def _build_prompt(self, r: dict, node: dict, rnd: int, incoming: list[tuple[dict, str, str]]) -> str:
+    def _build_prompt(self, r: dict, node: dict, rnd: int, incoming: list[tuple[dict, str, str]], prev_own: str = "") -> str:
         parts = []
         has_goal = False
         if not incoming:
@@ -527,7 +531,9 @@ class WorkflowEngine:
                     if not has_goal:
                         parts.append(f"ORIGINAL USER TASK:\n{r['input']}")
                         has_goal = True
-                    parts.append(f"FEEDBACK LOOP (Round {rnd}) FROM {sender}:{note}\nRevise your previous work based on this critique:\n{text}")
+                    if prev_own:
+                        parts.append(f"YOUR PREVIOUS DRAFT (Round {rnd - 1}):\n{prev_own}")
+                    parts.append(f"FEEDBACK LOOP (Round {rnd}) FROM {sender}:{note}\nKeep what already works in your previous draft and fix every issue raised below completely:\n{text}")
                 else:
                     parts.append(f"MESSAGE FROM {sender}:{note}\n{text}")
             if not has_goal:
@@ -538,20 +544,36 @@ class WorkflowEngine:
             parts.append(f"LIVE HUMAN FEEDBACK TO APPLY:\n{r['human_feedback']}")
         return "\n\n---\n\n".join(parts)
 
-    async def _run_node(self, r: dict, node: dict, ns: dict, rnd: int, incoming: list[tuple[dict, str, str]]) -> str:
-        prompt = self._build_prompt(r, node, rnd, incoming)
+    async def _run_node(self, r: dict, node: dict, ns: dict, rnd: int, incoming: list[tuple[dict, str, str]], prev_own: str = "") -> str:
+        prompt = self._build_prompt(r, node, rnd, incoming, prev_own=prev_own)
         if node["kind"] == "search":
             q = short(r["input"], 180)
-            ns["model"] = "web search"
-            hits, engine = await asyncio.to_thread(webtools.search, q, 6)
-            lines = [
-                f"{k + 1}. **{h.get('title') or h.get('url')}** {h.get('url', '')}"
-                + (f"\n   {short(h.get('snippet') or '', 260)}" if h.get("snippet") else "")
-                for k, h in enumerate(hits)
-            ]
-            out = (f"Search ({engine or 'web'}) for: {q}\n\n" + "\n".join(lines)) if lines else f"No search results for: {q}"
+            ns["model"] = "arXiv + web scout"
+            sections = []
+            try:
+                papers = await asyncio.to_thread(webtools.papers, q, 5)
+                if papers:
+                    plines = [
+                        f"{k + 1}. **{p.get('title')}** ({p.get('id') or p.get('url')}, {p.get('published') or ''})\n   {short(p.get('summary') or p.get('abstract') or '', 320)}"
+                        for k, p in enumerate(papers)
+                    ]
+                    sections.append("### arXiv Papers\n" + "\n".join(plines))
+            except Exception:
+                pass
+            try:
+                hits, engine = await asyncio.to_thread(webtools.search, q, 5)
+                if hits:
+                    wlines = [
+                        f"{k + 1}. **{h.get('title') or h.get('url')}** {h.get('url', '')}"
+                        + (f"\n   {short(h.get('snippet') or '', 260)}" if h.get("snippet") else "")
+                        for k, h in enumerate(hits)
+                    ]
+                    sections.append(f"### Web Results ({engine or 'web'})\n" + "\n".join(wlines))
+            except Exception:
+                pass
+            out = (f"Scout results for: {q}\n\n" + "\n\n".join(sections)) if sections else f"No search results for: {q}"
             self._delta(r, node["id"], rnd, "text", out)
-            ns["tokens_out"] = len(out) // 4
+            ns["tokens_out"] = max(1, len(out) // 4)
             return out
 
         model = self.nm._model_for(node.get("model") or "")

@@ -47,6 +47,7 @@ export function createMakeYourWorkflow(hostEl) {
   const playSelect = h('select.input.sm.wf-select', { 'aria-label': 'Saved plays and templates' });
   const nameIn = h('input.input.sm.wf-name', { placeholder: 'Workflow name…', 'aria-label': 'Workflow name' });
   const saveBtn = h('button.btn.brand.sm', { onclick: () => saveWf() }, 'Save');
+  const starBtn = h('button.btn.sm', { title: 'Publish this play into Fan Favourites', onclick: () => starWf() }, '★ Fav');
   const delBtn = h('button.btn.ghost.sm', { hidden: true, onclick: () => deleteWf() }, icon('trash', 13));
   const starterRow = h('div.wf-starters');
 
@@ -57,7 +58,7 @@ export function createMakeYourWorkflow(hostEl) {
       h('button.btn.sm', { onclick: () => addNode('judge') }, icon('spark', 13), 'Critic / Judge'),
       h('button.btn.sm', { onclick: () => addNode('search') }, icon('search', 13), 'Web Search'),
       h('button.btn.ghost.sm', { title: 'Tidy node layout', onclick: () => autoLayout() }, 'Tidy'),
-      saveBtn, delBtn));
+      starBtn, saveBtn, delBtn));
 
   // ---------- visual stage ----------
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -682,6 +683,24 @@ export function createMakeYourWorkflow(hostEl) {
   }
 
   // ---------- actions ----------
+  async function starWf() {
+    if (!wf) return;
+    wf.name = nameIn.value.trim() || 'Untitled Play';
+    starBtn.disabled = true;
+    try {
+      await post('/api/nirmana/favorites', {
+        ...wf,
+        kind: 'play',
+        category: 'Custom',
+        badge: 'Your Fav',
+        sample_prompt: promptIn.value.trim(),
+      });
+      toast('Added to Fan Favourites!', { body: `"${wf.name}" is now in Fan Favourites & Talk's Nirmana Plays.`, tone: 'mint' });
+    } catch (e) {
+      toast('Could not favourite', { body: e.message, tone: 'bad' });
+    } finally { starBtn.disabled = false; }
+  }
+
   async function saveWf() {
     if (!wf) return;
     wf.name = nameIn.value.trim() || 'Untitled Play';
@@ -771,6 +790,15 @@ export function createMakeYourWorkflow(hostEl) {
 
   return {
     show() { if (!loaded) refresh(); else paintStage(); },
+    loadPlay(playObj, autoRun = false) {
+      loadWf(playObj, true);
+      if (playObj.sample_prompt) { promptIn.value = playObj.sample_prompt; }
+      if (autoRun && promptIn.value.trim()) {
+        setTimeout(() => runPlay(), 120);
+      } else {
+        requestAnimationFrame(() => promptIn.focus());
+      }
+    },
     models(f) { forge = f; if (loaded && wf) paintStage(); },
     event(ev) {
       const d = ev.data || {};

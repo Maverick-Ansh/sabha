@@ -68,6 +68,7 @@ export function createTalk() {
       if (!v) { activeWf = null; }
       else {
         activeWf = (wfCatalog.workflows || []).find((w) => w.id === v)
+          || (wfCatalog.favorites || []).find((w) => w.id === v)
           || (wfCatalog.templates || []).find((t) => t.id === v) || null;
       }
       renderChips();
@@ -125,16 +126,21 @@ export function createTalk() {
     clear(wfSelect);
     wfSelect.append(h('option', { value: '' }, '⚡ Nirmana Plays'));
     const saved = wfCatalog.workflows || [];
+    const favs = wfCatalog.favorites || [];
     const tpls = wfCatalog.templates || [];
     if (saved.length) {
       wfSelect.append(h('optgroup', { label: 'Your Nirmana Workflows' },
         saved.map((w) => h('option', { value: w.id, selected: activeWf && activeWf.id === w.id }, `✦ ${w.name}`))));
     }
+    if (favs.length) {
+      wfSelect.append(h('optgroup', { label: '★ Fan Favourites' },
+        favs.map((f) => h('option', { value: f.id, selected: activeWf && activeWf.id === f.id }, `★ ${f.name}`))));
+    }
     if (tpls.length) {
       wfSelect.append(h('optgroup', { label: 'Starter Plays' },
         tpls.map((t) => h('option', { value: t.id, selected: activeWf && activeWf.id === t.id }, t.name))));
     }
-    if (activeWf && !saved.some((w) => w.id === activeWf.id) && !tpls.some((t) => t.id === activeWf.id)) {
+    if (activeWf && !saved.some((w) => w.id === activeWf.id) && !favs.some((f) => f.id === activeWf.id) && !tpls.some((t) => t.id === activeWf.id)) {
       activeWf = null;
       wfSelect.value = '';
     }
