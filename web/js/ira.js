@@ -6,7 +6,7 @@ import { get, post, api, del } from './api.js';
 import { toast } from './notify.js';
 import { md } from './md.js';
 import { nav } from './nav.js';
-import { iraAvatar } from './ira_avatar.js';
+import { iraAvatar, createIraStage } from './ira_avatar.js';
 
 const SAMPLES = [
   {
@@ -31,16 +31,17 @@ function fmtTime(ts) {
   } catch { return ''; }
 }
 
-function speakText(text) {
+function pickFemaleVoice() {
   try {
-    if (!window.speechSynthesis || !text) return;
-    window.speechSynthesis.cancel();
-    const clean = String(text).replace(/[#*_`>\[\]]/g, '').slice(0, 600);
-    const u = new SpeechSynthesisUtterance(clean);
-    u.rate = 1.04;
-    u.pitch = 1.04;
-    window.speechSynthesis.speak(u);
-  } catch { /* ignore */ }
+    const voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+    if (!voices.length) return null;
+    const pref = [/Aria|Jenny|Zira|Samantha|Google UK English Female|Google US English|Neerja|Raveena|Heera|Victoria|Karen|Moira/i, /en-IN/i, /en-/i];
+    for (const rx of pref) {
+      const hit = voices.find((v) => rx.test(v.name) || rx.test(v.lang));
+      if (hit) return hit;
+    }
+    return voices[0];
+  } catch { return null; }
 }
 
 export function createIra() {
@@ -59,21 +60,73 @@ export function createIra() {
   const page = h('div.ira-page');
   el.appendChild(page);
 
-  // Hero elements
-  const heroAv = iraAvatar(64, 'idle');
+  // Hero elements — Pixar-3D Living Portrait Stage
+  let speakingNow = false;
+  const stage = createIraStage({
+    getContextQuip: () => {
+      if (!data) return null;
+      const c = data.counts || {};
+      const m = data.memory || {};
+      if (c.running) return `Working on ${c.running} task${c.running > 1 ? 's' : ''} right now — I'll ping you when done!`;
+      if (c.scheduled) return `${c.scheduled} scheduled item${c.scheduled > 1 ? 's' : ''} on our radar today ✨`;
+      if (m.pending_episodes >= 3) return `I have ${m.pending_episodes} fresh notes — tap ✨ Dream so I refine my memory!`;
+      return null;
+    },
+    onPoke: () => {
+      const lines = [
+        'Hey! Ready whenever you are — drop a voice brain-dump!',
+        'Click Speak and tell me everything on your plate today.',
+        'Want me to scout a repo, a paper, or dinner spots?',
+      ];
+      const msg = lines[Math.floor(Math.random() * lines.length)];
+      if (voiceCall) speakWithIra(msg);
+      return msg;
+    },
+  });
+
+  function speakWithIra(text) {
+    try {
+      const clean = String(text || '').replace(/[#*_`>\[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, 650);
+      if (!clean) return;
+      stage.sayBubble(clean.length > 125 ? clean.slice(0, 122) + '…' : clean, Math.max(4000, clean.length * 55), true);
+      if (!window.speechSynthesis) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(clean);
+      const v = pickFemaleVoice();
+      if (v) u.voice = v;
+      u.rate = 1.03;
+      u.pitch = 1.06;
+      speakingNow = true;
+      setMood('speaking');
+      u.onboundary = () => stage.pulseWord();
+      const finish = () => {
+        speakingNow = false;
+        if (active && !busy && !listening) setMood('idle');
+      };
+      u.onend = finish;
+      u.onerror = finish;
+      window.speechSynthesis.speak(u);
+    } catch {
+      speakingNow = false;
+    }
+  }
+
   const moodPill = h('span.ira-mood-pill', null, 'Ready');
   const heroSub = h('p.ira-hero-sub', null, 'Your personal executive agent — speak a chunk of tasks, let Ira schedule & run them.');
+  const heroHint = h('p.ira-hero-hint', null, 'Tip: hover or tap Ira · she blinks, reacts, lip-syncs when speaking, and dreams to refine memory.');
   const voiceCallBtn = h('button.btn.sm.ghost', { onclick: toggleVoiceCall }, icon('mic', 14), h('span', null, 'Voice Call'));
   const dreamBtn = h('button.btn.sm.ghost', { onclick: triggerDream }, '✨ Dream');
   const ringBtn = h('button.btn.sm.ghost', { onclick: testRing }, '🔔 Ring Phone');
 
   const hero = h('div.ira-hero', null,
     h('div.ira-hero-left', null,
-      heroAv,
+      stage.el,
       h('div.ira-hero-meta', null,
         h('h1', null, 'Ira', moodPill),
-        heroSub)),
+        heroSub,
+        heroHint)),
     h('div.ira-hero-actions', null, voiceCallBtn, dreamBtn, ringBtn));
+  stage.attachParallax(hero);
 
   // Composer
   const modeDumpBtn = h('button.on', { onclick: () => setCompMode('dump') }, '⚡ Brain-Dump → Tasks');
@@ -114,7 +167,7 @@ export function createIra() {
   page.append(hero, composer, subtabs, body);
 
   function setMood(m) {
-    heroAv.setState(m);
+    stage.setState(m);
     const map = { idle: 'Ready', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…', dreaming: 'Dreaming…' };
     moodPill.textContent = map[m] || 'Ready';
   }
@@ -213,18 +266,16 @@ export function createIra() {
         const res = await post('/api/ira/dump', { text, source: voiceCall ? 'voice' : 'text' });
         input.value = '';
         toast(`Ira queued ${(res.tasks || []).length} task(s)`, { tone: 'mint', timeout: 3000 });
-        if (voiceCall && res.greeting) {
-          setMood('speaking');
-          speakText(res.greeting);
-          setTimeout(() => { if (active) setMood('idle'); }, 3500);
+        if (res.greeting) {
+          if (voiceCall) speakWithIra(res.greeting);
+          else stage.sayBubble(res.greeting, 4800, true);
         }
       } else {
         const res = await post('/api/ira/chat', { text });
         input.value = '';
-        if (voiceCall && res.message && res.message.text) {
-          setMood('speaking');
-          speakText(res.message.text);
-          setTimeout(() => { if (active) setMood('idle'); }, 4000);
+        if (res.message && res.message.text) {
+          if (voiceCall) speakWithIra(res.message.text);
+          else stage.sayBubble(res.message.text.slice(0, 125), 4800, true);
         }
       }
       await refresh();
@@ -233,7 +284,7 @@ export function createIra() {
     } finally {
       busy = false;
       sendBtn.disabled = false;
-      if (heroAv.dataset.state === 'thinking') setMood('idle');
+      if (stage.getState() === 'thinking' && !speakingNow) setMood('idle');
     }
   }
 
@@ -277,7 +328,7 @@ export function createIra() {
     try {
       data = await get('/api/ira');
       if (!active) return;
-      if (!busy && !listening) setMood(data.mood || 'idle');
+      if (!busy && !listening && !speakingNow) setMood(data.mood || 'idle');
       const c = data.counts || {};
       const m = data.memory || {};
       const chanOn = Object.values(data.channels || {}).filter((x) => x.ok).length;
@@ -293,8 +344,7 @@ export function createIra() {
         const tid = params.get('task');
         const t = tid && (data.tasks || []).find((x) => x.id === tid);
         const spoken = t ? `Hey, I finished ${t.title}. ${String(t.result || '').slice(0, 260)}` : 'Hey, Ira here. What can I take off your plate?';
-        setMood('speaking');
-        speakText(spoken);
+        speakWithIra(spoken);
         if (!voiceCall) toggleVoiceCall();
       }
     } catch { /* ignore transient poll errors */ }
@@ -385,8 +435,14 @@ export function createIra() {
       for (const m of msgs.slice(-20)) {
         const bub = h('div.ira-msg-bub');
         bub.innerHTML = md(m.text || '');
+        if (m.role === 'ira' && m.text) {
+          bub.appendChild(h('button.ira-msg-say', {
+            title: 'Have Ira speak this aloud',
+            onclick: () => speakWithIra(m.text),
+          }, '🔊 Speak'));
+        }
         chatCard.appendChild(h(`div.ira-msg.${m.role}`, null,
-          m.role === 'ira' ? iraAvatar(24, 'idle') : null,
+          m.role === 'ira' ? iraAvatar(28, 'idle') : null,
           bub));
       }
     }

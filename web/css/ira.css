@@ -1,49 +1,225 @@
-/* Ira — Personal Executive Agent view + animated custom avatar */
+/* Ira — Personal Executive Agent view + Pixar-3D Living Portrait Engine */
 
-.ira-av {
+/* Compact circular badge (nav tab & chat bubbles) */
+.ira-av-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1.5px solid rgba(196, 181, 253, 0.55);
+  box-shadow: 0 0 10px rgba(139, 124, 246, 0.28);
+  background: #171226;
   vertical-align: middle;
 }
-.ira-av svg { display: block; overflow: visible; }
-.ira-av .ira-eyes-sleep,
-.ira-av .ira-mouth-speak,
-.ira-av .ira-orbit-spark { opacity: 0; transition: opacity 0.25s ease; }
-
-.ira-av-idle .ira-eyes-open { animation: ira-blink 5.4s infinite; transform-origin: 32px 34px; }
-.ira-av-idle .ira-ring-pulse { animation: ira-breathe 3.8s ease-in-out infinite; transform-origin: 32px 32px; }
-
-.ira-av-listening .ira-ring-pulse { stroke-opacity: 0.9; animation: ira-listen 1.2s ease-out infinite; transform-origin: 32px 32px; }
-.ira-av-thinking .ira-orbit-spark { opacity: 1; animation: ira-spin 2.2s linear infinite; transform-origin: 32px 32px; }
-.ira-av-speaking .ira-mouth-idle { opacity: 0; }
-.ira-av-speaking .ira-mouth-speak { opacity: 1; animation: ira-speak 0.42s ease-in-out infinite alternate; transform-origin: 32px 41px; }
-.ira-av-speaking .ira-ring-pulse { stroke-opacity: 0.85; animation: ira-listen 1.5s ease-out infinite; transform-origin: 32px 32px; }
-
-.ira-av-dreaming .ira-eyes-open { opacity: 0; }
-.ira-av-dreaming .ira-eyes-sleep { opacity: 1; }
-.ira-av-dreaming .ira-orbit-spark { opacity: 1; animation: ira-spin 4.5s linear infinite; transform-origin: 32px 32px; }
-
-@keyframes ira-blink {
-  0%, 92%, 100% { transform: scaleY(1); }
-  95% { transform: scaleY(0.12); }
+.ira-av-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
-@keyframes ira-breathe {
-  0%, 100% { transform: scale(1); stroke-opacity: 0.32; }
-  50% { transform: scale(1.045); stroke-opacity: 0.65; }
+
+/* Living 3D Hero Stage */
+.ira-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
 }
-@keyframes ira-listen {
-  0% { transform: scale(1); stroke-opacity: 0.9; }
-  100% { transform: scale(1.16); stroke-opacity: 0; }
+.ira-stage-frame {
+  position: relative;
+  width: 136px;
+  height: 150px;
+  border-radius: 22px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, #291c44 0%, #140f24 72%, #0c0916 100%);
+  border: 1.5px solid rgba(196, 181, 253, 0.34);
+  box-shadow:
+    0 14px 34px rgba(0, 0, 0, 0.42),
+    0 0 28px rgba(139, 124, 246, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  transform-style: preserve-3d;
+  transition: box-shadow 0.28s ease, border-color 0.28s ease;
+  will-change: transform;
+  user-select: none;
 }
-@keyframes ira-speak {
-  from { transform: scaleY(0.55) scaleX(0.88); }
-  to { transform: scaleY(1.25) scaleX(1.06); }
+.ira-stage-frame:hover {
+  border-color: rgba(242, 156, 224, 0.62);
+  box-shadow:
+    0 18px 40px rgba(0, 0, 0, 0.48),
+    0 0 36px rgba(229, 138, 208, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
-@keyframes ira-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+.ira-stage-frame.poked {
+  animation: ira-poke 0.42s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+@keyframes ira-poke {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.06) rotate(-1.5deg); }
+  70% { transform: scale(0.985) rotate(1deg); }
+  100% { transform: scale(1); }
+}
+
+.ira-puppet {
+  position: absolute;
+  inset: -4px;
+  transform-origin: 50% 82%;
+  will-change: transform;
+}
+.ira-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 16%;
+  pointer-events: none;
+  user-select: none;
+}
+.ira-layer-idle { opacity: 1; }
+.ira-layer-think { opacity: 0; transition: opacity 0.22s ease; }
+.ira-layer-talk { opacity: 0; transition: opacity 0.065s linear; }
+.ira-layer-blink { opacity: 0; transition: opacity 0.055s linear; }
+
+.ira-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: screen;
+}
+
+/* Listening ripple rings */
+.ira-rings {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+.ira-st-listening .ira-stage-frame {
+  border-color: rgba(244, 114, 182, 0.85);
+  box-shadow: 0 0 34px rgba(244, 114, 182, 0.42), 0 14px 32px rgba(0, 0, 0, 0.45);
+}
+.ira-st-listening .ira-rings { opacity: 1; }
+.ira-rings span {
+  position: absolute;
+  inset: 6px;
+  border-radius: 18px;
+  border: 2px solid rgba(244, 114, 182, 0.72);
+  animation: ira-ring-out 1.45s ease-out infinite;
+}
+.ira-rings span:nth-child(2) { animation-delay: 0.72s; }
+@keyframes ira-ring-out {
+  0% { transform: scale(0.95); opacity: 0.85; }
+  100% { transform: scale(1.08); opacity: 0; }
+}
+
+/* Speaking live equalizer bars */
+.ira-eq {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 18px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(14, 10, 24, 0.72);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(196, 181, 253, 0.32);
+  opacity: 0;
+  transition: opacity 0.2s ease;
+  pointer-events: none;
+}
+.ira-st-speaking .ira-stage-frame {
+  border-color: rgba(154, 134, 255, 0.85);
+  box-shadow: 0 0 36px rgba(154, 134, 255, 0.45), 0 14px 32px rgba(0, 0, 0, 0.45);
+}
+.ira-st-speaking .ira-eq { opacity: 1; }
+.ira-eq i {
+  display: block;
+  width: 3px;
+  height: 5px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #F29CE0, #8B7CF6);
+  animation: ira-eq-bar 0.55s ease-in-out infinite alternate;
+}
+.ira-eq i:nth-child(2) { animation-delay: 0.12s; animation-duration: 0.42s; }
+.ira-eq i:nth-child(3) { animation-delay: 0.24s; animation-duration: 0.5s; }
+.ira-eq i:nth-child(4) { animation-delay: 0.08s; animation-duration: 0.38s; }
+.ira-eq i:nth-child(5) { animation-delay: 0.19s; animation-duration: 0.48s; }
+@keyframes ira-eq-bar {
+  from { height: 4px; }
+  to { height: 13px; }
+}
+
+/* Thinking & Dreaming stardust sparks */
+.ira-stars {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.ira-st-thinking .ira-stars,
+.ira-st-dreaming .ira-stars { opacity: 1; }
+.ira-st-dreaming .ira-stage-frame {
+  border-color: rgba(245, 196, 105, 0.72);
+  box-shadow: 0 0 38px rgba(245, 196, 105, 0.28), 0 14px 32px rgba(0, 0, 0, 0.45);
+}
+.ira-stars i {
+  position: absolute;
+  font-style: normal;
+  font-size: 13px;
+  color: #F5C469;
+  text-shadow: 0 0 8px rgba(245, 196, 105, 0.85);
+  animation: ira-float-star 2.6s ease-in-out infinite;
+}
+.ira-stars i:nth-child(1) { top: 14px; right: 14px; animation-delay: 0s; }
+.ira-stars i:nth-child(2) { top: 28px; left: 12px; color: #F29CE0; animation-delay: 0.7s; }
+.ira-stars i:nth-child(3) { bottom: 34px; right: 10px; font-size: 11px; animation-delay: 1.3s; }
+.ira-stars i:nth-child(4) { top: 10px; left: 32px; color: #C4B5FD; animation-delay: 1.9s; }
+@keyframes ira-float-star {
+  0%, 100% { transform: translateY(4px) scale(0.8); opacity: 0.25; }
+  50% { transform: translateY(-6px) scale(1.15); opacity: 1; }
+}
+
+/* Floating spontaneous speech bubble */
+.ira-bubble {
+  position: absolute;
+  left: 148px;
+  top: 6px;
+  z-index: 6;
+  max-width: 245px;
+  padding: 8px 12px;
+  border-radius: 14px 14px 14px 4px;
+  background: rgba(24, 18, 42, 0.94);
+  color: #F5F2FF;
+  border: 1px solid rgba(196, 181, 253, 0.36);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(6px) scale(0.95);
+  transition: opacity 0.26s ease, transform 0.26s cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+[data-theme="light"] .ira-bubble {
+  background: rgba(255, 252, 255, 0.96);
+  color: #1E1633;
+  border-color: rgba(139, 124, 246, 0.32);
+}
+.ira-bubble.show {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+@media (max-width: 640px) {
+  .ira-stage-frame { width: 104px; height: 116px; border-radius: 18px; }
+  .ira-bubble { left: 112px; max-width: 195px; font-size: 11.5px; }
 }
 
 /* Tab pill avatar alignment */
@@ -64,26 +240,28 @@
 }
 
 .ira-hero {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 18px;
   flex-wrap: wrap;
-  padding: 18px 20px;
-  border-radius: 18px;
+  padding: 18px 22px;
+  border-radius: 20px;
   background: var(--surface);
   border: 1px solid var(--border);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.16);
 }
 .ira-hero-left {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 20px;
   min-width: 0;
+  flex: 1 1 360px;
 }
 .ira-hero-meta h1 {
   margin: 0;
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 600;
   letter-spacing: -0.02em;
   display: flex;
@@ -104,9 +282,16 @@
   color: #5B46C6;
 }
 .ira-hero-sub {
-  margin: 4px 0 0;
+  margin: 6px 0 0;
   font-size: 13px;
   color: var(--ink-muted);
+  line-height: 1.45;
+}
+.ira-hero-hint {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  opacity: 0.78;
 }
 .ira-hero-actions {
   display: flex;
@@ -375,6 +560,17 @@
   background: rgba(139, 124, 246, 0.16);
   border-color: rgba(139, 124, 246, 0.3);
 }
+.ira-msg-say {
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 2px 5px;
+  margin-top: 4px;
+  opacity: 0.72;
+}
+.ira-msg-say:hover { opacity: 1; color: var(--ink); }
 
 /* Memory & Dreaming */
 .ira-mem-grid {

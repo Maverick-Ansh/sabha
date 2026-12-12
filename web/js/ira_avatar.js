@@ -1,98 +1,277 @@
-// Ira's custom expressive small avatar face (crisp SVG from 18px tab icon up to 72px hero).
-// States: 'idle' | 'listening' | 'thinking' | 'speaking' | 'dreaming'
+// Ira Pixar-3D Living Portrait & Lip-Sync Engine
+// Uses 4 pixel-locked 3D portrait frames (idle, blink, talk, think) + 60fps organic breathing,
+// cursor 3D parallax, natural blinking, curious glances, spontaneous speech bubbles, and live lip-sync.
 
-let _uid = 0;
+const ASSETS = {
+  idle: 'assets/ira/idle.webp',
+  blink: 'assets/ira/blink.webp',
+  talk: 'assets/ira/talk.webp',
+  think: 'assets/ira/think.webp',
+  badge: 'assets/ira/badge.webp',
+};
 
-export function iraAvatar(size = 36, state = 'idle') {
-  const id = `ira-av-${++_uid}`;
+const QUIPS = [
+  'Drop a voice brain-dump — I’ll split & schedule it all ✨',
+  'Need a repo analyzed, a paper read, or dinner spots?',
+  'Tap me or hit Speak anytime — I’m listening!',
+  'Say "remember that…" to teach my long-term memory.',
+  'Want me to ring your phone when tasks finish?',
+  'Hit ✨ Dream anytime so I refine what I know about you.',
+];
+
+// Compact circular Pixar face avatar (for top nav tab, mobile tabbar, and chat bubbles)
+export function iraAvatar(size = 24, state = 'idle') {
   const wrap = document.createElement('span');
-  wrap.className = `ira-av ira-av-${state}`;
+  wrap.className = `ira-av ira-av-badge ira-av-${state}`;
   wrap.style.width = `${size}px`;
   wrap.style.height = `${size}px`;
   wrap.dataset.state = state;
   wrap.setAttribute('aria-hidden', 'true');
 
-  wrap.innerHTML = `<svg viewBox="0 0 64 64" width="${size}" height="${size}" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <radialGradient id="${id}-bg" cx="35%" cy="28%" r="72%">
-        <stop offset="0%" stop-color="#352452"/>
-        <stop offset="65%" stop-color="#19132A"/>
-        <stop offset="100%" stop-color="#0E0B18"/>
-      </radialGradient>
-      <linearGradient id="${id}-aura" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#F29CE0"/>
-        <stop offset="52%" stop-color="#9A86FF"/>
-        <stop offset="100%" stop-color="#F5C469"/>
-      </linearGradient>
-      <linearGradient id="${id}-face" x1="0.2" y1="0" x2="0.8" y2="1">
-        <stop offset="0%" stop-color="#FFF5FB"/>
-        <stop offset="100%" stop-color="#ECD9F8"/>
-      </linearGradient>
-      <linearGradient id="${id}-hair" x1="0.1" y1="0" x2="0.9" y2="1">
-        <stop offset="0%" stop-color="#3B2B63"/>
-        <stop offset="100%" stop-color="#1A1330"/>
-      </linearGradient>
-    </defs>
-
-    <!-- outer luminous aura ring -->
-    <circle class="ira-ring-pulse" cx="32" cy="32" r="29.5" stroke="url(#${id}-aura)" stroke-width="1.6" stroke-opacity="0.35"/>
-    <circle cx="32" cy="32" r="27" fill="url(#${id}-bg)" stroke="url(#${id}-aura)" stroke-width="1.8"/>
-
-    <!-- soft hair silhouette behind face -->
-    <path d="M14.5 34C14.5 20.5 21.8 13.5 32 13.5C42.2 13.5 49.5 20.5 49.5 34C49.5 44.5 44.5 51.5 32 52.5C19.5 51.5 14.5 44.5 14.5 34Z" fill="url(#${id}-hair)"/>
-
-    <!-- lotus-petal crownlet accent -->
-    <g class="ira-crown" transform="translate(32 13.5)">
-      <path d="M0 -6.2C2 -3.3 2.3 -0.6 0 1.4C-2.3 -0.6 -2 -3.3 0 -6.2Z" fill="url(#${id}-aura)"/>
-      <path d="M-5.8 -2.8C-3 -2.2 -1.2 -0.6 0 1.4C-2.8 1.2 -4.9 -0.3 -5.8 -2.8Z" fill="#E58AD0" opacity="0.85"/>
-      <path d="M5.8 -2.8C3 -2.2 1.2 -0.6 0 1.4C2.8 1.2 4.9 -0.3 5.8 -2.8Z" fill="#8B7CF6" opacity="0.85"/>
-      <circle cx="0" cy="-0.4" r="1.2" fill="#F5C469"/>
-    </g>
-
-    <!-- face contour -->
-    <ellipse cx="32" cy="35" rx="14.2" ry="13.2" fill="url(#${id}-face)"/>
-
-    <!-- sleek soft bangs framing forehead -->
-    <path d="M17.5 31.5C18.5 22.8 24.5 19.5 32 19.5C39.5 19.5 45.5 22.8 46.5 31.5C43.2 26.8 39.2 24.8 34.4 24.4C33 26.4 31 27.1 28.8 24.5C24.4 25.1 20.6 27.1 17.5 31.5Z" fill="url(#${id}-hair)"/>
-
-    <!-- tiny forehead lotus gem -->
-    <circle cx="32" cy="27.2" r="1.15" fill="#9A86FF"/>
-
-    <!-- warm rosy cheeks -->
-    <ellipse cx="22.4" cy="37.8" rx="2.7" ry="1.5" fill="#F28BC2" opacity="0.48"/>
-    <ellipse cx="41.6" cy="37.8" rx="2.7" ry="1.5" fill="#F28BC2" opacity="0.48"/>
-
-    <!-- open expressive eyes (hidden while dreaming) -->
-    <g class="ira-eyes-open">
-      <ellipse cx="26" cy="34.2" rx="2.5" ry="2.9" fill="#1D1536"/>
-      <ellipse cx="38" cy="34.2" rx="2.5" ry="2.9" fill="#1D1536"/>
-      <circle cx="26.9" cy="33.1" r="0.95" fill="#FFFFFF"/>
-      <circle cx="38.9" cy="33.1" r="0.95" fill="#FFFFFF"/>
-      <circle cx="25.2" cy="35.3" r="0.55" fill="#C4B5FD" opacity="0.85"/>
-      <circle cx="37.2" cy="35.3" r="0.55" fill="#C4B5FD" opacity="0.85"/>
-    </g>
-
-    <!-- resting crescent eyes (shown while dreaming) -->
-    <g class="ira-eyes-sleep">
-      <path d="M23.4 34.4Q26 36.4 28.6 34.4" stroke="#2D2152" stroke-width="1.8" stroke-linecap="round"/>
-      <path d="M35.4 34.4Q38 36.4 40.6 34.4" stroke="#2D2152" stroke-width="1.8" stroke-linecap="round"/>
-    </g>
-
-    <!-- gentle smile & speaking pulse -->
-    <path class="ira-mouth-idle" d="M28.6 40.6Q32 43.3 35.4 40.6" stroke="#452E6E" stroke-width="1.7" stroke-linecap="round"/>
-    <ellipse class="ira-mouth-speak" cx="32" cy="41.2" rx="3.1" ry="2.2" fill="#8B7CF6"/>
-
-    <!-- thinking / dreaming orbiting star spark -->
-    <g class="ira-orbit-spark">
-      <circle cx="53" cy="20" r="2.1" fill="#F5C469"/>
-      <circle cx="11" cy="24" r="1.4" fill="#F29CE0"/>
-    </g>
-  </svg>`;
+  const img = document.createElement('img');
+  img.src = ASSETS.badge;
+  img.alt = 'Ira';
+  img.decoding = 'async';
+  img.draggable = false;
+  wrap.appendChild(img);
 
   wrap.setState = (next) => {
     const s = next || 'idle';
     wrap.dataset.state = s;
-    wrap.className = `ira-av ira-av-${s}`;
+    wrap.className = `ira-av ira-av-badge ira-av-${s}`;
   };
   return wrap;
+}
+
+// Full Living 3D Interactive Stage for Ira's Hero Card
+export function createIraStage({ onPoke, getContextQuip } = {}) {
+  let state = 'idle'; // idle | listening | thinking | speaking | dreaming
+  let alive = true;
+  let raf = 0;
+  let t0 = performance.now();
+
+  // Timers for natural life
+  let nextBlinkAt = performance.now() + 2400 + Math.random() * 2500;
+  let blinkUntil = 0;
+  let doubleBlinkQueued = false;
+  let nextGlanceAt = performance.now() + 11000 + Math.random() * 9000;
+  let glanceUntil = 0;
+  let nextSpontaneousAt = performance.now() + 14000 + Math.random() * 14000;
+  let lipBurstUntil = 0;
+  let wordPulseUntil = 0;
+  let quipHideTimer = 0;
+  let quipIdx = 0;
+
+  // 3D pointer parallax targets
+  let targetRx = 0, targetRy = 0, curRx = 0, curRy = 0;
+  let sheenX = 50, sheenY = 30;
+
+  const root = document.createElement('div');
+  root.className = 'ira-stage ira-st-idle';
+
+  const frame = document.createElement('div');
+  frame.className = 'ira-stage-frame';
+  frame.title = 'Click Ira to say hi!';
+
+  const puppet = document.createElement('div');
+  puppet.className = 'ira-puppet';
+
+  const mkLayer = (key) => {
+    const img = document.createElement('img');
+    img.src = ASSETS[key];
+    img.alt = 'Ira';
+    img.className = `ira-layer ira-layer-${key}`;
+    img.draggable = false;
+    img.decoding = 'async';
+    return img;
+  };
+
+  const layerIdle = mkLayer('idle');
+  const layerBlink = mkLayer('blink');
+  const layerTalk = mkLayer('talk');
+  const layerThink = mkLayer('think');
+  puppet.append(layerIdle, layerThink, layerTalk, layerBlink);
+
+  const sheen = document.createElement('div');
+  sheen.className = 'ira-sheen';
+
+  const rings = document.createElement('div');
+  rings.className = 'ira-rings';
+  rings.innerHTML = '<span></span><span></span>';
+
+  const stars = document.createElement('div');
+  stars.className = 'ira-stars';
+  stars.innerHTML = '<i>✦</i><i>✧</i><i>✦</i><i>·</i>';
+
+  const eq = document.createElement('div');
+  eq.className = 'ira-eq';
+  eq.innerHTML = '<i></i><i></i><i></i><i></i><i></i>';
+
+  frame.append(puppet, sheen, rings, stars, eq);
+
+  const bubble = document.createElement('div');
+  bubble.className = 'ira-bubble';
+  bubble.setAttribute('aria-live', 'polite');
+
+  root.append(frame, bubble);
+
+  function showBubble(text, ms = 4200, withLips = true) {
+    if (!text) return;
+    bubble.textContent = text;
+    bubble.classList.add('show');
+    if (withLips && state === 'idle') {
+      lipBurstUntil = performance.now() + Math.min(2600, Math.max(1100, text.length * 36));
+    }
+    clearTimeout(quipHideTimer);
+    quipHideTimer = setTimeout(() => bubble.classList.remove('show'), ms);
+  }
+
+  function triggerSpontaneous() {
+    if (state !== 'idle' || document.hidden) return;
+    const custom = getContextQuip && getContextQuip();
+    const line = custom || QUIPS[quipIdx++ % QUIPS.length];
+    showBubble(line, 4400, true);
+  }
+
+  frame.addEventListener('click', () => {
+    frame.classList.remove('poked');
+    void frame.offsetWidth;
+    frame.classList.add('poked');
+    const custom = (onPoke && onPoke()) || (getContextQuip && getContextQuip()) || QUIPS[quipIdx++ % QUIPS.length];
+    showBubble(custom, 4400, true);
+  });
+
+  // Smooth 3D tilt tracking pointer across hero area
+  function attachParallax(hostEl) {
+    if (!hostEl || !matchMedia('(pointer: fine)').matches) return () => {};
+    const onMove = (e) => {
+      const r = hostEl.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const nx = ((e.clientX - r.left) / r.width - 0.5) * 2; // -1..1
+      const ny = ((e.clientY - r.top) / r.height - 0.5) * 2;
+      targetRy = Math.max(-1, Math.min(1, nx)) * 8.5;
+      targetRx = -Math.max(-1, Math.min(1, ny)) * 6.0;
+      sheenX = 50 + nx * 36;
+      sheenY = 35 + ny * 28;
+    };
+    const onLeave = () => {
+      targetRx = 0;
+      targetRy = 0;
+      sheenX = 50;
+      sheenY = 30;
+    };
+    hostEl.addEventListener('pointermove', onMove, { passive: true });
+    hostEl.addEventListener('pointerleave', onLeave, { passive: true });
+    return () => {
+      hostEl.removeEventListener('pointermove', onMove);
+      hostEl.removeEventListener('pointerleave', onLeave);
+    };
+  }
+
+  function tick(nowMs) {
+    if (!alive) return;
+    const t = (nowMs - t0) / 1000;
+
+    // Smoothly interpolate 3D parallax
+    curRx += (targetRx - curRx) * 0.1;
+    curRy += (targetRy - curRy) * 0.1;
+
+    // Organic breathing + subtle head sway
+    const breathAmp = state === 'speaking' ? 0.016 : state === 'dreaming' ? 0.014 : 0.011;
+    const breathSpeed = state === 'speaking' ? 2.4 : state === 'dreaming' ? 1.1 : 1.5;
+    const breath = Math.sin(t * breathSpeed);
+    const sway = Math.sin(t * 0.68) * 1.15 + Math.sin(t * 1.23) * 0.45;
+    const bobY = -breath * 2.1 + (state === 'speaking' ? Math.sin(t * 6.5) * 0.9 : 0);
+    const leanScale = state === 'listening' ? 1.04 : state === 'speaking' ? 1.022 : 1.0;
+    const tiltBias = state === 'thinking' ? 2.4 : 0;
+
+    puppet.style.transform =
+      `translate3d(0, ${bobY.toFixed(2)}px, 0) ` +
+      `scale(${(leanScale * (1 + breath * breathAmp * 0.4)).toFixed(4)}, ${(leanScale * (1 + breath * breathAmp)).toFixed(4)}) ` +
+      `rotate(${(sway + tiltBias).toFixed(2)}deg)`;
+
+    frame.style.transform = `perspective(720px) rotateX(${curRx.toFixed(2)}deg) rotateY(${curRy.toFixed(2)}deg)`;
+    sheen.style.background = `radial-gradient(circle at ${sheenX.toFixed(1)}% ${sheenY.toFixed(1)}%, rgba(255,235,255,0.22), rgba(154,134,255,0.06) 40%, transparent 70%)`;
+
+    // Determine target layer opacities
+    let opBlink = 0;
+    let opTalk = 0;
+    let opThink = 0;
+
+    if (state === 'dreaming') {
+      opBlink = 1;
+    } else if (state === 'thinking') {
+      opThink = 1;
+      if (nowMs >= nextBlinkAt) {
+        blinkUntil = nowMs + 135;
+        nextBlinkAt = nowMs + 3200 + Math.random() * 2800;
+      }
+      if (nowMs < blinkUntil) opBlink = 1;
+    } else if (state === 'speaking' || nowMs < lipBurstUntil) {
+      // Dynamic syllable lip-sync oscillator + real SpeechSynthesis word pulse boost
+      const wave = 0.5 + 0.5 * Math.sin(t * 14.5 + Math.sin(t * 5.2) * 1.6);
+      const wordBoost = nowMs < wordPulseUntil ? 0.35 : 0;
+      opTalk = Math.min(1, Math.max(0, wave * 0.95 + wordBoost));
+      if (nowMs >= nextBlinkAt) {
+        blinkUntil = nowMs + 120;
+        nextBlinkAt = nowMs + 3500 + Math.random() * 3000;
+      }
+      if (nowMs < blinkUntil) opBlink = 0.95;
+    } else {
+      // Idle or listening: natural randomized blinks + occasional curious glances + spontaneous check-ins
+      if (nowMs >= nextBlinkAt) {
+        blinkUntil = nowMs + 135;
+        if (!doubleBlinkQueued && Math.random() < 0.22) {
+          doubleBlinkQueued = true;
+          nextBlinkAt = nowMs + 280;
+        } else {
+          doubleBlinkQueued = false;
+          nextBlinkAt = nowMs + 2600 + Math.random() * 3400;
+        }
+      }
+      if (nowMs < blinkUntil) {
+        opBlink = 1;
+      } else if (state === 'idle') {
+        if (nowMs >= nextGlanceAt) {
+          glanceUntil = nowMs + 1700 + Math.random() * 900;
+          nextGlanceAt = nowMs + 12000 + Math.random() * 11000;
+        }
+        if (nowMs < glanceUntil) opThink = 1;
+
+        if (nowMs >= nextSpontaneousAt) {
+          nextSpontaneousAt = nowMs + 24000 + Math.random() * 18000;
+          triggerSpontaneous();
+        }
+      }
+    }
+
+    layerBlink.style.opacity = opBlink.toFixed(2);
+    layerTalk.style.opacity = opTalk.toFixed(2);
+    layerThink.style.opacity = opThink.toFixed(2);
+
+    raf = requestAnimationFrame(tick);
+  }
+
+  raf = requestAnimationFrame(tick);
+
+  return {
+    el: root,
+    setState(next) {
+      state = next || 'idle';
+      root.className = `ira-stage ira-st-${state}`;
+      root.dataset.state = state;
+      if (state === 'speaking') {
+        lipBurstUntil = 0;
+      }
+    },
+    getState() { return state; },
+    pulseWord() { wordPulseUntil = performance.now() + 180; },
+    sayBubble: showBubble,
+    attachParallax,
+    destroy() {
+      alive = false;
+      cancelAnimationFrame(raf);
+      clearTimeout(quipHideTimer);
+    },
+  };
 }
