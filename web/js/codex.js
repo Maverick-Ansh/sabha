@@ -250,7 +250,9 @@ export function createCodex() {
     const total = mapL + linL;
     const over = total > LIMIT_TOTAL ? `That is about ${fmtN(total)} lines; keep it under ${fmtN(LIMIT_TOTAL)}.`
       : linL > LIMIT_LINES ? `About ${fmtN(linL)} lines are set to Lines; keep that under ${fmtN(LIMIT_LINES)} and use Overview for the rest.` : '';
-    const secs = 40 + total / 22 + linL / 5;
+    // measured on the dual 9B box (nanoGPT, 290 lines explained + 800 mapped: 376 s): both agents run side by side,
+    // so the slower one sets the time. Line by line ~1.2 lines/s, the map ~5 lines/s.
+    const secs = 40 + Math.max(linL / 1.2, total / 5);
 
     const filterIn = h('input.cx-pick-filter', {
       placeholder: 'Filter files',

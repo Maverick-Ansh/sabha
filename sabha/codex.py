@@ -965,6 +965,15 @@ class CodexManager:
     # borrows the other model when its own has no free slot, so whichever model is idle does the work. A pinned
     # seat never borrows. With one model loaded both seats are that model; with none, Codex waits for one.
 
+    @staticmethod
+    def _span(art: dict, b: dict) -> str:
+        """'L12-40' for a block: lines counted inside its own file for a repo (what the user sees), else as stored."""
+        off = 0
+        if art["doc"].get("source_type") == "repo":
+            c = next((x for x in art["doc"]["cells"] if x["index"] == b.get("cell_index")), None)
+            off = c["start_line"] - 1 if c else 0
+        return f"L{b['start_line'] - off}-{b['end_line'] - off}"
+
     def _seat_models(self) -> dict:
         deep = _pick_model(self.hub, "deep")
         reader = _pick_model(self.hub, "reader")
@@ -1516,7 +1525,7 @@ class CodexManager:
             outs = ", ".join(b.get("outputs") or []) or "-"
             ev = f" | out: {b['output_evidence'][:90]}" if b.get("output_evidence") else ""
             inv_lines.append(
-                f"{b['id']} ({b['cell_label']} L{b['start_line']}-{b['end_line']}): {b['title']} — "
+                f"{b['id']} ({b['cell_label']} {self._span(art, b)}): {b['title']} — "
                 f"{b['core_purpose'][:160]} [in: {ins} -> out: {outs}]{ev}"
             )
         inventory = "\n".join(inv_lines)
@@ -1739,7 +1748,7 @@ class CodexManager:
             prompt = SYSRELS_PROMPT.format(
                 mb_id=mb["id"], mb_title=mb["title"], mb_purpose=mb.get("core_purpose") or "",
                 own_blocks="\n".join(
-                    f"{b['id']} ({b['cell_label']} L{b['start_line']}-{b['end_line']}): {b['title']} — {b['core_purpose'][:110]}"
+                    f"{b['id']} ({b['cell_label']} {self._span(art, b)}): {b['title']} — {b['core_purpose'][:110]}"
                     f" [in: {', '.join(b.get('inputs') or []) or '-'} -> out: {', '.join(b.get('outputs') or []) or '-'}]"
                     for b in own[:70]),
                 other_blocks="\n".join(f"{o} ({by_id[o]['cell_label']}, {mb_of.get(o, '?')}): {by_id[o]['title']}"
@@ -1829,7 +1838,7 @@ class CodexManager:
                 if not childs:
                     return
                 child_txt = "\n".join(
-                    f"  - {b['id']} ({b['cell_label']} L{b['start_line']}-{b['end_line']}): {b['title']} — {b['core_purpose'][:160]}"
+                    f"  - {b['id']} ({b['cell_label']} {self._span(art, b)}): {b['title']} — {b['core_purpose'][:160]}"
                     for b in childs
                 )
                 touching = [
@@ -1918,7 +1927,7 @@ class CodexManager:
             cands += [x for x in scored if x[0] <= 0][: 80 - len(cands)]
         lines, used = [], 0
         for sc, b, hit, idents in cands:
-            ln = (f"{b['id']} · {b['cell_label']} L{b['start_line']}-{b['end_line']} · {b['title']} — "
+            ln = (f"{b['id']} · {b['cell_label']} {self._span(art, b)} · {b['title']} — "
                   f"{(b.get('core_purpose') or '')[:100]} · {' '.join(idents[:8])}")[:280]
             if used + len(ln) > 14000:
                 break
@@ -1944,7 +1953,7 @@ class CodexManager:
                 out["answer"] = "The model found no clear match; these blocks share words with the question."
         for h in out["hits"]:
             b = by_id[h["id"]]
-            h.update({"title": b["title"], "where": f"{b['cell_label']} L{b['start_line']}-{b['end_line']}",
+            h.update({"title": b["title"], "where": f"{b['cell_label']} {self._span(art, b)}",
                       "system": b.get("multiblock_id") or ""})
         if len(self.find_cache) > 200:
             self.find_cache.clear()
